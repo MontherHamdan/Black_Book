@@ -282,8 +282,15 @@
                   </button>
               </li>
 
-              <li class="d-none d-lg-flex">
-                  <h4 class="page-title-main">Dashboard</h4>
+              <li class="d-none d-lg-flex align-items-center gap-3">
+                  <h4 class="page-title-main mb-0">Dashboard</h4>
+                  @if(Auth::check() && Auth::user()->isAdmin())
+                      <a href="{{ route('workspace.select') }}" class="btn btn-sm btn-soft-primary rounded-pill px-3"
+                          style="font-family: 'Cairo', sans-serif;">
+                          <i class="mdi mdi-view-grid-outline me-1"></i>
+                          تبديل اللوحة
+                      </a>
+                  @endif
               </li>
 
           </ul>

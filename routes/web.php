@@ -16,6 +16,7 @@ use App\Http\Controllers\DesignerAccountingController;
 use App\Http\Controllers\DiplomaController;
 use App\Http\Controllers\DiscountCodeController;
 use App\Http\Controllers\GovernorateController;
+use App\Http\Controllers\InventorySashes\DashboardController as InventorySashesDashboardController;
 use App\Http\Controllers\NotebookBindingController;
 use App\Http\Controllers\OrderWebController;
 use App\Http\Controllers\PageOptionController;
@@ -29,6 +30,7 @@ use App\Http\Controllers\SvgNameController;
 use App\Http\Controllers\UniversityController;
 use App\Http\Controllers\UserController;
 use App\Http\Controllers\VideoWebController;
+use App\Http\Controllers\WorkspaceController;
 use Illuminate\Support\Facades\Route;
 
 /* |-------------------------------------------------------------------------- | Web Routes |-------------------------------------------------------------------------- */
@@ -237,4 +239,13 @@ Route::middleware(['auth', 'admin'])->group(function () {
             return back()->with('error', 'حدث خطأ أثناء المزامنة: '.$e->getMessage());
         }
     })->name('locations.sync');
+});
+
+// Admin-only workspace selection & Inventory/Sashes workspace
+Route::middleware(['auth', 'strict.admin'])->group(function () {
+    Route::get('/select-workspace', [WorkspaceController::class, 'index'])->name('workspace.select');
+
+    Route::prefix('inventory-sashes')->name('inventory-sashes.')->group(function () {
+        Route::get('/', [InventorySashesDashboardController::class, 'index'])->name('dashboard');
+    });
 });

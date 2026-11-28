@@ -63,6 +63,21 @@
                     </a>
                 </li>
 
+                @if($currentUser->isAdmin())
+                    <li>
+                        <a href="{{ route('workspace.select') }}">
+                            <i class="mdi mdi-view-grid-outline"></i>
+                            <span> اختيار اللوحة </span>
+                        </a>
+                    </li>
+                    <li>
+                        <a href="{{ route('inventory-sashes.dashboard') }}">
+                            <i class="mdi mdi-warehouse"></i>
+                            <span> المخزون والأوشحة </span>
+                        </a>
+                    </li>
+                @endif
+
                 <li class="menu-title mt-2">Orders</li>
 
                 {{-- 2. All Orders: متاح للآدمن والمشرف فقط --}}

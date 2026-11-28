@@ -30,6 +30,15 @@ class AuthenticatedSessionController extends Controller
         $request->session()->regenerate();
 
         // Redirect based on the user's role
+        if ($request->user()?->isAdmin()) {
+            $intended = $request->session()->get('url.intended');
+            $rootUrls = [rtrim(url('/'), '/'), rtrim(route('admin.dashboard'), '/')];
+            if ($intended && in_array(rtrim($intended, '/'), $rootUrls, true)) {
+                $request->session()->forget('url.intended');
+            }
+
+            return redirect()->intended(route('workspace.select'));
+        }
 
         return redirect()->intended(route('admin.dashboard'));
     }

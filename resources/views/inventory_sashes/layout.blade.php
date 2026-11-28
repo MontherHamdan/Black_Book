@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="ar">
+@push('styles')
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
+@endpush
+@include('admin.head')
+
+<body>
+    <div id="wrapper">
+        @include('inventory_sashes.topbar')
+        @include('inventory_sashes.sidebar')
+
+        <div class="content-page">
+            <div class="content">
+                <div class="container-fluid">
+                    @yield('content')
+                </div>
+            </div>
+
+            @include('admin.footer')
+        </div>
+    </div>
+
+    @include('admin.rightSideBar')
+    <div class="rightbar-overlay"></div>
+
+    <script src="{{ asset('assets/libs/jquery/jquery.min.js') }}"></script>
+    <script src="{{ asset('assets/libs/bootstrap/js/bootstrap.bundle.min.js') }}"></script>
+    <script src="{{ asset('assets/libs/simplebar/simplebar.min.js') }}"></script>
+    <script src="{{ asset('assets/libs/node-waves/waves.min.js') }}"></script>
+    <script src="{{ asset('assets/libs/waypoints/lib/jquery.waypoints.min.js') }}"></script>
+    <script src="{{ asset('assets/libs/jquery.counterup/jquery.counterup.min.js') }}"></script>
+    <script src="{{ asset('assets/libs/feather-icons/feather.min.js') }}"></script>
+    <script src="{{ asset('assets/libs/toastr/build/toastr.min.js') }}"></script>
+    <script src="{{ asset('assets/js/pages/toastr.init.js') }}"></script>
+    <script src="{{ asset('assets/js/app.js') }}"></script>
+    <script src="{{ asset('assets/libs/sweetalert2/sweetalert2.all.min.js') }}"></script>
+    <script src="{{ asset('assets/js/pages/sweet-alerts.init.js') }}"></script>
+
+    <script>
+        @foreach (['success' => 'Success', 'error' => 'Error', 'warning' => 'Warning', 'info' => 'Info'] as $key => $title)
+            @if (session($key))
+                toastr.{{ $key }}("{{ session($key) }}", "{{ $title }}", {
+                    closeButton: true,
+                    progressBar: true,
+                    timeOut: 5000
+                });
+            @endif
+        @endforeach
+    </script>
+
+    @stack('scripts')
+</body>
+
+</html>

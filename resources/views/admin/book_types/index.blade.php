@@ -65,6 +65,17 @@
 
             <!-- Table Section -->
             <div class="card-body">
+                @if ($errors->any())
+                    <div class="alert alert-danger alert-dismissible fade show" role="alert" style="direction: rtl; text-align: right;">
+                        <strong>تعذّر تنفيذ العملية:</strong>
+                        <ul class="mb-0 mt-1">
+                            @foreach ($errors->all() as $error)
+                                <li>{{ $error }}</li>
+                            @endforeach
+                        </ul>
+                        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                    </div>
+                @endif
                 <div class="table-responsive">
                     <table id="responsive-datatable" class="table table-hover table-bordered book-type-table align-middle">
                         <thead class="table-light">
@@ -410,15 +421,18 @@
                     <!-- Add Sub Media Form -->
                     <div class="bg-light p-3 rounded-3 border">
                         <h6 class="fw-bold text-primary mb-3">
-                            <i class="fas fa-cloud-upload-alt me-1 ms-1"></i> رفع وسيط جديد (صورة / فيديو)
+                            <i class="fas fa-cloud-upload-alt me-1 ms-1"></i> رفع وسائط جديدة (صور / فيديو)
                         </h6>
                         <form action="{{ route('book-type-sub-media.store') }}" method="POST" enctype="multipart/form-data">
                             @csrf
                             <input type="hidden" name="book_type_id" value="{{ $bookType->id }}">
                             <div class="row g-3">
                                 <div class="col-md-7">
-                                    <label for="media_{{ $bookType->id }}" class="form-label fw-bold small">الملف <span class="text-danger">*</span></label>
-                                    <input type="file" name="media" id="media_{{ $bookType->id }}" class="form-control" required>
+                                    <label for="media_{{ $bookType->id }}" class="form-label fw-bold small">الملفات <span class="text-danger">*</span></label>
+                                    <input type="file" name="media[]" id="media_{{ $bookType->id }}" class="form-control js-sub-media-input"
+                                           data-preview-target="subMediaPreview_{{ $bookType->id }}"
+                                           accept="image/*,video/mp4" multiple required>
+                                    <small class="text-muted d-block mt-1">يمكنك تحديد أكثر من صورة أو ملف في نفس الوقت (الحد الأقصى 10MB للملف).</small>
                                 </div>
                                 <div class="col-md-5">
                                     <label for="type_{{ $bookType->id }}" class="form-label fw-bold small">النوع <span class="text-danger">*</span></label>
@@ -428,9 +442,10 @@
                                     </select>
                                 </div>
                             </div>
+                            <div id="subMediaPreview_{{ $bookType->id }}" class="d-flex flex-wrap gap-2 mt-3 d-none"></div>
                             <div class="text-end mt-3">
                                 <button type="submit" class="btn btn-primary px-4 shadow-sm">
-                                    <i class="fas fa-upload me-1 ms-1"></i> رفع الوسيط
+                                    <i class="fas fa-upload me-1 ms-1"></i> رفع الوسائط
                                 </button>
                             </div>
                         </form>
@@ -443,4 +458,56 @@
         </div>
     </div>
 @endforeach
+
+@push('scripts')
+    <script>
+        document.addEventListener('change', function (event) {
+            const input = event.target;
+            if (!input.classList.contains('js-sub-media-input')) {
+                return;
+            }
+
+            const preview = document.getElementById(input.dataset.previewTarget);
+            if (!preview) {
+                return;
+            }
+
+            preview.innerHTML = '';
+            const files = Array.from(input.files || []);
+            if (files.length === 0) {
+                preview.classList.add('d-none');
+                return;
+            }
+
+            preview.classList.remove('d-none');
+
+            const badge = document.createElement('div');
+            badge.className = 'w-100 small fw-bold text-primary mb-1';
+            badge.textContent = 'تم تحديد ' + files.length + ' ملف' + (files.length > 1 ? 'ات' : '');
+            preview.appendChild(badge);
+
+            files.forEach(function (file) {
+                if (file.type && file.type.startsWith('image/')) {
+                    const img = document.createElement('img');
+                    img.className = 'rounded border shadow-sm';
+                    img.style.width = '64px';
+                    img.style.height = '64px';
+                    img.style.objectFit = 'cover';
+                    img.alt = file.name;
+                    const objectUrl = URL.createObjectURL(file);
+                    img.src = objectUrl;
+                    img.onload = function () {
+                        URL.revokeObjectURL(objectUrl);
+                    };
+                    preview.appendChild(img);
+                } else {
+                    const chip = document.createElement('span');
+                    chip.className = 'badge bg-secondary p-2 align-self-center';
+                    chip.textContent = file.name;
+                    preview.appendChild(chip);
+                }
+            });
+        });
+    </script>
+@endpush
 @endsection

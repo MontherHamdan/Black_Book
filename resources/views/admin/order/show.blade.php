@@ -931,7 +931,7 @@
                                     </p>
 
                                     @if ($decorationImage)
-                                        <div class="image-wrapper-relative mx-auto">
+                                        <div class="image-wrapper-relative mx-auto" style="max-width: 550px; width: fit-content; display: block;">
                                             @if ($isAdmin || $isDesigner)
                                                 <button type="button" class="delete-image-btn"
                                                     onclick="deleteOrderImage('book_decorations_id')" title="حذف الصورة">
@@ -939,8 +939,8 @@
                                                 </button>
                                             @endif
                                             <img src="{{ $decorationImage ?? $order->bookDecoration->image }}"
-                                                class="unified-image mb-2"
-                                                style="width:100%;max-width:350px;height:350px;object-fit:cover;object-position:center;border-radius:12px;display:block;margin:0 auto;"
+                                                class="mb-2"
+                                                style="max-width: 100%; width: auto; height: auto; object-fit: contain; border-radius: 12px; display: block; margin: 0 auto;"
                                                 alt="صورة الزخرفة">
                                         </div>
 

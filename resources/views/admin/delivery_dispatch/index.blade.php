@@ -50,13 +50,22 @@
                 </div>
 
                 {{-- 📦 Delivery Grid - Ultra Modern Floating UI 📦 --}}
-                <div class="d-flex justify-content-between align-items-center mb-3 px-2 mt-4">
+                <div class="d-flex justify-content-between align-items-center mb-3 px-2 mt-4 flex-wrap gap-2">
                     <h5 class="fw-bold text-slate-700 m-0"><i class="fas fa-list-ul me-2 text-primary"></i> قائمة الشحنات
                     </h5>
-                    <button id="bulkPrintBtn" class="btn btn-info text-white fw-bold shadow-sm px-4 rounded-pill" disabled
-                        style="background-color: #0dcaf0; border-color: #0dcaf0;">
-                        <i class="fas fa-print me-1"></i> طباعة المحدد (<span id="printCount">0</span>)
-                    </button>
+                    <div class="d-flex align-items-center gap-2 flex-wrap">
+                        <form action="{{ route('delivery-dispatch.clearCache') }}" method="POST" class="d-inline m-0" id="clearCacheForm">
+                            @csrf
+                            <button type="submit" id="clearCacheBtn"
+                                class="btn btn-outline-secondary fw-bold shadow-sm px-4 rounded-pill">
+                                <i class="fas fa-broom me-1"></i> تنظيف الكاش
+                            </button>
+                        </form>
+                        <button id="bulkPrintBtn" class="btn btn-info text-white fw-bold shadow-sm px-4 rounded-pill" disabled
+                            style="background-color: #0dcaf0; border-color: #0dcaf0;">
+                            <i class="fas fa-print me-1"></i> طباعة المحدد (<span id="printCount">0</span>)
+                        </button>
+                    </div>
                 </div>
                 <div class="table-responsive" style="min-height: 500px; padding: 5px;">
                     <table class="table custom-ui-table align-middle w-100 mb-0">
@@ -641,6 +650,15 @@
                     if (uniqueIds.length > 0) {
                         executePrint(uniqueIds, this);
                     }
+                });
+            }
+
+            const clearCacheForm = document.getElementById('clearCacheForm');
+            const clearCacheBtn = document.getElementById('clearCacheBtn');
+            if (clearCacheForm && clearCacheBtn) {
+                clearCacheForm.addEventListener('submit', function () {
+                    clearCacheBtn.disabled = true;
+                    clearCacheBtn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i> جاري التنظيف...';
                 });
             }
         });

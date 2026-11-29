@@ -94,6 +94,7 @@ Route::get('/admin/areas/{city_id}', [OrderWebController::class, 'adminGetAreas'
     Route::get('/print-queues', [PrintQueueController::class, 'index'])->name('print-queues.index');
     Route::get('/all-orders', [AllOrdersController::class, 'index'])->name('all-orders.index');
     Route::get('/delivery-dispatch', [DeliveryDispatchController::class, 'index'])->name('delivery-dispatch.index');
+    Route::post('/delivery-dispatch/clear-cache', [DeliveryDispatchController::class, 'clearCache'])->name('delivery-dispatch.clearCache');
 
     // Notebook Binding (Printer workspace)
     Route::get('/notebook-binding', [NotebookBindingController::class, 'index'])

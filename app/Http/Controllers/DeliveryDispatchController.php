@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Models\Order;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Support\Facades\Artisan;
 
 class DeliveryDispatchController extends Controller
 {
@@ -40,5 +42,28 @@ class DeliveryDispatchController extends Controller
         });
 
         return view('admin.delivery_dispatch.index', compact('deliveryGroups', 'paginatedOrders'));
+    }
+
+    /**
+     * Clear all Laravel application caches (cache, config, route, view, compiled).
+     */
+    public function clearCache(): RedirectResponse
+    {
+        /** @var \App\Models\User $user */
+        $user = auth()->user();
+
+        if (! $user->isAdmin() && ! $user->isSupervisor() && ! $user->isPrinter()) {
+            abort(403);
+        }
+
+        try {
+            Artisan::call('optimize:clear');
+
+            return back()->with('success', 'تم تنظيف الكاش بنجاح (optimize:clear).');
+        } catch (\Throwable $e) {
+            $safeMessage = str_replace(["\r", "\n", '"'], ' ', $e->getMessage());
+
+            return back()->with('error', 'تعذّر تنظيف الكاش: '.$safeMessage);
+        }
     }
 }

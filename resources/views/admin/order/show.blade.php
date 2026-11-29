@@ -1,7 +1,7 @@
 @extends('admin.layout')
 
 @push('styles')
-    <link href="{{ asset('css/custome.css') }}" rel="stylesheet" type="text/css" />
+    <link href="{{ asset('css/custome.css') }}?v={{ file_exists(public_path('css/custome.css')) ? filemtime(public_path('css/custome.css')) : '1' }}" rel="stylesheet" type="text/css" />
     <style>
         /* Force uniformity using ID + Class selectors for maximum priority */
         #orderTabsContent .carousel-item img.unified-image,
@@ -1660,12 +1660,56 @@
                                             </div>
 
                                             {{-- Zone 3: Unified 220px Media Frame --}}
+                                            @php
+                                                $internalFilesList = is_array($order->designer_internal_files) ? array_values($order->designer_internal_files) : [];
+                                                $internalFilesCount = count($internalFilesList);
+                                                $imgExts = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'bmp'];
+                                            @endphp
                                             <div class="final-file-media-frame">
-                                                @if (is_array($order->designer_internal_files) && count($order->designer_internal_files) > 0)
+                                                @if ($internalFilesCount === 1)
+                                                    @php
+                                                        $singleInternal = $internalFilesList[0];
+                                                        $singleExt = strtolower(pathinfo($singleInternal, PATHINFO_EXTENSION));
+                                                        $singleIsImg = in_array($singleExt, $imgExts);
+                                                        $singleName = basename($singleInternal);
+                                                        $singleUrl = asset('storage/' . $singleInternal);
+                                                    @endphp
+                                                    @if ($singleIsImg)
+                                                        <div class="final-file-img-wrap">
+                                                            <img src="{{ $singleUrl }}" alt="ملف داخلي 1">
+                                                            <div class="final-file-img-overlay">
+                                                                <a href="{{ $singleUrl }}" download="{{ $singleName }}" class="final-file-dl-btn" title="تحميل">
+                                                                    <i class="fas fa-cloud-download-alt"></i> تحميل
+                                                                </a>
+                                                                @if ($canManageBindingFiles)
+                                                                    <button type="button" class="final-file-dl-btn"
+                                                                        style="border:none; cursor:pointer;"
+                                                                        onclick="document.getElementById('direct_upload_internal_file').click();"
+                                                                        title="إضافة / تعديل">
+                                                                        <i class="fas fa-upload"></i>
+                                                                    </button>
+                                                                    <button type="button" class="final-file-dl-btn"
+                                                                        style="border:none; cursor:pointer; background:rgba(220,53,69,0.9); color:#fff !important;"
+                                                                        onclick="deleteOrderImage('designer_internal_files', null, '{{ $singleInternal }}')"
+                                                                        title="حذف">
+                                                                        <i class="fas fa-trash-alt"></i>
+                                                                    </button>
+                                                                @endif
+                                                            </div>
+                                                        </div>
+                                                    @else
+                                                        <div class="final-file-empty" style="border-style: solid;">
+                                                            <i class="fas fa-file text-warning"></i>
+                                                            <span>{{ Str::limit($singleName, 28) }}</span>
+                                                            <a href="{{ $singleUrl }}" download="{{ $singleName }}" class="btn btn-sm btn-outline-primary mt-1">
+                                                                <i class="fas fa-download me-1"></i> تحميل
+                                                            </a>
+                                                        </div>
+                                                    @endif
+                                                @elseif ($internalFilesCount > 1)
                                                     <div class="final-file-internal-grid">
-                                                        @foreach ($order->designer_internal_files as $idx => $internalFile)
+                                                        @foreach ($internalFilesList as $idx => $internalFile)
                                                             @php
-                                                                $imgExts = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'bmp'];
                                                                 $fileExt = strtolower(pathinfo($internalFile, PATHINFO_EXTENSION));
                                                                 $isImgFile = in_array($fileExt, $imgExts);
                                                                 $fileName = basename($internalFile);
@@ -3311,7 +3355,7 @@
             });
         });
     </script>
-    <script src="{{ asset('js/order-show.js') }}"></script>
+    <script src="{{ asset('js/order-show.js') }}?v={{ file_exists(public_path('js/order-show.js')) ? filemtime(public_path('js/order-show.js')) : '1' }}"></script>
     <script>
         document.addEventListener('DOMContentLoaded', function() {
 

@@ -1533,7 +1533,21 @@
 
                                     <div class="final-files-grid">
                                         @foreach ($singleFinalCards as $card)
-                                            <div class="final-file-card">
+                                            @php
+                                                $cardFileUrl = $card['file'] ? asset('storage/' . $card['file']) : null;
+                                                $cardFileExt = $card['file'] ? strtolower(pathinfo($card['file'], PATHINFO_EXTENSION)) : '';
+                                                $cardImgExts = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'bmp'];
+                                                $cardIsImg = $card['file'] && in_array($cardFileExt, $cardImgExts);
+                                                $cardFileName = $card['file'] ? basename($card['file']) : '';
+                                                $cardPreviewItems = $card['file'] ? [[
+                                                    'url' => $cardFileUrl,
+                                                    'name' => $cardFileName,
+                                                    'title' => $card['title'],
+                                                    'ext' => $cardFileExt,
+                                                    'isImage' => $cardIsImg,
+                                                ]] : [];
+                                            @endphp
+                                            <div class="final-file-card" @if (!empty($cardPreviewItems)) data-preview-items="{{ json_encode($cardPreviewItems, JSON_UNESCAPED_UNICODE) }}" @endif>
                                                 {{-- Zone 1: Header --}}
                                                 <div class="final-file-card-head">
                                                     <div class="final-file-card-title-group">
@@ -1566,29 +1580,60 @@
                                                 {{-- Zone 3: Unified 220px Media Frame --}}
                                                 <div class="final-file-media-frame">
                                                     @if ($card['file'])
-                                                        <div class="final-file-img-wrap">
-                                                            <img src="{{ asset('storage/' . $card['file']) }}" alt="{{ $card['title'] }}">
-                                                            <div class="final-file-img-overlay">
-                                                                <a href="{{ asset('storage/' . $card['file']) }}" download
-                                                                    class="final-file-dl-btn" title="تحميل">
-                                                                    <i class="fas fa-cloud-download-alt"></i> تحميل
-                                                                </a>
-                                                                @if ($canManageBindingFiles)
+                                                        @if ($cardIsImg)
+                                                            <div class="final-file-img-wrap" onclick="openFinalCardPreview(this, 0)">
+                                                                <img src="{{ $cardFileUrl }}" alt="{{ $card['title'] }}">
+                                                                <div class="final-file-img-overlay">
                                                                     <button type="button" class="final-file-dl-btn"
                                                                         style="border:none; cursor:pointer;"
-                                                                        onclick="document.getElementById('{{ $card['fileInputId'] }}').click();"
-                                                                        title="تعديل">
-                                                                        <i class="fas fa-upload"></i>
+                                                                        onclick="event.stopPropagation(); openFinalCardPreview(this, 0);"
+                                                                        title="معاينة">
+                                                                        <i class="fas fa-eye"></i> معاينة
                                                                     </button>
-                                                                    <button type="button" class="final-file-dl-btn"
-                                                                        style="border:none; cursor:pointer; background:rgba(220,53,69,0.9); color:#fff !important;"
-                                                                        onclick="deleteOrderImage('{{ $card['fieldName'] }}')"
-                                                                        title="حذف">
-                                                                        <i class="fas fa-trash-alt"></i>
-                                                                    </button>
-                                                                @endif
+                                                                    <a href="{{ $cardFileUrl }}" download
+                                                                        class="final-file-dl-btn"
+                                                                        onclick="event.stopPropagation();"
+                                                                        title="تحميل">
+                                                                        <i class="fas fa-cloud-download-alt"></i> تحميل
+                                                                    </a>
+                                                                    @if ($canManageBindingFiles)
+                                                                        <button type="button" class="final-file-dl-btn"
+                                                                            style="border:none; cursor:pointer;"
+                                                                            onclick="event.stopPropagation(); document.getElementById('{{ $card['fileInputId'] }}').click();"
+                                                                            title="تعديل">
+                                                                            <i class="fas fa-upload"></i>
+                                                                        </button>
+                                                                        <button type="button" class="final-file-dl-btn"
+                                                                            style="border:none; cursor:pointer; background:rgba(220,53,69,0.9); color:#fff !important;"
+                                                                            onclick="event.stopPropagation(); deleteOrderImage('{{ $card['fieldName'] }}');"
+                                                                            title="حذف">
+                                                                            <i class="fas fa-trash-alt"></i>
+                                                                        </button>
+                                                                    @endif
+                                                                </div>
                                                             </div>
-                                                        </div>
+                                                        @else
+                                                            <div class="final-file-empty" style="border-style: solid;">
+                                                                <i class="fas {{ $cardFileExt === 'pdf' ? 'fa-file-pdf text-danger' : 'fa-file text-warning' }}"></i>
+                                                                <span>{{ Str::limit($cardFileName, 28) }}</span>
+                                                                <div class="d-flex align-items-center gap-2 mt-1 flex-wrap justify-content-center">
+                                                                    <button type="button" class="btn btn-sm final-file-preview-btn"
+                                                                        onclick="openFinalCardPreview(this, 0)">
+                                                                        <i class="fas fa-eye me-1"></i> معاينة
+                                                                    </button>
+                                                                    <a href="{{ $cardFileUrl }}" download="{{ $cardFileName }}" class="btn btn-sm btn-outline-primary">
+                                                                        <i class="fas fa-download me-1"></i> تحميل
+                                                                    </a>
+                                                                    @if ($canManageBindingFiles)
+                                                                        <button type="button" class="btn btn-sm btn-outline-danger"
+                                                                            onclick="deleteOrderImage('{{ $card['fieldName'] }}')"
+                                                                            title="حذف">
+                                                                            <i class="fas fa-trash-alt"></i>
+                                                                        </button>
+                                                                    @endif
+                                                                </div>
+                                                            </div>
+                                                        @endif
                                                     @else
                                                         <div class="final-file-empty">
                                                             <i class="{{ $card['emptyIcon'] }}" style="{{ $card['isMutedEmpty'] ? 'opacity: 0.4;' : '' }}"></i>
@@ -1598,23 +1643,47 @@
                                                 </div>
 
                                                 {{-- Zone 4: Unified Footer Actions --}}
-                                                @if ($canManageBindingFiles)
+                                                @if ($card['file'] || $canManageBindingFiles)
                                                     <div class="final-file-card-actions">
-                                                        <button type="button" class="btn btn-sm btn-outline-primary"
-                                                            onclick="document.getElementById('{{ $card['fileInputId'] }}').click();">
-                                                            <i class="fas fa-file-upload"></i> رفع ملف
-                                                        </button>
-                                                        <button type="button" class="btn btn-sm btn-outline-secondary"
-                                                            onclick="document.getElementById('{{ $card['folderInputId'] }}').click();">
-                                                            <i class="fas fa-folder-open"></i> رفع مجلد
-                                                        </button>
+                                                        @if ($card['file'])
+                                                            <button type="button" class="btn btn-sm final-file-preview-btn"
+                                                                onclick="openFinalCardPreview(this, 0)">
+                                                                <i class="fas fa-eye"></i> معاينة
+                                                            </button>
+                                                        @endif
+                                                        @if ($canManageBindingFiles)
+                                                            <button type="button" class="btn btn-sm btn-outline-primary"
+                                                                onclick="document.getElementById('{{ $card['fileInputId'] }}').click();">
+                                                                <i class="fas fa-file-upload"></i> رفع ملف
+                                                            </button>
+                                                            <button type="button" class="btn btn-sm btn-outline-secondary"
+                                                                onclick="document.getElementById('{{ $card['folderInputId'] }}').click();">
+                                                                <i class="fas fa-folder-open"></i> رفع مجلد
+                                                            </button>
+                                                        @endif
                                                     </div>
                                                 @endif
                                             </div>
                                         @endforeach
 
                                         {{-- 4) الصور الداخلية (نفس الأبعاد والترتيب تماماً) --}}
-                                        <div class="final-file-card">
+                                        @php
+                                            $internalFilesList = is_array($order->designer_internal_files) ? array_values($order->designer_internal_files) : [];
+                                            $internalFilesCount = count($internalFilesList);
+                                            $imgExts = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'bmp'];
+                                            $internalPreviewItems = [];
+                                            foreach ($internalFilesList as $idx => $path) {
+                                                $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+                                                $internalPreviewItems[] = [
+                                                    'url' => asset('storage/' . $path),
+                                                    'name' => basename($path),
+                                                    'title' => 'الصور الداخلية (' . ($idx + 1) . ' / ' . $internalFilesCount . ')',
+                                                    'ext' => $ext,
+                                                    'isImage' => in_array($ext, $imgExts),
+                                                ];
+                                            }
+                                        @endphp
+                                        <div class="final-file-card" @if ($internalFilesCount > 0) data-preview-items="{{ json_encode($internalPreviewItems, JSON_UNESCAPED_UNICODE) }}" @endif>
                                             {{-- Zone 1: Header --}}
                                             <div class="final-file-card-head">
                                                 <div class="final-file-card-title-group">
@@ -1660,11 +1729,6 @@
                                             </div>
 
                                             {{-- Zone 3: Unified 220px Media Frame --}}
-                                            @php
-                                                $internalFilesList = is_array($order->designer_internal_files) ? array_values($order->designer_internal_files) : [];
-                                                $internalFilesCount = count($internalFilesList);
-                                                $imgExts = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'bmp'];
-                                            @endphp
                                             <div class="final-file-media-frame">
                                                 @if ($internalFilesCount === 1)
                                                     @php
@@ -1675,22 +1739,31 @@
                                                         $singleUrl = asset('storage/' . $singleInternal);
                                                     @endphp
                                                     @if ($singleIsImg)
-                                                        <div class="final-file-img-wrap">
+                                                        <div class="final-file-img-wrap" onclick="openFinalCardPreview(this, 0)">
                                                             <img src="{{ $singleUrl }}" alt="ملف داخلي 1">
                                                             <div class="final-file-img-overlay">
-                                                                <a href="{{ $singleUrl }}" download="{{ $singleName }}" class="final-file-dl-btn" title="تحميل">
+                                                                <button type="button" class="final-file-dl-btn"
+                                                                    style="border:none; cursor:pointer;"
+                                                                    onclick="event.stopPropagation(); openFinalCardPreview(this, 0);"
+                                                                    title="معاينة">
+                                                                    <i class="fas fa-eye"></i> معاينة
+                                                                </button>
+                                                                <a href="{{ $singleUrl }}" download="{{ $singleName }}"
+                                                                    class="final-file-dl-btn"
+                                                                    onclick="event.stopPropagation();"
+                                                                    title="تحميل">
                                                                     <i class="fas fa-cloud-download-alt"></i> تحميل
                                                                 </a>
                                                                 @if ($canManageBindingFiles)
                                                                     <button type="button" class="final-file-dl-btn"
                                                                         style="border:none; cursor:pointer;"
-                                                                        onclick="document.getElementById('direct_upload_internal_file').click();"
+                                                                        onclick="event.stopPropagation(); document.getElementById('direct_upload_internal_file').click();"
                                                                         title="إضافة / تعديل">
                                                                         <i class="fas fa-upload"></i>
                                                                     </button>
                                                                     <button type="button" class="final-file-dl-btn"
                                                                         style="border:none; cursor:pointer; background:rgba(220,53,69,0.9); color:#fff !important;"
-                                                                        onclick="deleteOrderImage('designer_internal_files', null, '{{ $singleInternal }}')"
+                                                                        onclick="event.stopPropagation(); deleteOrderImage('designer_internal_files', null, '{{ $singleInternal }}');"
                                                                         title="حذف">
                                                                         <i class="fas fa-trash-alt"></i>
                                                                     </button>
@@ -1699,11 +1772,24 @@
                                                         </div>
                                                     @else
                                                         <div class="final-file-empty" style="border-style: solid;">
-                                                            <i class="fas fa-file text-warning"></i>
+                                                            <i class="fas {{ $singleExt === 'pdf' ? 'fa-file-pdf text-danger' : 'fa-file text-warning' }}"></i>
                                                             <span>{{ Str::limit($singleName, 28) }}</span>
-                                                            <a href="{{ $singleUrl }}" download="{{ $singleName }}" class="btn btn-sm btn-outline-primary mt-1">
-                                                                <i class="fas fa-download me-1"></i> تحميل
-                                                            </a>
+                                                            <div class="d-flex align-items-center gap-2 mt-1 flex-wrap justify-content-center">
+                                                                <button type="button" class="btn btn-sm final-file-preview-btn"
+                                                                    onclick="openFinalCardPreview(this, 0)">
+                                                                    <i class="fas fa-eye me-1"></i> معاينة
+                                                                </button>
+                                                                <a href="{{ $singleUrl }}" download="{{ $singleName }}" class="btn btn-sm btn-outline-primary">
+                                                                    <i class="fas fa-download me-1"></i> تحميل
+                                                                </a>
+                                                                @if ($canManageBindingFiles)
+                                                                    <button type="button" class="btn btn-sm btn-outline-danger"
+                                                                        onclick="deleteOrderImage('designer_internal_files', null, '{{ $singleInternal }}')"
+                                                                        title="حذف">
+                                                                        <i class="fas fa-trash-alt"></i>
+                                                                    </button>
+                                                                @endif
+                                                            </div>
                                                         </div>
                                                     @endif
                                                 @elseif ($internalFilesCount > 1)
@@ -1715,7 +1801,7 @@
                                                                 $fileName = basename($internalFile);
                                                                 $fileUrl = asset('storage/' . $internalFile);
                                                             @endphp
-                                                            <div class="final-file-thumb-wrap">
+                                                            <div class="final-file-thumb-wrap" onclick="openFinalCardPreview(this, {{ $idx }})">
                                                                 @if ($isImgFile)
                                                                     <img src="{{ $fileUrl }}"
                                                                         alt="ملف داخلي {{ $idx + 1 }}"
@@ -1743,15 +1829,21 @@
                                                                 @endif
 
                                                                 <div class="final-file-thumb-overlay">
-                                                                    <a href="{{ $fileUrl }}" download="{{ $fileName }}" title="تحميل {{ $fileName }}">
+                                                                    <button type="button" class="final-file-thumb-btn"
+                                                                        onclick="event.stopPropagation(); openFinalCardPreview(this, {{ $idx }});"
+                                                                        title="معاينة {{ $fileName }}">
+                                                                        <i class="fas fa-eye"></i>
+                                                                    </button>
+                                                                    <a href="{{ $fileUrl }}" download="{{ $fileName }}"
+                                                                        onclick="event.stopPropagation();"
+                                                                        title="تحميل {{ $fileName }}">
                                                                         <i class="fas fa-download"></i>
                                                                     </a>
                                                                     @if ($canManageBindingFiles)
-                                                                        <button type="button"
-                                                                            onclick="deleteOrderImage('designer_internal_files', null, '{{ $internalFile }}')"
-                                                                            title="حذف الملف"
-                                                                            style="background: rgba(220,53,69,0.9); border: none; border-radius: 50%; width: 26px; height: 26px; color: #fff; cursor: pointer; display: flex; align-items: center; justify-content: center;">
-                                                                            <i class="fas fa-trash-alt" style="font-size: 10px;"></i>
+                                                                        <button type="button" class="final-file-thumb-btn final-file-thumb-btn--danger"
+                                                                            onclick="event.stopPropagation(); deleteOrderImage('designer_internal_files', null, '{{ $internalFile }}');"
+                                                                            title="حذف الملف">
+                                                                            <i class="fas fa-trash-alt"></i>
                                                                         </button>
                                                                     @endif
                                                                 </div>
@@ -1771,16 +1863,24 @@
                                             </div>
 
                                             {{-- Zone 4: Unified Footer Actions --}}
-                                            @if ($canManageBindingFiles)
+                                            @if ($internalFilesCount > 0 || $canManageBindingFiles)
                                                 <div class="final-file-card-actions">
-                                                    <button type="button" class="btn btn-sm btn-outline-primary"
-                                                        onclick="document.getElementById('direct_upload_internal_file').click();">
-                                                        <i class="fas fa-file-upload"></i> رفع ملف
-                                                    </button>
-                                                    <button type="button" class="btn btn-sm btn-outline-secondary"
-                                                        onclick="document.getElementById('direct_upload_internal_folder').click();">
-                                                        <i class="fas fa-folder-open"></i> رفع مجلد
-                                                    </button>
+                                                    @if ($internalFilesCount > 0)
+                                                        <button type="button" class="btn btn-sm final-file-preview-btn"
+                                                            onclick="openFinalCardPreview(this, 0)">
+                                                            <i class="fas fa-eye"></i> معاينة @if ($internalFilesCount > 1) ({{ $internalFilesCount }}) @endif
+                                                        </button>
+                                                    @endif
+                                                    @if ($canManageBindingFiles)
+                                                        <button type="button" class="btn btn-sm btn-outline-primary"
+                                                            onclick="document.getElementById('direct_upload_internal_file').click();">
+                                                            <i class="fas fa-file-upload"></i> رفع ملف
+                                                        </button>
+                                                        <button type="button" class="btn btn-sm btn-outline-secondary"
+                                                            onclick="document.getElementById('direct_upload_internal_folder').click();">
+                                                            <i class="fas fa-folder-open"></i> رفع مجلد
+                                                        </button>
+                                                    @endif
                                                 </div>
                                             @endif
                                         </div>
@@ -3184,6 +3284,203 @@
             </div>
         </div>
     @endif
+
+    {{-- Modal معاينة ملفات التجليد النهائية بالحجم الكامل --}}
+    <div class="modal fade" id="finalFilePreviewModal" tabindex="-1" aria-hidden="true" dir="rtl">
+        <div class="modal-dialog modal-xl modal-dialog-centered">
+            <div class="modal-content border-0 shadow-lg rounded-4">
+                <div class="modal-header d-flex align-items-center justify-content-between gap-2 border-bottom">
+                    <div class="d-flex align-items-center gap-2 flex-wrap">
+                        <h5 class="modal-title fw-bold mb-0" id="finalPreviewTitle">معاينة الملف</h5>
+                        <span class="badge bg-primary bg-opacity-10 text-primary d-none" id="finalPreviewCounter"></span>
+                        <small class="text-muted" id="finalPreviewFilename"></small>
+                    </div>
+                    <button type="button" class="btn-close m-0" data-bs-dismiss="modal" aria-label="إغلاق"></button>
+                </div>
+                <div class="modal-body p-3">
+                    <div class="final-preview-stage">
+                        <button type="button" class="final-preview-nav-btn final-preview-nav-btn--prev d-none"
+                            id="finalPreviewPrevBtn" title="السابق">
+                            <i class="fas fa-chevron-right"></i>
+                        </button>
+                        <button type="button" class="final-preview-nav-btn final-preview-nav-btn--next d-none"
+                            id="finalPreviewNextBtn" title="التالي">
+                            <i class="fas fa-chevron-left"></i>
+                        </button>
+
+                        <img id="finalPreviewImg" src="" alt="" class="d-none">
+                        <iframe id="finalPreviewPdf" src="" title="معاينة الملف" class="d-none"></iframe>
+
+                        <div id="finalPreviewNonImage" class="d-none text-center p-4">
+                            <i class="fas fa-file-alt text-secondary mb-3" style="font-size: 3rem;"></i>
+                            <div class="fw-bold mb-1" id="finalPreviewNonImageName"></div>
+                            <span class="badge bg-light text-dark border mb-2" id="finalPreviewNonImageExt"></span>
+                            <p class="text-muted small mb-0">لا يمكن عرض هذا النوع مباشرة داخل المعاينة؛ يمكنك تحميله أو فتحه في تبويب جديد.</p>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer d-flex align-items-center justify-content-between flex-wrap gap-2 border-top">
+                    <div class="d-flex align-items-center gap-2 flex-wrap">
+                        <a id="finalPreviewOpenTabBtn" href="#" target="_blank" rel="noopener"
+                            class="btn btn-outline-secondary btn-sm">
+                            <i class="fas fa-external-link-alt me-1"></i> فتح بالحجم الأصلي
+                        </a>
+                        <a id="finalPreviewDownloadBtn" href="#" download class="btn btn-primary btn-sm">
+                            <i class="fas fa-cloud-download-alt me-1"></i> تحميل الملف
+                        </a>
+                    </div>
+                    <button type="button" class="btn btn-light btn-sm" data-bs-dismiss="modal">إغلاق</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        (function() {
+            var previewState = {
+                items: [],
+                index: 0
+            };
+
+            function renderFinalPreview() {
+                var items = previewState.items;
+                if (!items.length) return;
+
+                var idx = ((previewState.index % items.length) + items.length) % items.length;
+                previewState.index = idx;
+                var item = items[idx];
+
+                var titleEl = document.getElementById('finalPreviewTitle');
+                var counterEl = document.getElementById('finalPreviewCounter');
+                var nameEl = document.getElementById('finalPreviewFilename');
+                var prevBtn = document.getElementById('finalPreviewPrevBtn');
+                var nextBtn = document.getElementById('finalPreviewNextBtn');
+                var imgEl = document.getElementById('finalPreviewImg');
+                var pdfEl = document.getElementById('finalPreviewPdf');
+                var nonImgEl = document.getElementById('finalPreviewNonImage');
+                var nonImgNameEl = document.getElementById('finalPreviewNonImageName');
+                var nonImgExtEl = document.getElementById('finalPreviewNonImageExt');
+                var openTabBtn = document.getElementById('finalPreviewOpenTabBtn');
+                var downloadBtn = document.getElementById('finalPreviewDownloadBtn');
+
+                titleEl.textContent = item.title || 'معاينة الملف';
+                nameEl.textContent = item.name || '';
+
+                if (items.length > 1) {
+                    counterEl.textContent = (idx + 1) + ' / ' + items.length;
+                    counterEl.classList.remove('d-none');
+                    prevBtn.classList.remove('d-none');
+                    nextBtn.classList.remove('d-none');
+                } else {
+                    counterEl.classList.add('d-none');
+                    prevBtn.classList.add('d-none');
+                    nextBtn.classList.add('d-none');
+                }
+
+                openTabBtn.href = item.url || '#';
+                downloadBtn.href = item.url || '#';
+                if (item.name) {
+                    downloadBtn.setAttribute('download', item.name);
+                } else {
+                    downloadBtn.removeAttribute('download');
+                }
+
+                imgEl.classList.add('d-none');
+                pdfEl.classList.add('d-none');
+                nonImgEl.classList.add('d-none');
+                pdfEl.src = '';
+
+                var ext = (item.ext || '').toLowerCase();
+                if (item.isImage) {
+                    imgEl.alt = item.title || item.name || 'معاينة الصورة';
+                    imgEl.onerror = function() {
+                        imgEl.classList.add('d-none');
+                        nonImgNameEl.textContent = item.name || '';
+                        nonImgExtEl.textContent = ext ? ext.toUpperCase() : 'FILE';
+                        nonImgEl.classList.remove('d-none');
+                    };
+                    imgEl.src = item.url;
+                    imgEl.classList.remove('d-none');
+                } else if (ext === 'pdf') {
+                    imgEl.src = '';
+                    pdfEl.src = item.url;
+                    pdfEl.classList.remove('d-none');
+                } else {
+                    imgEl.src = '';
+                    nonImgNameEl.textContent = item.name || '';
+                    nonImgExtEl.textContent = ext ? ext.toUpperCase() : 'FILE';
+                    nonImgEl.classList.remove('d-none');
+                }
+            }
+
+            window.openFinalFilePreview = function(items, startIndex) {
+                var list = Array.isArray(items) ? items : (items ? [items] : []);
+                if (!list.length) return;
+
+                previewState.items = list;
+                previewState.index = typeof startIndex === 'number' ? startIndex : 0;
+                renderFinalPreview();
+
+                var modalEl = document.getElementById('finalFilePreviewModal');
+                if (!modalEl) return;
+                if (window.bootstrap && window.bootstrap.Modal) {
+                    window.bootstrap.Modal.getOrCreateInstance(modalEl).show();
+                } else if (window.jQuery) {
+                    window.jQuery(modalEl).modal('show');
+                }
+            };
+
+            window.openFinalCardPreview = function(triggerEl, startIndex) {
+                var container = triggerEl ? triggerEl.closest('[data-preview-items]') : null;
+                if (!container) return;
+                try {
+                    var raw = container.getAttribute('data-preview-items');
+                    var items = raw ? JSON.parse(raw) : [];
+                    window.openFinalFilePreview(items, startIndex || 0);
+                } catch (e) {
+                    // Fallback ignored if JSON parsing fails
+                }
+            };
+
+            document.addEventListener('DOMContentLoaded', function() {
+                var modalEl = document.getElementById('finalFilePreviewModal');
+                var prevBtn = document.getElementById('finalPreviewPrevBtn');
+                var nextBtn = document.getElementById('finalPreviewNextBtn');
+
+                if (prevBtn) {
+                    prevBtn.addEventListener('click', function() {
+                        previewState.index -= 1;
+                        renderFinalPreview();
+                    });
+                }
+                if (nextBtn) {
+                    nextBtn.addEventListener('click', function() {
+                        previewState.index += 1;
+                        renderFinalPreview();
+                    });
+                }
+                if (modalEl) {
+                    modalEl.addEventListener('hidden.bs.modal', function() {
+                        var imgEl = document.getElementById('finalPreviewImg');
+                        var pdfEl = document.getElementById('finalPreviewPdf');
+                        if (imgEl) imgEl.src = '';
+                        if (pdfEl) pdfEl.src = '';
+                    });
+                }
+                document.addEventListener('keydown', function(e) {
+                    if (!modalEl || !modalEl.classList.contains('show') || previewState.items.length <= 1) return;
+                    if (e.key === 'ArrowRight') {
+                        previewState.index -= 1;
+                        renderFinalPreview();
+                    } else if (e.key === 'ArrowLeft') {
+                        previewState.index += 1;
+                        renderFinalPreview();
+                    }
+                });
+            });
+        })();
+    </script>
+
     <script>
         window.orderShowConfig = {
             csrfToken: '{{ csrf_token() }}',

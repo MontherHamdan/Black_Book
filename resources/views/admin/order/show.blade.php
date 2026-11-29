@@ -404,6 +404,99 @@
                 opacity: 1;
             }
         }
+
+        /* Binding Pre-Files FAQ Accordion */
+        .binding-faq-accordion {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        .binding-faq-item {
+            border: 1px solid #e2e8f0;
+            border-radius: 14px;
+            background: #ffffff;
+            overflow: hidden;
+            transition: border-color 0.2s ease, box-shadow 0.2s ease;
+        }
+
+        .binding-faq-item:hover {
+            border-color: #cbd5e1;
+        }
+
+        .binding-faq-trigger {
+            width: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 13px 16px;
+            background: #f8fafc;
+            border: none;
+            text-align: right;
+            cursor: pointer;
+            transition: background-color 0.2s ease;
+        }
+
+        .binding-faq-trigger:hover,
+        .binding-faq-trigger[aria-expanded="true"] {
+            background: #f1f5f9;
+        }
+
+        .binding-faq-title-wrap {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-weight: 700;
+            font-size: 0.95rem;
+            color: #0f172a;
+        }
+
+        .binding-card .card-body .binding-faq-icon {
+            width: 32px;
+            height: 32px;
+            border-radius: 9px;
+            background: rgba(79, 70, 229, 0.1);
+            color: #4f46e5 !important;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.85rem;
+            flex-shrink: 0;
+        }
+
+        .binding-faq-meta {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .binding-card .card-body .binding-faq-pill {
+            font-size: 0.78rem;
+            font-weight: 600;
+            padding: 4px 10px;
+            border-radius: 999px;
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            color: #475569 !important;
+        }
+
+        .binding-card .card-body .binding-faq-chevron {
+            color: #64748b !important;
+            font-size: 0.85rem;
+            transition: transform 0.22s ease;
+        }
+
+        .binding-faq-trigger[aria-expanded="true"] .binding-faq-chevron {
+            transform: rotate(180deg);
+        }
+
+        .binding-faq-body {
+            padding: 16px;
+            border-top: 1px solid #e2e8f0;
+            background: #ffffff;
+        }
     </style>
 @endpush
 
@@ -652,8 +745,6 @@
 
         {{-- ✅ Tabs --}}
         <div class="order-tabs">
-            @include('admin.order.product-question')
-
             <ul class="nav nav-tabs justify-content-center" id="orderTabs" role="tablist" style="direction: rtl;">
                 <li class="nav-item" role="presentation">
                     <button class="nav-link active" id="tab-order-details-tab" data-bs-toggle="tab"
@@ -712,6 +803,8 @@
                                 <strong>اسم المنتج:</strong>
                                 <span>{{ $order->bookType->name_ar ?? 'غير متوفر' }}</span>
                             </div>
+
+                            @include('admin.order.product-question')
 
                             @if ($order->bookColor || ($order->bookType && $order->bookType->colors && $order->bookType->colors->isNotEmpty()))
                                 <div class="info-row">
@@ -845,18 +938,11 @@
                                     @endif
                                 </strong>
 
-                                @if (filled($order->additional_images_placement))
-                                    <div class="mb-3">
-                                        <span class="text-muted">موضع الصور الداخلية:</span>
-                                        @if ($order->additional_images_placement === 'beginning')
-                                            <span class="badge bg-primary">في البداية</span>
-                                        @elseif ($order->additional_images_placement === 'distributed')
-                                            <span class="badge bg-info text-dark">موزعة</span>
-                                        @else
-                                            <span class="badge bg-secondary">{{ $order->additional_images_placement }}</span>
-                                        @endif
-                                    </div>
-                                @endif
+                                @include('admin.order.partials.additional-images-placement', [
+                                    'order' => $order,
+                                    'imagesCount' => $internalImagesCount,
+                                    'align' => 'center',
+                                ])
 
                                 @if ($internalImagesCount > 0)
                                     <div id="internalImagesCarousel" class="carousel slide mb-3" data-bs-ride="false">
@@ -1068,165 +1154,262 @@
                                 @csrf
                                 @method('PUT')
 
-                                {{-- 🔹 ملخص سريع للتجليد --}}
-                                <div class="graduate-meta-row">
-                                    {{-- حالة الإضافات --}}
-                                    <div class="graduate-meta-item">
-                                        <div class="graduate-meta-label">حالة الإضافات</div>
-                                        <div class="graduate-meta-value">
-                                            <div class="graduate-meta-icon">
-                                                <i class="fas fa-plus-square"></i>
+                                @php
+                                    $placementPill = match ($order->additional_images_placement) {
+                                        'distributed' => 'موزعة',
+                                        'beginning' => 'في البداية',
+                                        default => null,
+                                    };
+                                    $decorationPill = $order->customDecorationUpload
+                                        ? 'تصميم رفعه العميل'
+                                        : ($order->bookDecoration
+                                            ? ($order->bookDecoration->name ?: 'زخرفة محددة')
+                                            : 'لا توجد زخرفة');
+                                @endphp
+
+                                <div class="binding-faq-accordion mb-4" id="bindingPreFilesFaq">
+                                    {{-- 1) ملخص سريع للتجليد --}}
+                                    <div class="binding-faq-item">
+                                        <button type="button" class="binding-faq-trigger" data-bs-toggle="collapse"
+                                            data-bs-target="#bindingFaqSummary" aria-expanded="false"
+                                            aria-controls="bindingFaqSummary">
+                                            <div class="binding-faq-title-wrap">
+                                                <span class="binding-faq-icon"><i class="fas fa-layer-group"></i></span>
+                                                <span>ملخص سريع للتجليد</span>
                                             </div>
-                                            @if ($order->is_with_additives)
-                                                <span>يوجد إضافات</span>
-                                            @else
-                                                <span class="text-muted">لا يوجد إضافات</span>
-                                            @endif
+                                            <div class="binding-faq-meta">
+                                                <span class="binding-faq-pill">{{ $order->is_with_additives ? 'يوجد إضافات' : 'بدون إضافات' }}</span>
+                                                <span class="binding-faq-pill">{{ $pagesCount > 0 ? $pagesCount . ' ورقة' : 'الورق غير محدد' }}</span>
+                                                <span class="binding-faq-pill">{{ $order->is_sponge ? 'مع إسفنج' : 'بدون إسفنج' }}</span>
+                                                <i class="fas fa-chevron-down binding-faq-chevron"></i>
+                                            </div>
+                                        </button>
+                                        <div id="bindingFaqSummary" class="collapse">
+                                            <div class="binding-faq-body">
+                                                <div class="graduate-meta-row">
+                                                    <div class="graduate-meta-item">
+                                                        <div class="graduate-meta-label">حالة الإضافات</div>
+                                                        <div class="graduate-meta-value">
+                                                            <div class="graduate-meta-icon">
+                                                                <i class="fas fa-plus-square"></i>
+                                                            </div>
+                                                            @if ($order->is_with_additives)
+                                                                <span>يوجد إضافات</span>
+                                                            @else
+                                                                <span class="text-muted">لا يوجد إضافات</span>
+                                                            @endif
+                                                        </div>
+                                                    </div>
+
+                                                    <div class="graduate-meta-item">
+                                                        <div class="graduate-meta-label">عدد الورق</div>
+                                                        <div class="graduate-meta-value">
+                                                            <div class="graduate-meta-icon">
+                                                                <i class="fas fa-book"></i>
+                                                            </div>
+                                                            <span>
+                                                                @if ($pagesCount > 0)
+                                                                    {{ $pagesCount }} ورقة
+                                                                @else
+                                                                    غير محدد
+                                                                @endif
+                                                            </span>
+                                                        </div>
+                                                    </div>
+
+                                                    <div class="graduate-meta-item">
+                                                        <div class="graduate-meta-label">الإسفنج</div>
+                                                        <div class="graduate-meta-value">
+                                                            <div class="graduate-meta-icon">
+                                                                <i class="fas fa-border-all"></i>
+                                                            </div>
+                                                            <span>{{ $order->is_sponge ? 'مع إسفنج' : 'بدون إسفنج' }}</span>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            </div>
                                         </div>
                                     </div>
 
-                                    {{-- عدد الورق --}}
-                                    <div class="graduate-meta-item">
-                                        <div class="graduate-meta-label">عدد الورق</div>
-                                        <div class="graduate-meta-value">
-                                            <div class="graduate-meta-icon">
-                                                <i class="fas fa-book"></i>
+                                    {{-- 2) تفاصيل الإضافات --}}
+                                    <div class="binding-faq-item">
+                                        <button type="button" class="binding-faq-trigger" data-bs-toggle="collapse"
+                                            data-bs-target="#bindingFaqAdditives" aria-expanded="false"
+                                            aria-controls="bindingFaqAdditives">
+                                            <div class="binding-faq-title-wrap">
+                                                <span class="binding-faq-icon"><i class="fas fa-list-check"></i></span>
+                                                <span>تفاصيل الإضافات</span>
                                             </div>
-                                            <span>
-                                                @if ($pagesCount > 0)
-                                                    {{ $pagesCount }} ورقة
-                                                @else
-                                                    غير محدد
-                                                @endif
-                                            </span>
-                                        </div>
-                                    </div>
-
-                                    {{-- حالة الإسفنج --}}
-                                    <div class="graduate-meta-item">
-                                        <div class="graduate-meta-label">الإسفنج</div>
-                                        <div class="graduate-meta-value">
-                                            <div class="graduate-meta-icon">
-                                                <i class="fas fa-border-all"></i>
+                                            <div class="binding-faq-meta">
+                                                <span class="binding-faq-pill">صور داخلية: {{ $internalImagesCountBinding }}</span>
+                                                <span class="binding-faq-pill">{{ $order->hasDecoration() ? 'مع زخرفة' : 'بدون زخرفة' }}</span>
+                                                <i class="fas fa-chevron-down binding-faq-chevron"></i>
                                             </div>
-                                            <span>
-                                                {{ $order->is_sponge ? 'مع إسفنج' : 'بدون إسفنج' }}
-                                            </span>
-                                        </div>
-                                    </div>
+                                        </button>
+                                        <div id="bindingFaqAdditives" class="collapse">
+                                            <div class="binding-faq-body">
+                                                <div class="note-box-light">
+                                                    <div class="form-check mb-2">
+                                                        <input class="form-check-input" type="checkbox" disabled
+                                                            {{ $internalImagesCountBinding > 0 ? 'checked' : '' }}>
+                                                        <label class="form-check-label">
+                                                            صور داخلية
+                                                            @if ($internalImagesCountBinding > 0)
+                                                                (عدد: {{ $internalImagesCountBinding }})
+                                                            @endif
+                                                        </label>
+                                                    </div>
 
+                                                    <div class="form-check mb-0">
+                                                        <input class="form-check-input" type="checkbox" disabled
+                                                            {{ $order->hasDecoration() ? 'checked' : '' }}>
+                                                        <label class="form-check-label">
+                                                            زخرفة
+                                                            @if ($order->customDecorationUpload)
+                                                                (تصميم رفعه العميل)
+                                                            @elseif ($order->bookDecoration)
+                                                                @if (!empty($order->bookDecoration->name))
+                                                                    ({{ $order->bookDecoration->name }})
+                                                                @else
+                                                                    (صورة زخرفة مرفوعة)
+                                                                @endif
+                                                            @else
+                                                                <span class="ms-1 text-muted">(لا توجد زخرفة محددة)</span>
+                                                            @endif
+                                                        </label>
 
-                                </div>
-
-                                <div class="section-separator"></div>
-
-                                {{-- 🔹 تفاصيل الإضافات --}}
-                                <div class="row">
-                                    <div class="col-md-7 mb-3">
-                                        <div class="section-label">تفاصيل الإضافات</div>
-
-                                        <div class="note-box-light">
-                                            {{-- صور داخلية --}}
-                                            <div class="form-check mb-2">
-                                                <input class="form-check-input" type="checkbox" disabled
-                                                    {{ $internalImagesCountBinding > 0 ? 'checked' : '' }}>
-                                                <label class="form-check-label">
-                                                    صور داخلية
-                                                    @if ($internalImagesCountBinding > 0)
-                                                        (عدد: {{ $internalImagesCountBinding }})
-                                                    @endif
-                                                </label>
-                                            </div>
-
-                                            {{-- زخرفة --}}
-                                            <div class="form-check mb-2">
-                                                <input class="form-check-input" type="checkbox" disabled
-                                                    {{ $order->hasDecoration() ? 'checked' : '' }}>
-                                                <label class="form-check-label">
-                                                    زخرفة
-                                                    @if ($order->customDecorationUpload)
-                                                        (تصميم رفعه العميل)
-                                                    @elseif ($order->bookDecoration)
-                                                        @if (!empty($order->bookDecoration->name))
-                                                            ({{ $order->bookDecoration->name }})
-                                                        @else
-                                                            (صورة زخرفة مرفوعة)
+                                                        @if ($order->bookDecoration && $order->bookDecoration->image)
+                                                            <div class="mt-2">
+                                                                <img src="{{ $order->bookDecoration->image }}" alt="صورة الزخرفة"
+                                                                    style="max-height: 60px; border-radius: 4px; border: 1px solid #ddd;">
+                                                            </div>
                                                         @endif
-                                                    @else
-                                                        <span class="ms-1 text-muted">(لا توجد زخرفة محددة)</span>
-                                                    @endif
-                                                </label>
-
-                                                @if ($order->bookDecoration && $order->bookDecoration->image)
-                                                    <div class="mt-1">
-                                                        <img src="{{ $order->bookDecoration->image }}" alt="صورة الزخرفة"
-                                                            style="max-height: 60px; border-radius: 4px; border: 1px solid #ddd;">
                                                     </div>
-                                                @endif
+                                                </div>
                                             </div>
-
-
                                         </div>
                                     </div>
 
+                                    {{-- 3) الصور الداخلية داخل تجليد الدفتر --}}
+                                    <div class="binding-faq-item">
+                                        <button type="button" class="binding-faq-trigger" data-bs-toggle="collapse"
+                                            data-bs-target="#bindingFaqInternalImages" aria-expanded="false"
+                                            aria-controls="bindingFaqInternalImages">
+                                            <div class="binding-faq-title-wrap">
+                                                <span class="binding-faq-icon"><i class="fas fa-images"></i></span>
+                                                <span>الصور الداخلية داخل تجليد الدفتر</span>
+                                            </div>
+                                            <div class="binding-faq-meta">
+                                                <span class="binding-faq-pill">عدد: {{ $internalImagesCountBinding }}</span>
+                                                @if ($placementPill)
+                                                    <span class="binding-faq-pill">{{ $placementPill }}</span>
+                                                @endif
+                                                <i class="fas fa-chevron-down binding-faq-chevron"></i>
+                                            </div>
+                                        </button>
+                                        <div id="bindingFaqInternalImages" class="collapse">
+                                            <div class="binding-faq-body">
+                                                @include('admin.order.partials.additional-images-placement', [
+                                                    'order' => $order,
+                                                    'imagesCount' => $internalImagesCountBinding,
+                                                    'align' => 'start',
+                                                ])
 
+                                                @if ($internalImagesCountBinding > 0)
+                                                    <div class="d-flex flex-wrap" style="gap: 8px;">
+                                                        @foreach ($bindingInternalImages as $index => $img)
+                                                            @php
+                                                                $srcBinding = resolveOrderImageUrl($img->image_path ?? null);
+                                                            @endphp
 
-                                </div>
+                                                            @if ($srcBinding)
+                                                                <div>
+                                                                    <img src="{{ $srcBinding }}" class="unified-image mb-2"
+                                                                        style="width:100%;max-width:350px;height:350px;object-fit:cover;object-position:center;border-radius:12px;display:block;margin:0 auto;"
+                                                                        alt="صورة داخلية {{ $index + 1 }}">
+                                                                </div>
+                                                            @endif
+                                                        @endforeach
+                                                    </div>
+                                                @else
+                                                    <p class="text-muted mb-0">لا توجد صور داخلية لهذا التجليد.</p>
+                                                @endif
+                                            </div>
+                                        </div>
+                                    </div>
 
-                                <div class="section-separator"></div>
+                                    {{-- 4) صورة الزخرفة في تجليد الدفتر --}}
+                                    <div class="binding-faq-item">
+                                        <button type="button" class="binding-faq-trigger" data-bs-toggle="collapse"
+                                            data-bs-target="#bindingFaqDecoration" aria-expanded="false"
+                                            aria-controls="bindingFaqDecoration">
+                                            <div class="binding-faq-title-wrap">
+                                                <span class="binding-faq-icon"><i class="fas fa-feather-alt"></i></span>
+                                                <span>صورة الزخرفة في تجليد الدفتر</span>
+                                            </div>
+                                            <div class="binding-faq-meta">
+                                                <span class="binding-faq-pill">{{ $decorationPill }}</span>
+                                                <i class="fas fa-chevron-down binding-faq-chevron"></i>
+                                            </div>
+                                        </button>
+                                        <div id="bindingFaqDecoration" class="collapse">
+                                            <div class="binding-faq-body">
+                                                @if ($order->customDecorationUpload)
+                                                    @include('admin.order.customer-design', ['upload' => $order->customDecorationUpload, 'label' => 'الزخرفة'])
+                                                @elseif ($order->bookDecoration)
+                                                    @if ($order->bookDecoration->name)
+                                                        <p class="mb-2 text-center fw-bold">
+                                                            {{ $order->bookDecoration->name }}
+                                                        </p>
+                                                    @endif
 
-                                {{-- 🔹 الصور الداخلية داخل تجليد الدفتر --}}
-                                <div class="mb-3">
-                                    <div class="section-label">الصور الداخلية داخل تجليد الدفتر</div>
+                                                    @if ($order->bookDecoration->image)
+                                                        <img src="{{ $order->bookDecoration->image }}" class="mb-2"
+                                                            style="max-width: 100%; width: auto; height: auto; object-fit: contain; border-radius: 12px; display: block; margin: 0 auto;"
+                                                            alt="صورة الزخرفة">
+                                                    @else
+                                                        <p class="text-muted mb-0">لا توجد صورة للزخرفة.</p>
+                                                    @endif
+                                                @else
+                                                    <p class="text-muted mb-0">لا توجد زخرفة محددة.</p>
+                                                @endif
 
-                                    @if ($internalImagesCountBinding > 0)
-                                        <div class="d-flex flex-wrap" style="gap: 8px;">
-                                            @foreach ($bindingInternalImages as $index => $img)
-                                                @php
-                                                    $srcBinding = resolveOrderImageUrl($img->image_path ?? null);
-                                                @endphp
-
-                                                @if ($srcBinding)
-                                                    <div>
-                                                        <img src="{{ $srcBinding }}" class="unified-image mb-2"
-                                                            style="width:100%;max-width:350px;height:350px;object-fit:cover;object-position:center;border-radius:12px;display:block;margin:0 auto;"
-                                                            alt="صورة داخلية {{ $index + 1 }}">
+                                                @if (filled($order->decoration_note))
+                                                    <div class="mt-3" style="text-align: right;">
+                                                        <strong class="d-block mb-1">ملاحظة الزخرفة:</strong>
+                                                        <div class="note-box auto-dir" dir="auto"
+                                                            @if (function_exists('detectLang')) lang="{{ detectLang($order->decoration_note) }}" @endif>
+                                                            {!! nl2br(e($order->decoration_note)) !!}
+                                                        </div>
                                                     </div>
                                                 @endif
-                                            @endforeach
+                                            </div>
                                         </div>
-                                    @else
-                                        <p class="text-muted mb-0">لا توجد صور داخلية لهذا التجليد.</p>
+                                    </div>
+
+                                    {{-- 5) ملف الإهداء المرفق من العميل (إن وجد) --}}
+                                    @if ($order->customGiftUpload)
+                                        <div class="binding-faq-item">
+                                            <button type="button" class="binding-faq-trigger" data-bs-toggle="collapse"
+                                                data-bs-target="#bindingFaqCustomGift" aria-expanded="false"
+                                                aria-controls="bindingFaqCustomGift">
+                                                <div class="binding-faq-title-wrap">
+                                                    <span class="binding-faq-icon"><i class="fas fa-gift"></i></span>
+                                                    <span>الإهداء — تصميم رفعه العميل</span>
+                                                </div>
+                                                <div class="binding-faq-meta">
+                                                    <span class="binding-faq-pill">{{ $order->customGiftUpload->original_name }}</span>
+                                                    <i class="fas fa-chevron-down binding-faq-chevron"></i>
+                                                </div>
+                                            </button>
+                                            <div id="bindingFaqCustomGift" class="collapse">
+                                                <div class="binding-faq-body">
+                                                    @include('admin.order.customer-design', ['upload' => $order->customGiftUpload, 'label' => 'الإهداء'])
+                                                </div>
+                                            </div>
+                                        </div>
                                     @endif
                                 </div>
-
-                                <div class="section-separator"></div>
-
-                                {{-- 🔹 صورة الزخرفة في تجليد الدفتر --}}
-                                <div class="mb-3">
-                                    <div class="section-label">صورة الزخرفة في تجليد الدفتر</div>
-
-                                    @if ($order->customDecorationUpload)
-                                        @include('admin.order.customer-design', ['upload' => $order->customDecorationUpload, 'label' => 'الزخرفة'])
-                                    @elseif ($order->bookDecoration)
-                                        <p class="mb-1" style="font-weight: bold;">
-                                            {{ $order->bookDecoration->name }}
-                                        </p>
-
-                                        @if ($order->bookDecoration->image)
-                                            <img src="{{ $order->bookDecoration->image }}" class="unified-image mb-2"
-                                                style="width:100%;max-width:350px;height:350px;object-fit:cover;object-position:center;border-radius:12px;display:block;margin:0 auto;"
-                                                alt="صورة الزخرفة">
-                                        @else
-                                            <p class="text-muted mb-0">لا توجد صورة للزخرفة.</p>
-                                        @endif
-                                    @else
-                                        <p class="text-muted mb-0">لا توجد زخرفة محددة.</p>
-                                    @endif
-                                </div>
-                                <div class="section-separator"></div>
-
-                                @include('admin.order.customer-design', ['upload' => $order->customGiftUpload, 'label' => 'الإهداء'])
 
                                 {{-- ✅ ملفات التجليد النهائية — تصميم مبهر --}}
                                 @php
@@ -1286,445 +1469,277 @@
                                         @endif
                                     </div>
 
-                                    {{-- شبكة البطاقات --}}
+                                    {{-- شبكة البطاقات الموحّدة (2×2 بأبعاد موحدة) --}}
+                                    @php
+                                        $singleFinalCards = [
+                                            [
+                                                'title' => 'التصميم النهائي',
+                                                'icon' => 'fas fa-paint-brush',
+                                                'iconClass' => 'design-icon',
+                                                'statusClass' => $isDesignUploaded ? 'final-file-status-pill--ready' : 'final-file-status-pill--pending',
+                                                'statusIcon' => $isDesignUploaded ? 'fas fa-check-circle' : 'fas fa-exclamation-circle',
+                                                'statusText' => $isDesignUploaded ? '1 / 1 (جاهز)' : '0 / 1 (متبقي 1)',
+                                                'file' => $order->designer_design_file,
+                                                'fieldName' => 'designer_design_file',
+                                                'fileInputId' => 'direct_upload_design_file',
+                                                'folderInputId' => 'direct_upload_design_folder',
+                                                'emptyIcon' => 'fas fa-file',
+                                                'emptyText' => 'لم يتم الرفع بعد (مطلوب 1)',
+                                                'isMutedEmpty' => false,
+                                                'infoTag' => 'ملف التصميم الرئيسي',
+                                                'svgButtons' => !empty($finalDesignSvg) ? [
+                                                    ['class' => 'btn-dark js-copy-final-svg-btn', 'icon' => 'fas fa-copy', 'label' => 'نسخ SVG'],
+                                                    ['class' => 'btn-outline-dark js-download-final-svg-file-btn', 'icon' => 'fas fa-file-code', 'label' => 'تنزيل SVG', 'filename' => 'FinalDesign_Order_' . $order->id],
+                                                ] : [],
+                                            ],
+                                            [
+                                                'title' => 'الزخرفة',
+                                                'icon' => 'fas fa-feather-alt',
+                                                'iconClass' => 'decoration-icon',
+                                                'statusClass' => !$isDecorationRequired ? 'final-file-status-pill--muted' : ($isDecorationUploaded ? 'final-file-status-pill--ready' : 'final-file-status-pill--pending'),
+                                                'statusIcon' => !$isDecorationRequired ? 'fas fa-minus-circle' : ($isDecorationUploaded ? 'fas fa-check-circle' : 'fas fa-exclamation-circle'),
+                                                'statusText' => !$isDecorationRequired ? 'غير مطلوبة (0/0)' : ($isDecorationUploaded ? '1 / 1 (جاهز)' : '0 / 1 (متبقي 1)'),
+                                                'file' => $order->designer_decoration_file,
+                                                'fieldName' => 'designer_decoration_file',
+                                                'fileInputId' => 'direct_upload_decoration_file',
+                                                'folderInputId' => 'direct_upload_decoration_folder',
+                                                'emptyIcon' => 'fas fa-feather-alt',
+                                                'emptyText' => $isDecorationRequired ? 'لم يتم الرفع بعد (مطلوب 1)' : 'لا توجد زخرفة مطلوبة لهذا الطلب',
+                                                'isMutedEmpty' => !$isDecorationRequired,
+                                                'infoTag' => $isDecorationRequired ? 'الزخرفة مطلوبة' : 'بدون زخرفة',
+                                                'svgButtons' => !empty($decorationDesignSvg) ? [
+                                                    ['class' => 'btn-dark js-copy-decoration-svg-btn', 'icon' => 'fas fa-copy', 'label' => 'نسخ SVG'],
+                                                ] : [],
+                                            ],
+                                            [
+                                                'title' => 'الإهداء المخصص',
+                                                'icon' => 'fas fa-gift',
+                                                'iconClass' => 'gift-icon',
+                                                'statusClass' => !$isGiftRequired ? 'final-file-status-pill--muted' : ($isGiftUploaded ? 'final-file-status-pill--ready' : 'final-file-status-pill--pending'),
+                                                'statusIcon' => !$isGiftRequired ? 'fas fa-minus-circle' : ($isGiftUploaded ? 'fas fa-check-circle' : 'fas fa-exclamation-circle'),
+                                                'statusText' => !$isGiftRequired ? ($order->gift_type === 'default' ? 'موحّد (غير مطلوب)' : 'بدون إهداء (غير مطلوب)') : ($isGiftUploaded ? '1 / 1 (جاهز)' : '0 / 1 (متبقي 1)'),
+                                                'file' => $order->designer_gift_file,
+                                                'fieldName' => 'designer_gift_file',
+                                                'fileInputId' => 'direct_upload_gift_file',
+                                                'folderInputId' => 'direct_upload_gift_folder',
+                                                'emptyIcon' => 'fas fa-gift',
+                                                'emptyText' => $isGiftRequired ? 'لم يتم الرفع بعد (مطلوب 1 إهداء مخصص)' : ($order->gift_type === 'default' ? 'إهداء موحّد (لا يتطلب ملف مخصص)' : 'الطلب بدون إهداء'),
+                                                'isMutedEmpty' => !$isGiftRequired,
+                                                'infoTag' => $isGiftRequired ? ($order->customGiftUpload ? 'مرفق تصميم من العميل' : 'عبارة مخصّصة') : ($order->gift_type === 'default' ? 'إهداء موحّد' : 'بدون إهداء'),
+                                                'svgButtons' => [],
+                                            ],
+                                        ];
+                                    @endphp
+
                                     <div class="final-files-grid">
-
-                                        {{-- 1) التصميم النهائي --}}
-                                        <div class="final-file-card">
-                                            <div class="final-file-card-icon design-icon">
-                                                <i class="fas fa-paint-brush"></i>
-                                            </div>
-                                            <div class="final-file-card-label justify-content-between w-100 flex-wrap">
-                                                <span>التصميم النهائي</span>
-                                                @if ($isDesignUploaded)
-                                                    <span class="badge" style="background: #d1fae5; color: #065f46; font-size: 0.72rem; border-radius: 20px; padding: 3px 8px;">
-                                                        <i class="fas fa-check-circle me-1"></i> 1 / 1 (جاهز)
-                                                    </span>
-                                                @else
-                                                    <span class="badge" style="background: #fee2e2; color: #991b1b; font-size: 0.72rem; border-radius: 20px; padding: 3px 8px;">
-                                                        <i class="fas fa-exclamation-circle me-1"></i> 0 / 1 (متبقي 1)
-                                                    </span>
-                                                @endif
-                                            </div>
-                                            @if (!empty($finalDesignSvg))
-                                                <div
-                                                    class="text-center mb-2 d-flex gap-2 justify-content-center flex-wrap">
-                                                    <button type="button"
-                                                        class="btn btn-sm btn-dark js-copy-final-svg-btn">
-                                                        <i class="fas fa-copy me-1"></i> نسخ SVG
-                                                    </button>
-                                                    <button type="button"
-                                                        class="btn btn-sm btn-outline-dark js-download-final-svg-file-btn"
-                                                        data-filename="FinalDesign_Order_{{ $order->id }}">
-                                                        <i class="fas fa-file-code me-1"></i> تنزيل SVG
-                                                    </button>
-                                                </div>
-                                            @endif
-                                            @if ($order->designer_design_file)
-                                                <div class="final-file-img-wrap">
-                                                    <div class="final-file-img-wrap image-wrapper-relative">
-                                                        <img src="{{ asset('storage/' . $order->designer_design_file) }}"
-                                                            alt="التصميم النهائي">
-                                                    </div>
-                                                    <div
-                                                        class="final-file-img-overlay d-flex gap-2 justify-content-center">
-                                                        <a href="{{ asset('storage/' . $order->designer_design_file) }}"
-                                                            download class="final-file-dl-btn" title="تحميل">
-                                                            <i class="fas fa-cloud-download-alt"></i> تحميل
-                                                        </a>
-                                                        @if ($canManageBindingFiles)
-                                                            <button type="button" class="final-file-dl-btn"
-                                                                style="border:none; cursor:pointer;"
-                                                                onclick="document.getElementById('direct_upload_design_file').click();"
-                                                                title="تعديل">
-                                                                <i class="fas fa-upload"></i>
-                                                            </button>
-                                                            <button type="button" class="final-file-dl-btn"
-                                                                style="border:none; cursor:pointer; background:rgba(220,53,69,0.85);"
-                                                                onclick="deleteOrderImage('designer_design_file')"
-                                                                title="حذف">
-                                                                <i class="fas fa-trash-alt"></i>
-                                                            </button>
-                                                        @endif
-                                                    </div>
-                                                </div>
-                                                @if ($canManageBindingFiles)
-                                                    <div class="text-center mt-2">
-                                                        <button type="button" class="btn btn-sm btn-outline-secondary"
-                                                            onclick="document.getElementById('direct_upload_design_file').click();">
-                                                            <i class="fas fa-upload me-1"></i> رفع ملف جديد
-                                                        </button>
-                                                    </div>
-                                                @endif
-                                            @else
-                                                <div class="final-file-empty">
-                                                    <i class="fas fa-file"></i>
-                                                    <span>لم يتم الرفع بعد (مطلوب 1)</span>
-                                                    @if ($canManageBindingFiles)
-                                                        <div class="d-flex gap-2 mt-2 justify-content-center flex-wrap">
-                                                            <button type="button" class="btn btn-sm btn-outline-primary"
-                                                                onclick="document.getElementById('direct_upload_design_file').click();">
-                                                                <i class="fas fa-file-upload me-1"></i> رفع ملف
-                                                            </button>
-                                                            <button type="button"
-                                                                class="btn btn-sm btn-outline-secondary"
-                                                                onclick="document.getElementById('direct_upload_design_folder').click();">
-                                                                <i class="fas fa-folder-open me-1"></i> رفع مجلد
-                                                            </button>
+                                        @foreach ($singleFinalCards as $card)
+                                            <div class="final-file-card">
+                                                {{-- Zone 1: Header --}}
+                                                <div class="final-file-card-head">
+                                                    <div class="final-file-card-title-group">
+                                                        <div class="final-file-card-icon {{ $card['iconClass'] }}">
+                                                            <i class="{{ $card['icon'] }}"></i>
                                                         </div>
-                                                    @endif
-                                                </div>
-                                            @endif
-                                        </div>
-
-
-                                        {{-- 2) الزخرفة --}}
-                                        <div class="final-file-card">
-                                            <div class="final-file-card-icon decoration-icon">
-                                                <i class="fas fa-feather-alt"></i>
-                                            </div>
-                                            <div class="final-file-card-label justify-content-between w-100 flex-wrap">
-                                                <span>الزخرفة</span>
-                                                @if (!$isDecorationRequired)
-                                                    <span class="badge" style="background: #f1f5f9; color: #64748b; font-size: 0.72rem; border-radius: 20px; padding: 3px 8px;" title="الزبون لم يختر زخرفة لهذا الطلب">
-                                                        <i class="fas fa-minus-circle me-1"></i> غير مطلوبة (0/0)
-                                                    </span>
-                                                @elseif ($isDecorationUploaded)
-                                                    <span class="badge" style="background: #d1fae5; color: #065f46; font-size: 0.72rem; border-radius: 20px; padding: 3px 8px;">
-                                                        <i class="fas fa-check-circle me-1"></i> 1 / 1 (جاهز)
-                                                    </span>
-                                                @else
-                                                    <span class="badge" style="background: #fee2e2; color: #991b1b; font-size: 0.72rem; border-radius: 20px; padding: 3px 8px;">
-                                                        <i class="fas fa-exclamation-circle me-1"></i> 0 / 1 (متبقي 1)
-                                                    </span>
-                                                @endif
-                                            </div>
-                                            @if (!empty($decorationDesignSvg))
-                                                <div
-                                                    class="text-center mb-2 d-flex gap-2 justify-content-center flex-wrap">
-                                                    <button type="button"
-                                                        class="btn btn-sm btn-dark js-copy-decoration-svg-btn">
-                                                        <i class="fas fa-copy me-1"></i> نسخ SVG
-                                                    </button>
-                                                </div>
-                                            @endif
-                                            @if ($order->designer_decoration_file)
-                                                <div class="final-file-img-wrap">
-                                                    <img src="{{ asset('storage/' . $order->designer_decoration_file) }}"
-                                                        alt="الزخرفة">
-                                                    <div
-                                                        class="final-file-img-overlay d-flex gap-2 justify-content-center">
-                                                        <a href="{{ asset('storage/' . $order->designer_decoration_file) }}"
-                                                            download class="final-file-dl-btn" title="تحميل">
-                                                            <i class="fas fa-cloud-download-alt"></i> تحميل
-                                                        </a>
-                                                        @if ($canManageBindingFiles)
-                                                            <button type="button" class="final-file-dl-btn"
-                                                                style="border:none; cursor:pointer;"
-                                                                onclick="document.getElementById('direct_upload_decoration_file').click();"
-                                                                title="تعديل">
-                                                                <i class="fas fa-upload"></i>
-                                                            </button>
-                                                            <button type="button" class="final-file-dl-btn"
-                                                                style="border:none; cursor:pointer; background:rgba(220,53,69,0.85);"
-                                                                onclick="deleteOrderImage('designer_decoration_file')"
-                                                                title="حذف">
-                                                                <i class="fas fa-trash-alt"></i>
-                                                            </button>
-                                                        @endif
+                                                        <span class="final-file-card-label">{{ $card['title'] }}</span>
                                                     </div>
+                                                    <span class="final-file-status-pill {{ $card['statusClass'] }}">
+                                                        <i class="{{ $card['statusIcon'] }}"></i>
+                                                        {{ $card['statusText'] }}
+                                                    </span>
                                                 </div>
-                                                @if ($canManageBindingFiles)
-                                                    <div
-                                                        class="text-center mt-2 d-flex gap-2 justify-content-center flex-wrap">
-                                                        <button type="button" class="btn btn-sm btn-outline-secondary"
-                                                            onclick="document.getElementById('direct_upload_decoration_file').click();">
-                                                            <i class="fas fa-file-upload me-1"></i> رفع ملف
-                                                        </button>
-                                                        <button type="button" class="btn btn-sm btn-outline-primary"
-                                                            onclick="document.getElementById('direct_upload_decoration_folder').click();">
-                                                            <i class="fas fa-folder-open me-1"></i> رفع مجلد
-                                                        </button>
-                                                    </div>
-                                                @endif
-                                            @else
-                                                <div class="final-file-empty">
-                                                    <i class="fas fa-feather-alt" style="{{ !$isDecorationRequired ? 'opacity: 0.4;' : '' }}"></i>
-                                                    @if ($isDecorationRequired)
-                                                        <span>لم يتم الرفع بعد (مطلوب 1)</span>
-                                                    @else
-                                                        <span class="text-muted">لا توجد زخرفة مطلوبة لهذا الطلب</span>
-                                                    @endif
-                                                    @if ($canManageBindingFiles)
-                                                        <div class="d-flex gap-2 mt-2 justify-content-center flex-wrap">
-                                                            <button type="button" class="btn btn-sm btn-outline-primary"
-                                                                onclick="document.getElementById('direct_upload_decoration_file').click();">
-                                                                <i class="fas fa-file-upload me-1"></i> رفع ملف
-                                                            </button>
+
+                                                {{-- Zone 2: Tools / SVG / Info Strip --}}
+                                                <div class="final-file-card-tools">
+                                                    @if (!empty($card['svgButtons']))
+                                                        @foreach ($card['svgButtons'] as $svgBtn)
                                                             <button type="button"
-                                                                class="btn btn-sm btn-outline-secondary"
-                                                                onclick="document.getElementById('direct_upload_decoration_folder').click();">
-                                                                <i class="fas fa-folder-open me-1"></i> رفع مجلد
+                                                                class="btn btn-sm py-1 px-2 {{ $svgBtn['class'] }}"
+                                                                @if (!empty($svgBtn['filename'])) data-filename="{{ $svgBtn['filename'] }}" @endif>
+                                                                <i class="{{ $svgBtn['icon'] }} me-1"></i> {{ $svgBtn['label'] }}
                                                             </button>
-                                                        </div>
+                                                        @endforeach
+                                                    @else
+                                                        <span class="text-muted">{{ $card['infoTag'] }}</span>
                                                     @endif
                                                 </div>
-                                            @endif
-                                        </div>
 
-                                        {{-- 3) الإهداء المخصص --}}
-                                        <div class="final-file-card">
-                                            <div class="final-file-card-icon gift-icon">
-                                                <i class="fas fa-gift"></i>
-                                            </div>
-                                            <div class="final-file-card-label justify-content-between w-100 flex-wrap">
-                                                <span>الإهداء المخصص</span>
-                                                @if (!$isGiftRequired)
-                                                    <span class="badge" style="background: #f1f5f9; color: #64748b; font-size: 0.72rem; border-radius: 20px; padding: 3px 8px;" title="{{ $order->gift_type === 'default' ? 'الطلب بإهداء موحّد' : 'الطلب بدون إهداء' }}">
-                                                        <i class="fas fa-minus-circle me-1"></i> {{ $order->gift_type === 'default' ? 'موحّد (غير مطلوب)' : 'بدون إهداء (غير مطلوب)' }}
-                                                    </span>
-                                                @elseif ($isGiftUploaded)
-                                                    <span class="badge" style="background: #d1fae5; color: #065f46; font-size: 0.72rem; border-radius: 20px; padding: 3px 8px;">
-                                                        <i class="fas fa-check-circle me-1"></i> 1 / 1 (جاهز)
-                                                    </span>
-                                                @else
-                                                    <span class="badge" style="background: #fee2e2; color: #991b1b; font-size: 0.72rem; border-radius: 20px; padding: 3px 8px;">
-                                                        <i class="fas fa-exclamation-circle me-1"></i> 0 / 1 (متبقي 1)
-                                                    </span>
-                                                @endif
-                                            </div>
-                                            @if ($order->designer_gift_file)
-                                                <div class="final-file-img-wrap">
-                                                    <img src="{{ asset('storage/' . $order->designer_gift_file) }}"
-                                                        alt="الإهداء المخصص">
-                                                    <div
-                                                        class="final-file-img-overlay d-flex gap-2 justify-content-center">
-                                                        <a href="{{ asset('storage/' . $order->designer_gift_file) }}"
-                                                            download class="final-file-dl-btn" title="تحميل">
-                                                            <i class="fas fa-cloud-download-alt"></i> تحميل
-                                                        </a>
-                                                        @if ($canManageBindingFiles)
-                                                            <button type="button" class="final-file-dl-btn"
-                                                                style="border:none; cursor:pointer;"
-                                                                onclick="document.getElementById('direct_upload_gift_file').click();"
-                                                                title="تعديل">
-                                                                <i class="fas fa-upload"></i>
-                                                            </button>
-                                                            <button type="button" class="final-file-dl-btn"
-                                                                style="border:none; cursor:pointer; background:rgba(220,53,69,0.85);"
-                                                                onclick="deleteOrderImage('designer_gift_file')"
-                                                                title="حذف">
-                                                                <i class="fas fa-trash-alt"></i>
-                                                            </button>
-                                                        @endif
-                                                    </div>
-                                                </div>
-                                                @if ($canManageBindingFiles)
-                                                    <div
-                                                        class="text-center mt-2 d-flex gap-2 justify-content-center flex-wrap">
-                                                        <button type="button"
-                                                            class="btn btn-sm btn-outline-secondary"
-                                                            onclick="document.getElementById('direct_upload_gift_file').click();">
-                                                            <i class="fas fa-file-upload me-1"></i> رفع ملف
-                                                        </button>
-                                                        <button type="button" class="btn btn-sm btn-outline-primary"
-                                                            onclick="document.getElementById('direct_upload_gift_folder').click();">
-                                                            <i class="fas fa-folder-open me-1"></i> رفع مجلد
-                                                        </button>
-                                                    </div>
-                                                @endif
-                                            @else
-                                                <div class="final-file-empty">
-                                                    <i class="fas fa-gift" style="{{ !$isGiftRequired ? 'opacity: 0.4;' : '' }}"></i>
-                                                    @if ($isGiftRequired)
-                                                        <span>لم يتم الرفع بعد (مطلوب 1 إهداء مخصص)</span>
-                                                    @else
-                                                        <span class="text-muted">{{ $order->gift_type === 'default' ? 'إهداء موحّد (لا يتطلب ملف مخصص)' : 'الطلب بدون إهداء' }}</span>
-                                                    @endif
-                                                    @if ($canManageBindingFiles)
-                                                        <div
-                                                            class="d-flex gap-2 mt-2 justify-content-center flex-wrap">
-                                                            <button type="button"
-                                                                class="btn btn-sm btn-outline-primary"
-                                                                onclick="document.getElementById('direct_upload_gift_file').click();">
-                                                                <i class="fas fa-file-upload me-1"></i> رفع ملف
-                                                            </button>
-                                                            <button type="button"
-                                                                class="btn btn-sm btn-outline-secondary"
-                                                                onclick="document.getElementById('direct_upload_gift_folder').click();">
-                                                                <i class="fas fa-folder-open me-1"></i> رفع مجلد
-                                                            </button>
-                                                        </div>
-                                                    @endif
-                                                </div>
-                                            @endif
-                                        </div>
-
-                                        {{-- 4) الصور الداخلية --}}
-                                        <div class="final-file-card final-file-card-internal">
-                                            <div class="final-file-card-icon internal-icon">
-                                                <i class="fas fa-images"></i>
-                                            </div>
-                                            <div class="final-file-card-label justify-content-between w-100 flex-wrap">
-                                                <span>الصور الداخلية</span>
-                                                @if ($userInternalCount > 0)
-                                                    @if ($designerInternalCount >= $userInternalCount)
-                                                        <span class="badge" style="background: #d1fae5; color: #065f46; font-size: 0.72rem; border-radius: 20px; padding: 3px 8px;">
-                                                            <i class="fas fa-check-circle me-1"></i> {{ $designerInternalCount }} / {{ $userInternalCount }} (مكتمل)
-                                                        </span>
-                                                    @else
-                                                        <span class="badge" style="background: #fee2e2; color: #991b1b; font-size: 0.72rem; border-radius: 20px; padding: 3px 8px;">
-                                                            <i class="fas fa-exclamation-circle me-1"></i> {{ $designerInternalCount }} / {{ $userInternalCount }} (متبقي {{ $internalRemaining }})
-                                                        </span>
-                                                    @endif
-                                                @else
-                                                    @if ($designerInternalCount > 0)
-                                                        <span class="badge" style="background: #e0e7ff; color: #3730a3; font-size: 0.72rem; border-radius: 20px; padding: 3px 8px;">
-                                                            {{ $designerInternalCount }} مرفوع (غير مطلوبة)
-                                                        </span>
-                                                    @else
-                                                        <span class="badge" style="background: #f1f5f9; color: #64748b; font-size: 0.72rem; border-radius: 20px; padding: 3px 8px;">
-                                                            <i class="fas fa-minus-circle me-1"></i> 0 / 0 (غير مطلوبة)
-                                                        </span>
-                                                    @endif
-                                                @endif
-                                            </div>
-
-                                            {{-- شريط توضيحي لتفاصيل الأعداد --}}
-                                            <div class="d-flex align-items-center justify-content-between px-2 py-1 mb-2 rounded w-100" style="background: #f8fafc; border: 1px solid #e2e8f0; font-size: 0.78rem;">
-                                                <span><i class="fas fa-user text-primary me-1"></i> طلب الزبون: <strong>{{ $userInternalCount }}</strong> صور</span>
-                                                <span><i class="fas fa-cloud-upload-alt text-success me-1"></i> تم رفع: <strong>{{ $designerInternalCount }}</strong></span>
-                                                @if ($userInternalCount > 0)
-                                                    @if ($internalRemaining > 0)
-                                                        <span class="text-danger fw-bold"><i class="fas fa-hourglass-half me-1"></i> متبقي: {{ $internalRemaining }}</span>
-                                                    @else
-                                                        <span class="text-success fw-bold"><i class="fas fa-check-double me-1"></i> مكتمل</span>
-                                                    @endif
-                                                @else
-                                                    <span class="text-muted"><i class="fas fa-minus-circle me-1"></i> غير مطلوب</span>
-                                                @endif
-                                            </div>
-
-                                            @if (is_array($order->designer_internal_files) && count($order->designer_internal_files) > 0)
-                                                <div class="final-file-internal-grid">
-                                                    @foreach ($order->designer_internal_files as $idx => $internalFile)
-                                                        @php
-                                                            $imgExts = [
-                                                                'jpg',
-                                                                'jpeg',
-                                                                'png',
-                                                                'gif',
-                                                                'webp',
-                                                                'svg',
-                                                                'bmp',
-                                                            ];
-                                                            $fileExt = strtolower(
-                                                                pathinfo($internalFile, PATHINFO_EXTENSION),
-                                                            );
-                                                            $isImgFile = in_array($fileExt, $imgExts);
-                                                            $fileName = basename($internalFile);
-                                                            $fileUrl = asset('storage/' . $internalFile);
-                                                        @endphp
-                                                        <div class="final-file-thumb-wrap" style="position: relative;">
-                                                            @if ($isImgFile)
-                                                                <img src="{{ $fileUrl }}"
-                                                                    alt="ملف داخلي {{ $idx + 1 }}"
-                                                                    onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
-                                                                <div
-                                                                    style="display:none; flex-direction:column; align-items:center; justify-content:center; height:100%; padding:8px; background:#fefce8;">
-                                                                    <i class="fas fa-file-image"
-                                                                        style="font-size:2rem; color:#f59e0b;"></i>
-                                                                    <small
-                                                                        style="font-size:9px; color:#6b7280; margin-top:4px; word-break:break-all; text-align:center;">{{ $fileName }}</small>
-                                                                </div>
-                                                            @else
-                                                                <div
-                                                                    style="display:flex; flex-direction:column; align-items:center; justify-content:center; height:100%; padding:8px; background:#fefce8; border-radius:8px;">
-                                                                    @php
-                                                                        $iconMap = [
-                                                                            'pdf' => 'fa-file-pdf text-danger',
-                                                                            'psd' => 'fa-file-image text-primary',
-                                                                            'ai' => 'fa-file-code text-warning',
-                                                                            'zip' => 'fa-file-archive text-secondary',
-                                                                            'rar' => 'fa-file-archive text-secondary',
-                                                                        ];
-                                                                        $iconClass =
-                                                                            $iconMap[$fileExt] ??
-                                                                            'fa-file text-warning';
-                                                                    @endphp
-                                                                    <i class="fas {{ $iconClass }}"
-                                                                        style="font-size:2rem;"></i>
-                                                                    <small
-                                                                        style="font-size:9px; color:#374151; margin-top:4px; word-break:break-all; text-align:center; font-weight:600;">
-                                                                        {{ strtoupper($fileExt) }}
-                                                                    </small>
-                                                                    <small
-                                                                        style="font-size:8px; color:#9ca3af; word-break:break-all; text-align:center;">
-                                                                        {{ Str::limit($fileName, 20) }}
-                                                                    </small>
-                                                                </div>
-                                                            @endif
-
-                                                            <div class="final-file-thumb-overlay">
-                                                                <a href="{{ $fileUrl }}"
-                                                                    download="{{ $fileName }}"
-                                                                    title="تحميل {{ $fileName }}">
-                                                                    <i class="fas fa-download"></i>
+                                                {{-- Zone 3: Unified 220px Media Frame --}}
+                                                <div class="final-file-media-frame">
+                                                    @if ($card['file'])
+                                                        <div class="final-file-img-wrap">
+                                                            <img src="{{ asset('storage/' . $card['file']) }}" alt="{{ $card['title'] }}">
+                                                            <div class="final-file-img-overlay">
+                                                                <a href="{{ asset('storage/' . $card['file']) }}" download
+                                                                    class="final-file-dl-btn" title="تحميل">
+                                                                    <i class="fas fa-cloud-download-alt"></i> تحميل
                                                                 </a>
                                                                 @if ($canManageBindingFiles)
-                                                                    <button type="button"
-                                                                        onclick="deleteOrderImage('designer_internal_files', null, '{{ $internalFile }}')"
-                                                                        title="حذف الملف"
-                                                                        style="background: rgba(220,53,69,0.9); border: none; border-radius: 50%; width: 28px; height: 28px; color: #fff; cursor: pointer; display: flex; align-items: center; justify-content: center;">
-                                                                        <i class="fas fa-trash-alt"
-                                                                            style="font-size: 11px;"></i>
+                                                                    <button type="button" class="final-file-dl-btn"
+                                                                        style="border:none; cursor:pointer;"
+                                                                        onclick="document.getElementById('{{ $card['fileInputId'] }}').click();"
+                                                                        title="تعديل">
+                                                                        <i class="fas fa-upload"></i>
+                                                                    </button>
+                                                                    <button type="button" class="final-file-dl-btn"
+                                                                        style="border:none; cursor:pointer; background:rgba(220,53,69,0.9); color:#fff !important;"
+                                                                        onclick="deleteOrderImage('{{ $card['fieldName'] }}')"
+                                                                        title="حذف">
+                                                                        <i class="fas fa-trash-alt"></i>
                                                                     </button>
                                                                 @endif
                                                             </div>
                                                         </div>
-                                                    @endforeach
-                                                    @if ($canManageBindingFiles)
-                                                        <div class="final-file-thumb-wrap d-flex flex-column justify-content-center align-items-center gap-2"
-                                                            style="background: #eef2f5; border: 2px dashed #b5c4d1; border-radius: 8px; padding: 8px;">
-                                                            <button type="button" class="btn btn-xs btn-outline-primary"
-                                                                style="font-size:11px; padding:3px 8px;"
-                                                                onclick="document.getElementById('direct_upload_internal_file').click();">
-                                                                <i class="fas fa-file-upload"></i> ملف
-                                                            </button>
-                                                            <button type="button"
-                                                                class="btn btn-xs btn-outline-secondary"
-                                                                style="font-size:11px; padding:3px 8px;"
-                                                                onclick="document.getElementById('direct_upload_internal_folder').click();">
-                                                                <i class="fas fa-folder-open"></i> مجلد
-                                                            </button>
+                                                    @else
+                                                        <div class="final-file-empty">
+                                                            <i class="{{ $card['emptyIcon'] }}" style="{{ $card['isMutedEmpty'] ? 'opacity: 0.4;' : '' }}"></i>
+                                                            <span>{{ $card['emptyText'] }}</span>
                                                         </div>
                                                     @endif
                                                 </div>
-                                            @else
-                                                <div class="final-file-empty">
-                                                    <i class="fas fa-images" style="{{ $userInternalCount === 0 ? 'opacity: 0.4;' : '' }}"></i>
-                                                    @if ($userInternalCount > 0)
-                                                        <span>لم يتم الرفع بعد (مطلوب {{ $userInternalCount }} صور)</span>
+
+                                                {{-- Zone 4: Unified Footer Actions --}}
+                                                @if ($canManageBindingFiles)
+                                                    <div class="final-file-card-actions">
+                                                        <button type="button" class="btn btn-sm btn-outline-primary"
+                                                            onclick="document.getElementById('{{ $card['fileInputId'] }}').click();">
+                                                            <i class="fas fa-file-upload"></i> رفع ملف
+                                                        </button>
+                                                        <button type="button" class="btn btn-sm btn-outline-secondary"
+                                                            onclick="document.getElementById('{{ $card['folderInputId'] }}').click();">
+                                                            <i class="fas fa-folder-open"></i> رفع مجلد
+                                                        </button>
+                                                    </div>
+                                                @endif
+                                            </div>
+                                        @endforeach
+
+                                        {{-- 4) الصور الداخلية (نفس الأبعاد والترتيب تماماً) --}}
+                                        <div class="final-file-card">
+                                            {{-- Zone 1: Header --}}
+                                            <div class="final-file-card-head">
+                                                <div class="final-file-card-title-group">
+                                                    <div class="final-file-card-icon internal-icon">
+                                                        <i class="fas fa-images"></i>
+                                                    </div>
+                                                    <span class="final-file-card-label">الصور الداخلية</span>
+                                                </div>
+                                                @if ($userInternalCount > 0)
+                                                    @if ($designerInternalCount >= $userInternalCount)
+                                                        <span class="final-file-status-pill final-file-status-pill--ready">
+                                                            <i class="fas fa-check-circle"></i> {{ $designerInternalCount }} / {{ $userInternalCount }} (مكتمل)
+                                                        </span>
                                                     @else
-                                                        <span class="text-muted">لا توجد صور داخلية مطلوبة لهذا الطلب</span>
+                                                        <span class="final-file-status-pill final-file-status-pill--pending">
+                                                            <i class="fas fa-exclamation-circle"></i> {{ $designerInternalCount }} / {{ $userInternalCount }} (متبقي {{ $internalRemaining }})
+                                                        </span>
                                                     @endif
-                                                    @if ($canManageBindingFiles)
-                                                        <div class="d-flex gap-2 mt-2 justify-content-center flex-wrap">
-                                                            <button type="button" class="btn btn-sm btn-outline-primary"
-                                                                onclick="document.getElementById('direct_upload_internal_file').click();">
-                                                                <i class="fas fa-file-upload me-1"></i> رفع ملف
-                                                            </button>
-                                                            <button type="button"
-                                                                class="btn btn-sm btn-outline-secondary"
-                                                                onclick="document.getElementById('direct_upload_internal_folder').click();">
-                                                                <i class="fas fa-folder-open me-1"></i> رفع مجلد
-                                                            </button>
-                                                        </div>
+                                                @elseif ($designerInternalCount > 0)
+                                                    <span class="final-file-status-pill final-file-status-pill--info">
+                                                        {{ $designerInternalCount }} مرفوع (غير مطلوبة)
+                                                    </span>
+                                                @else
+                                                    <span class="final-file-status-pill final-file-status-pill--muted">
+                                                        <i class="fas fa-minus-circle"></i> 0 / 0 (غير مطلوبة)
+                                                    </span>
+                                                @endif
+                                            </div>
+
+                                            {{-- Zone 2: Summary Strip --}}
+                                            <div class="final-file-card-tools justify-content-between">
+                                                <span><i class="fas fa-user text-primary me-1"></i> طلب الزبون: <strong>{{ $userInternalCount }}</strong></span>
+                                                <span><i class="fas fa-cloud-upload-alt text-success me-1"></i> المرفوع: <strong>{{ $designerInternalCount }}</strong></span>
+                                                @if ($userInternalCount > 0)
+                                                    @if ($internalRemaining > 0)
+                                                        <span class="fw-bold" style="color: #991b1b !important;">متبقي: {{ $internalRemaining }}</span>
+                                                    @else
+                                                        <span class="fw-bold" style="color: #065f46 !important;">مكتمل</span>
                                                     @endif
+                                                @else
+                                                    <span class="text-muted">غير مطلوب</span>
+                                                @endif
+                                            </div>
+
+                                            {{-- Zone 3: Unified 220px Media Frame --}}
+                                            <div class="final-file-media-frame">
+                                                @if (is_array($order->designer_internal_files) && count($order->designer_internal_files) > 0)
+                                                    <div class="final-file-internal-grid">
+                                                        @foreach ($order->designer_internal_files as $idx => $internalFile)
+                                                            @php
+                                                                $imgExts = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'bmp'];
+                                                                $fileExt = strtolower(pathinfo($internalFile, PATHINFO_EXTENSION));
+                                                                $isImgFile = in_array($fileExt, $imgExts);
+                                                                $fileName = basename($internalFile);
+                                                                $fileUrl = asset('storage/' . $internalFile);
+                                                            @endphp
+                                                            <div class="final-file-thumb-wrap">
+                                                                @if ($isImgFile)
+                                                                    <img src="{{ $fileUrl }}"
+                                                                        alt="ملف داخلي {{ $idx + 1 }}"
+                                                                        onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
+                                                                    <div style="display:none; flex-direction:column; align-items:center; justify-content:center; height:100%; padding:8px; background:#fefce8;">
+                                                                        <i class="fas fa-file-image" style="font-size:1.6rem; color:#f59e0b;"></i>
+                                                                        <small style="font-size:9px; color:#6b7280; margin-top:4px; word-break:break-all; text-align:center;">{{ $fileName }}</small>
+                                                                    </div>
+                                                                @else
+                                                                    <div style="display:flex; flex-direction:column; align-items:center; justify-content:center; height:100%; padding:8px; background:#fefce8;">
+                                                                        @php
+                                                                            $iconMap = [
+                                                                                'pdf' => 'fa-file-pdf text-danger',
+                                                                                'psd' => 'fa-file-image text-primary',
+                                                                                'ai' => 'fa-file-code text-warning',
+                                                                                'zip' => 'fa-file-archive text-secondary',
+                                                                                'rar' => 'fa-file-archive text-secondary',
+                                                                            ];
+                                                                            $iconClass = $iconMap[$fileExt] ?? 'fa-file text-warning';
+                                                                        @endphp
+                                                                        <i class="fas {{ $iconClass }}" style="font-size:1.6rem;"></i>
+                                                                        <small style="font-size:9px; color:#374151; margin-top:4px; font-weight:600;">{{ strtoupper($fileExt) }}</small>
+                                                                        <small style="font-size:8px; color:#9ca3af; word-break:break-all; text-align:center;">{{ Str::limit($fileName, 16) }}</small>
+                                                                    </div>
+                                                                @endif
+
+                                                                <div class="final-file-thumb-overlay">
+                                                                    <a href="{{ $fileUrl }}" download="{{ $fileName }}" title="تحميل {{ $fileName }}">
+                                                                        <i class="fas fa-download"></i>
+                                                                    </a>
+                                                                    @if ($canManageBindingFiles)
+                                                                        <button type="button"
+                                                                            onclick="deleteOrderImage('designer_internal_files', null, '{{ $internalFile }}')"
+                                                                            title="حذف الملف"
+                                                                            style="background: rgba(220,53,69,0.9); border: none; border-radius: 50%; width: 26px; height: 26px; color: #fff; cursor: pointer; display: flex; align-items: center; justify-content: center;">
+                                                                            <i class="fas fa-trash-alt" style="font-size: 10px;"></i>
+                                                                        </button>
+                                                                    @endif
+                                                                </div>
+                                                            </div>
+                                                        @endforeach
+                                                    </div>
+                                                @else
+                                                    <div class="final-file-empty">
+                                                        <i class="fas fa-images" style="{{ $userInternalCount === 0 ? 'opacity: 0.4;' : '' }}"></i>
+                                                        @if ($userInternalCount > 0)
+                                                            <span>لم يتم الرفع بعد (مطلوب {{ $userInternalCount }} صور)</span>
+                                                        @else
+                                                            <span>لا توجد صور داخلية مطلوبة لهذا الطلب</span>
+                                                        @endif
+                                                    </div>
+                                                @endif
+                                            </div>
+
+                                            {{-- Zone 4: Unified Footer Actions --}}
+                                            @if ($canManageBindingFiles)
+                                                <div class="final-file-card-actions">
+                                                    <button type="button" class="btn btn-sm btn-outline-primary"
+                                                        onclick="document.getElementById('direct_upload_internal_file').click();">
+                                                        <i class="fas fa-file-upload"></i> رفع ملف
+                                                    </button>
+                                                    <button type="button" class="btn btn-sm btn-outline-secondary"
+                                                        onclick="document.getElementById('direct_upload_internal_folder').click();">
+                                                        <i class="fas fa-folder-open"></i> رفع مجلد
+                                                    </button>
                                                 </div>
                                             @endif
                                         </div>
-
                                     </div>
 
 
@@ -1736,40 +1751,50 @@
                                 <div class="mb-3">
                                     <div class="section-label">الإهداء</div>
 
-                                    <div class="mt-1">
-                                        @if ($giftTypeBinding === 'none')
+                                    @include('admin.order.customer-design', ['upload' => $order->customGiftUpload, 'label' => 'الإهداء'])
+
+                                    <div class="mt-2">
+                                        @if ($giftTypeBinding === 'none' && !$order->customGiftUpload)
                                             <span class="text-muted">لا يوجد أي إهداء.</span>
-                                        @elseif ($giftTypeBinding === 'default')
+                                        @elseif ($giftTypeBinding === 'default' && !$order->customGiftUpload)
                                             <span class="badge bg-info text-dark">إهداء موحّد</span>
 
                                             <div class="note-box auto-dir mt-2" dir="auto">
                                                 {{ $defaultGiftText }}
                                             </div>
-                                        @elseif ($giftTypeBinding === 'custom' && !empty($giftTitleBinding))
-                                            @php
-                                                $isGiftImage = Str::startsWith($giftTitleBinding, [
-                                                    'http://',
-                                                    'https://',
-                                                    '/storage',
-                                                ]);
+                                        @elseif ($giftTypeBinding === 'custom' || $order->customGiftUpload)
+                                            <span class="badge px-3 py-1" style="background: #e0e7ff; border: 1px solid #a5b4fc; color: #1e1b4b;">إهداء مخصّص</span>
 
-                                                if ($isGiftImage) {
-                                                    $giftSrc = Str::startsWith($giftTitleBinding, [
+                                            @if (!empty($giftTitleBinding))
+                                                @php
+                                                    $isGiftImage = Str::startsWith($giftTitleBinding, [
                                                         'http://',
                                                         'https://',
-                                                    ])
-                                                        ? $giftTitleBinding
-                                                        : asset(ltrim($giftTitleBinding, '/'));
-                                                }
-                                            @endphp
+                                                        '/storage',
+                                                    ]);
 
-                                            @if ($isGiftImage ?? false)
-                                                <img src="{{ $giftSrc }}" alt="العبارة المخصصة"
-                                                    class="unified-image mb-2"
-                                                    style="width:100%;max-width:350px;height:350px;object-fit:cover;object-position:center;border-radius:12px;display:block;margin:0 auto;">
+                                                    if ($isGiftImage) {
+                                                        $giftSrc = Str::startsWith($giftTitleBinding, [
+                                                            'http://',
+                                                            'https://',
+                                                        ])
+                                                            ? $giftTitleBinding
+                                                            : asset(ltrim($giftTitleBinding, '/'));
+                                                    }
+                                                @endphp
+
+                                                @if ($isGiftImage ?? false)
+                                                    <img src="{{ $giftSrc }}" alt="العبارة المخصصة"
+                                                        class="unified-image mb-2 mt-2"
+                                                        style="width:100%;max-width:350px;height:350px;object-fit:cover;object-position:center;border-radius:12px;display:block;margin:0 auto;">
+                                                @else
+                                                    <div class="note-box auto-dir mt-2" dir="auto">
+                                                        {!! nl2br(e($giftTitleBinding)) !!}
+                                                    </div>
+                                                @endif
                                             @else
-                                                <div class="note-box auto-dir" dir="auto">
-                                                    {!! nl2br(e($giftTitleBinding)) !!}
+                                                <div class="note-box-light text-muted mt-2">
+                                                    {{ $order->customGiftUpload ? 'الإهداء موجود في ملف العميل المرفق أعلاه.' : 'لا توجد عبارة مضافة للإهداء المخصّص.' }}
                                                 </div>
                                             @endif
                                         @else
@@ -2502,32 +2527,62 @@
     --}}
     <script>
         (function() {
-            var KEY = 'order_active_tab_{{ $order->id }}';
+            var orderId = '{{ $order->id }}';
+            var KEY = 'order_active_tab_' + orderId;
+            var SCROLL_KEY = 'order_scroll_y_' + orderId;
+            var FAQ_KEY = 'order_open_faqs_' + orderId;
             var saved = sessionStorage.getItem(KEY);
 
-            // لو ما في شيء محفوظ، أو الرابط فيه hash (hash له أولوية) — توقف
-            if (!saved || window.location.hash) return;
+            // لو ما في شيء محفوظ، أو الرابط فيه hash (hash له أولوية) — توقف عن تبديل التاب
+            if (saved && !window.location.hash) {
+                // --- أزل active من التاب الافتراضي ---
+                var oldBtn = document.querySelector('#orderTabs .nav-link.active');
+                var oldPane = document.querySelector('#orderTabsContent .tab-pane.active');
+                if (oldBtn) {
+                    oldBtn.classList.remove('active');
+                    oldBtn.setAttribute('aria-selected', 'false');
+                }
+                if (oldPane) {
+                    oldPane.classList.remove('show', 'active');
+                }
 
-            // --- أزل active من التاب الافتراضي ---
-            var oldBtn = document.querySelector('#orderTabs .nav-link.active');
-            var oldPane = document.querySelector('#orderTabsContent .tab-pane.active');
-            if (oldBtn) {
-                oldBtn.classList.remove('active');
-                oldBtn.setAttribute('aria-selected', 'false');
-            }
-            if (oldPane) {
-                oldPane.classList.remove('show', 'active');
+                // --- فعّل التاب المحفوظ ---
+                var newBtn = document.querySelector('#orderTabs button[data-bs-target="' + saved + '"]');
+                var newPane = document.querySelector(saved);
+                if (newBtn) {
+                    newBtn.classList.add('active');
+                    newBtn.setAttribute('aria-selected', 'true');
+                }
+                if (newPane) {
+                    newPane.classList.add('show', 'active');
+                }
             }
 
-            // --- فعّل التاب المحفوظ ---
-            var newBtn = document.querySelector('#orderTabs button[data-bs-target="' + saved + '"]');
-            var newPane = document.querySelector(saved);
-            if (newBtn) {
-                newBtn.classList.add('active');
-                newBtn.setAttribute('aria-selected', 'true');
+            // استعادة أقسام الـ FAQ المفتوحة قبل الرسم
+            var savedFaqs = sessionStorage.getItem(FAQ_KEY);
+            if (savedFaqs) {
+                try {
+                    JSON.parse(savedFaqs).forEach(function(id) {
+                        var el = document.getElementById(id);
+                        if (el) el.classList.add('show');
+                        var trigger = document.querySelector('[data-bs-target="#' + id + '"]');
+                        if (trigger) trigger.setAttribute('aria-expanded', 'true');
+                    });
+                } catch (e) {}
+                sessionStorage.removeItem(FAQ_KEY);
             }
-            if (newPane) {
-                newPane.classList.add('show', 'active');
+
+            // قراءة موضع التمرير المحفوظ قبل تحميل الصفحة الكامل
+            var savedScroll = sessionStorage.getItem(SCROLL_KEY);
+            if (savedScroll !== null && !window.location.hash) {
+                var parsedScroll = parseInt(savedScroll, 10);
+                if (!isNaN(parsedScroll) && parsedScroll >= 0) {
+                    window.__orderPendingScrollY = parsedScroll;
+                    if ('scrollRestoration' in history) {
+                        history.scrollRestoration = 'manual';
+                    }
+                }
+                sessionStorage.removeItem(SCROLL_KEY);
             }
         })();
     </script>
@@ -3260,7 +3315,79 @@
     <script>
         document.addEventListener('DOMContentLoaded', function() {
 
-            var TAB_KEY = 'order_active_tab_{{ $order->id }}';
+            var orderId = '{{ $order->id }}';
+            var TAB_KEY = 'order_active_tab_' + orderId;
+            var SCROLL_KEY = 'order_scroll_y_' + orderId;
+            var FAQ_KEY = 'order_open_faqs_' + orderId;
+
+            window.saveOrderViewState = function() {
+                var activeTab = document.querySelector('#orderTabs .nav-link.active');
+                if (activeTab) {
+                    var target = activeTab.getAttribute('data-bs-target');
+                    if (target) {
+                        sessionStorage.setItem(TAB_KEY, target);
+                    }
+                }
+
+                sessionStorage.setItem(SCROLL_KEY, String(Math.max(0, Math.round(window.scrollY || window.pageYOffset || 0))));
+
+                var openFaqs = Array.from(document.querySelectorAll('#bindingPreFilesFaq .collapse.show'))
+                    .map(function(el) { return el.id; })
+                    .filter(Boolean);
+                sessionStorage.setItem(FAQ_KEY, JSON.stringify(openFaqs));
+            };
+
+            function isOrderPageForm(form) {
+                return form && !form.closest('.left-side-menu, .navbar-custom');
+            }
+
+            document.addEventListener('submit', function(event) {
+                if (isOrderPageForm(event.target)) {
+                    window.saveOrderViewState();
+                }
+            });
+
+            if (!HTMLFormElement.prototype.__orderStateWrapped) {
+                var nativeFormSubmit = HTMLFormElement.prototype.submit;
+                HTMLFormElement.prototype.submit = function() {
+                    if (isOrderPageForm(this)) {
+                        window.saveOrderViewState();
+                    }
+                    return nativeFormSubmit.apply(this, arguments);
+                };
+                HTMLFormElement.prototype.__orderStateWrapped = true;
+            }
+
+            if (typeof window.__orderPendingScrollY === 'number') {
+                var pendingY = window.__orderPendingScrollY;
+                var userInteracted = false;
+                var markUserInteraction = function() {
+                    userInteracted = true;
+                };
+
+                ['wheel', 'touchstart', 'keydown'].forEach(function(evt) {
+                    window.addEventListener(evt, markUserInteraction, { once: true, passive: true });
+                });
+
+                var restoreScroll = function() {
+                    try {
+                        window.scrollTo({ top: pendingY, behavior: 'instant' });
+                    } catch (e) {
+                        window.scrollTo(0, pendingY);
+                    }
+                };
+
+                restoreScroll();
+
+                window.addEventListener('load', function() {
+                    if (!userInteracted) {
+                        restoreScroll();
+                    }
+                    if ('scrollRestoration' in history) {
+                        history.scrollRestoration = 'auto';
+                    }
+                }, { once: true });
+            }
 
             // ── حفظ التاب عند كل تغيير (يكفي هذا لأن الاستعادة تتم قبل الـ paint) ──
             document.querySelectorAll('#orderTabs button[data-bs-toggle="tab"]').forEach(function(btn) {
@@ -3382,13 +3509,17 @@
                 confirmButtonColor: '#d33',
                 cancelButtonColor: '#3085d6',
                 confirmButtonText: 'نعم، احذفها!',
-                cancelButtonText: 'إلغاء'
+                cancelButtonText: 'إلغاء',
+                heightAuto: false,
+                returnFocus: false
             }).then((result) => {
                 if (result.isConfirmed) {
 
                     Swal.fire({
                         title: 'جاري الحذف...',
                         allowOutsideClick: false,
+                        heightAuto: false,
+                        returnFocus: false,
                         didOpen: () => {
                             Swal.showLoading();
                         }
@@ -3415,8 +3546,15 @@
                                     title: 'تم الحذف!',
                                     text: data.message,
                                     timer: 1500,
-                                    showConfirmButton: false
-                                }).then(() => window.location.reload());
+                                    showConfirmButton: false,
+                                    heightAuto: false,
+                                    returnFocus: false
+                                }).then(() => {
+                                    if (typeof window.saveOrderViewState === 'function') {
+                                        window.saveOrderViewState();
+                                    }
+                                    window.location.reload();
+                                });
                             } else {
                                 Swal.fire('خطأ!', data.message, 'error');
                             }
@@ -3646,7 +3784,7 @@
     @if (session('success'))
     <script>
         document.addEventListener('DOMContentLoaded', function () {
-            Swal.fire({ icon: 'success', title: 'تم!', text: '{{ session('success') }}', timer: 2000, showConfirmButton: false });
+            Swal.fire({ icon: 'success', title: 'تم!', text: '{{ session('success') }}', timer: 2000, showConfirmButton: false, heightAuto: false, returnFocus: false });
         });
     </script>
 @endif
@@ -3658,6 +3796,8 @@
                 icon: 'error',
                 title: 'خطأ في الحفظ',
                 html: `{!! implode('<br>', $errors->all()) !!}`,
+                heightAuto: false,
+                returnFocus: false,
             });
         });
     </script>

@@ -84,4 +84,27 @@ class OrderAdditionalImagesPlacementTest extends TestCase
 
         $this->assertSame(0, Order::count());
     }
+
+    public function test_placement_partial_renders_distributed_beginning_and_unspecified_states(): void
+    {
+        $distributedOrder = (new Order)->forceFill(['additional_images_placement' => 'distributed']);
+        $this->view('admin.order.partials.additional-images-placement', [
+            'order' => $distributedOrder,
+            'imagesCount' => 3,
+            'align' => 'start',
+        ])->assertSee('موزعة داخل الدفتر');
+
+        $beginningOrder = (new Order)->forceFill(['additional_images_placement' => 'beginning']);
+        $this->view('admin.order.partials.additional-images-placement', [
+            'order' => $beginningOrder,
+            'imagesCount' => 3,
+            'align' => 'center',
+        ])->assertSee('في بداية الدفتر (غير موزعة)');
+
+        $unsetOrder = (new Order)->forceFill(['additional_images_placement' => null]);
+        $this->view('admin.order.partials.additional-images-placement', [
+            'order' => $unsetOrder,
+            'imagesCount' => 2,
+        ])->assertSee('غير محدد');
+    }
 }

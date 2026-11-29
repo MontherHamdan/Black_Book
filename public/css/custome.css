@@ -1265,11 +1265,12 @@ textarea.form-control:focus {
   box-shadow: 0 2px 8px rgba(16, 185, 129, 0.15);
 }
 
-/* ── Grid ── */
+/* ── Grid (2x2 symmetrical unified cards) ── */
 .final-files-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
+  align-items: stretch;
   position: relative;
   z-index: 1;
 }
@@ -1279,28 +1280,42 @@ textarea.form-control:focus {
   background: #fff;
   border-radius: 16px;
   padding: 16px;
+  height: 100%;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  border: 1px solid rgba(226, 232, 240, 0.8);
+  align-items: stretch;
+  gap: 12px;
+  border: 1px solid rgba(226, 232, 240, 0.9);
   box-shadow: 0 4px 14px rgba(15, 23, 42, 0.05);
   transition: transform 0.25s ease, box-shadow 0.25s ease;
 }
 
 .final-file-card:hover {
-  transform: translateY(-4px);
+  transform: translateY(-3px);
   box-shadow: 0 12px 32px rgba(99, 102, 241, 0.12);
 }
 
-.final-file-card-internal {
-  grid-column: 1 / -1;
+/* ── Zone 1: Card Header ── */
+.final-file-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+}
+
+.final-file-card-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
 }
 
 /* ── Card Icon ── */
+.binding-card .card-body .final-file-card-icon,
 .final-file-card-icon {
-  width: 36px;
-  height: 36px;
+  width: 38px;
+  height: 38px;
   border-radius: 10px;
   display: flex;
   align-items: center;
@@ -1309,86 +1324,134 @@ textarea.form-control:focus {
   flex-shrink: 0;
 }
 
+.binding-card .card-body .design-icon,
 .design-icon {
   background: linear-gradient(135deg, #eef2ff, #e0e7ff);
-  color: #4f46e5;
+  color: #4f46e5 !important;
 }
 
+.binding-card .card-body .decoration-icon,
 .decoration-icon {
   background: linear-gradient(135deg, #fdf4ff, #f3e8ff);
-  color: #9333ea;
+  color: #9333ea !important;
 }
 
+.binding-card .card-body .gift-icon,
 .gift-icon {
   background: linear-gradient(135deg, #fff7ed, #ffedd5);
-  color: #ea580c;
+  color: #ea580c !important;
 }
 
+.binding-card .card-body .internal-icon,
 .internal-icon {
   background: linear-gradient(135deg, #ecfdf5, #d1fae5);
-  color: #059669;
+  color: #059669 !important;
 }
 
 /* ── Card Label ── */
 .final-file-card-label {
-  font-weight: 700;
-  font-size: 0.85rem;
+  font-weight: 800;
+  font-size: 0.92rem;
   color: #1e293b;
-  text-align: center;
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.final-file-count-badge {
+.binding-card .card-body .final-file-status-pill,
+.final-file-status-pill {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  min-width: 22px;
-  height: 22px;
+  gap: 5px;
+  font-size: 0.74rem;
+  font-weight: 700;
   border-radius: 999px;
-  background: linear-gradient(135deg, #6366f1, #8b5cf6);
-  color: #fff;
-  font-size: 0.72rem;
-  font-weight: 800;
-  padding: 0 6px;
+  padding: 4px 10px;
+  flex-shrink: 0;
 }
 
-/* ── Image Wrapper (unified size) ── */
-.final-file-img-wrap {
+.binding-card .card-body .final-file-status-pill--ready,
+.final-file-status-pill--ready {
+  background: #d1fae5;
+  color: #065f46 !important;
+}
+
+.binding-card .card-body .final-file-status-pill--pending,
+.final-file-status-pill--pending {
+  background: #fee2e2;
+  color: #991b1b !important;
+}
+
+.binding-card .card-body .final-file-status-pill--muted,
+.final-file-status-pill--muted {
+  background: #f1f5f9;
+  color: #64748b !important;
+}
+
+.binding-card .card-body .final-file-status-pill--info,
+.final-file-status-pill--info {
+  background: #e0e7ff;
+  color: #3730a3 !important;
+}
+
+/* ── Zone 2: Tools / Meta Strip (unified height) ── */
+.final-file-card-tools {
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 4px 10px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  font-size: 0.78rem;
+}
+
+/* ── Zone 3: Unified Media Frame (exact same height across all cards) ── */
+.final-file-media-frame {
   width: 100%;
-  aspect-ratio: 1 / 1;
-  max-width: 200px;
+  height: 220px;
   border-radius: 12px;
   overflow: hidden;
   position: relative;
-  border: 1px solid rgba(226, 232, 240, 0.6);
-  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+  background: #f8fafc;
+  border: 1px solid rgba(226, 232, 240, 0.8);
+}
+
+.final-file-img-wrap {
+  width: 100%;
+  height: 100%;
+  position: relative;
+  overflow: hidden;
+  background: #f8fafc;
 }
 
 .final-file-img-wrap img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   display: block;
   transition: transform 0.35s ease;
 }
 
 .final-file-img-wrap:hover img {
-  transform: scale(1.06);
+  transform: scale(1.03);
 }
 
 /* ── Overlay on hover ── */
 .final-file-img-overlay {
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, transparent 40%, rgba(15, 23, 42, 0.65) 100%);
+  background: linear-gradient(180deg, transparent 45%, rgba(15, 23, 42, 0.72) 100%);
   display: flex;
   align-items: flex-end;
   justify-content: center;
+  gap: 8px;
   padding-bottom: 12px;
   opacity: 0;
-  transition: opacity 0.3s ease;
+  transition: opacity 0.25s ease;
 }
 
 .final-file-img-wrap:hover .final-file-img-overlay {
@@ -1396,78 +1459,83 @@ textarea.form-control:focus {
 }
 
 /* ── Download Button ── */
+.binding-card .card-body .final-file-dl-btn,
 .final-file-dl-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 16px;
+  padding: 6px 14px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.95);
-  color: #4f46e5;
+  background: rgba(255, 255, 255, 0.96);
+  color: #4f46e5 !important;
   font-size: 0.78rem;
   font-weight: 700;
   text-decoration: none;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.15);
   transition: background 0.2s ease, transform 0.2s ease;
-  backdrop-filter: blur(10px);
 }
 
+.binding-card .card-body .final-file-dl-btn:hover,
 .final-file-dl-btn:hover {
   background: #4f46e5;
-  color: #fff;
+  color: #fff !important;
   transform: scale(1.04);
 }
 
-/* ── Empty State ── */
+/* ── Empty State (fills exact 220px frame) ── */
 .final-file-empty {
   width: 100%;
-  max-width: 200px;
-  aspect-ratio: 1 / 1;
+  height: 100%;
   border-radius: 12px;
-  border: 2px dashed rgba(203, 213, 225, 0.7);
-  background: rgba(248, 250, 252, 0.8);
+  border: 2px dashed rgba(203, 213, 225, 0.85);
+  background: #f8fafc;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  text-align: center;
+  padding: 16px;
+  gap: 8px;
   color: #94a3b8;
 }
 
 .final-file-empty i {
-  font-size: 1.6rem;
-  opacity: 0.5;
+  font-size: 1.85rem;
+  opacity: 0.55;
 }
 
 .final-file-empty span {
-  font-size: 0.78rem;
+  font-size: 0.82rem;
   font-weight: 600;
 }
 
-/* ── Internal Photos Grid ── */
+/* ── Internal Photos Grid (inside unified 220px frame) ── */
 .final-file-internal-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  justify-content: center;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 8px;
+  padding: 10px;
   width: 100%;
+  height: 100%;
+  overflow-y: auto;
+  align-content: start;
 }
 
 .final-file-thumb-wrap {
-  width: 72px;
-  height: 72px;
+  width: 100%;
+  aspect-ratio: 1 / 1;
   border-radius: 10px;
   overflow: hidden;
   position: relative;
-  border: 1px solid rgba(226, 232, 240, 0.7);
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
-  cursor: pointer;
+  border: 1px solid rgba(226, 232, 240, 0.9);
+  background: #fff;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
   transition: transform 0.2s ease, box-shadow 0.2s ease;
 }
 
 .final-file-thumb-wrap:hover {
-  transform: scale(1.08);
-  box-shadow: 0 6px 18px rgba(99, 102, 241, 0.18);
+  transform: scale(1.03);
+  box-shadow: 0 6px 14px rgba(99, 102, 241, 0.16);
 }
 
 .final-file-thumb-wrap img {
@@ -1480,10 +1548,11 @@ textarea.form-control:focus {
 .final-file-thumb-overlay {
   position: absolute;
   inset: 0;
-  background: rgba(15, 23, 42, 0.5);
+  background: rgba(15, 23, 42, 0.55);
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: 6px;
   opacity: 0;
   transition: opacity 0.25s ease;
 }
@@ -1493,20 +1562,37 @@ textarea.form-control:focus {
 }
 
 .final-file-thumb-overlay a {
-  color: #fff;
-  font-size: 1rem;
+  color: #fff !important;
+  font-size: 0.95rem;
   text-decoration: none;
 }
 
-/* ── Responsive ── */
-@media (max-width: 576px) {
-  .final-files-grid {
-    grid-template-columns: repeat(2, 1fr);
-    gap: 10px;
-  }
+/* ── Zone 4: Unified Card Footer Actions ── */
+.final-file-card-actions {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
 
-  .final-file-card-internal {
-    grid-column: 1 / -1;
+.final-file-card-actions .btn {
+  flex: 1;
+  border-radius: 10px;
+  font-weight: 600;
+  font-size: 0.8rem;
+  padding: 7px 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+/* ── Responsive ── */
+@media (max-width: 768px) {
+  .final-files-grid {
+    grid-template-columns: 1fr;
+    gap: 12px;
   }
 
   .final-files-header {

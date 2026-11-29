@@ -178,6 +178,9 @@ document.addEventListener('DOMContentLoaded', function () {
                 .then(function (res) { return res.json(); })
                 .then(function (data) {
                     if (data.success) {
+                        if (typeof window.saveOrderViewState === 'function') {
+                            window.saveOrderViewState();
+                        }
                         location.reload();
                     } else {
                         alert(data.message || 'حدث خطأ أثناء تعيين المصمم.');

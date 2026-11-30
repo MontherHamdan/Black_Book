@@ -34,9 +34,9 @@ class DeliveryDispatchController extends Controller
             ->orderBy('updated_at', 'desc')
             ->paginate(50);
 
-        // Group orders: shared discount code = group, individual = solo
+        // Keep canceled orders visible as history, outside active shipment groups.
         $deliveryGroups = $paginatedOrders->getCollection()->groupBy(function ($order) {
-            return $order->discount_code_id
+            return $order->isGroupOrder() && ! $order->isCanceled()
                 ? 'group_'.$order->discount_code_id
                 : 'individual_'.$order->id;
         });

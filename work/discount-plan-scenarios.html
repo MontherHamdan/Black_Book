@@ -1,0 +1,110 @@
+<div id="bb-discount-flow" dir="rtl">
+  <style>
+    #bb-discount-flow { display: grid; gap: calc(var(--font-size-base) * 1); color: var(--foreground); }
+    #bb-discount-flow .flow-block { display: grid; gap: calc(var(--font-size-base) * .5); }
+    #bb-discount-flow .flow-controls { display: flex; flex-wrap: wrap; align-items: center; gap: calc(var(--font-size-base) * .5); }
+    #bb-discount-flow .flow-record { display: flex; flex-wrap: wrap; gap: calc(var(--font-size-base) * .5); align-items: center; }
+    #bb-discount-flow .flow-active { background: color-mix(in srgb, var(--viz-series-1) 12%, transparent); }
+    #bb-discount-flow code { overflow-wrap: anywhere; }
+  </style>
+  <div class="flow-controls">
+    <button class="btn" id="bb-previous" type="button" disabled>السابق</button>
+    <button class="btn btn-primary" id="bb-next" type="button">الخطوة التالية</button>
+    <span id="bb-position" class="text-small tabular-nums">1 / 7</span>
+  </div>
+  <div class="flow-block" aria-live="polite" aria-atomic="true">
+    <h3 id="bb-step-title">إنشاء الخطة وكود المجموعة</h3>
+    <div class="flow-record">
+      <code dir="ltr">plans.id = 1</code>
+      <span aria-hidden="true">←</span>
+      <code dir="ltr">discount_codes.plan_id = 1</code>
+      <span aria-hidden="true">←</span>
+      <code dir="ltr">orders.discount_code_id = 30</code>
+    </div>
+    <div class="flow-record text-small">
+      <span>خصم الخطة: <span class="tabular-nums">5 دنانير</span></span>
+      <span>العدد المطلوب: <span class="tabular-nums">3</span></span>
+      <span>سعر الدفتر ببطاقة الخطة: <span class="tabular-nums">20 دينارًا</span></span>
+    </div>
+    <div class="flow-record text-small">
+      <code dir="ltr">GROUP5 · id: 30 · is_group: 1</code>
+      <code dir="ltr">discount_value: NULL · discount_type: NULL</code>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-sm tabular-nums">
+        <caption class="sr-only">سجلات orders بعد الخطوة الحالية، ببيانات افتراضية حسب اللوجيك الحالي</caption>
+        <thead><tr><th scope="col">الطلب</th><th scope="col">الكود المرتبط</th><th scope="col">قبل الخصم</th><th scope="col">المحفوظ بعد الخصم</th><th scope="col">الحالة</th></tr></thead>
+        <tbody id="bb-order-rows"><tr><td colspan="5">لا توجد طلبات</td></tr></tbody>
+      </table>
+    </div>
+    <div class="flow-record tabular-nums">
+      <span>عدد طلبات الكود: <strong id="bb-count">0 / 3</strong></span>
+      <span>تنبيه الإدارة: <strong id="bb-warning">—</strong></span>
+    </div>
+    <div class="flow-record tabular-nums">
+      <span>مراجعة الزبون: <strong id="bb-customer">—</strong></span>
+      <span>سعر الطلب بصفحة الإدارة: <strong id="bb-admin">—</strong></span>
+      <span>تحصيل الشحنة: <strong id="bb-shipment">—</strong></span>
+    </div>
+    <code id="bb-db-action" dir="ltr">INSERT plans; INSERT discount_codes;</code>
+  </div>
+  <span class="text-small text-muted">مثال افتراضي · دفتر 25 + إضافات 5 = 30 دينارًا لكل طلب</span>
+  <script>
+    (() => {
+      const root = document.getElementById('bb-discount-flow');
+      const get = (id) => root.querySelector('#' + id);
+      const steps = [
+        { title: 'إنشاء الخطة وكود المجموعة', count: 0, action: 'INSERT plans; INSERT discount_codes;' },
+        { title: 'بعد طلب أحمد #104', count: 1, action: 'INSERT orders #104; SELECT COUNT(orders) = 1;' },
+        { title: 'بعد طلب سارة #105', count: 2, action: 'INSERT orders #105; SELECT COUNT(orders) = 2;' },
+        { title: 'بعد طلب عمر #106 — اكتمل العدد', count: 3, action: 'INSERT orders #106; SELECT COUNT(orders) = 3;' },
+        { title: 'بعد طلب ريم #107 — تجاوز العدد', count: 4, action: 'INSERT orders #107; SELECT COUNT(orders) = 4;' },
+        { title: 'بعد إلغاء طلب عمر', count: 4, canceled: true, action: "UPDATE orders #106 SET status = 'Canceled'; COUNT = 4;" },
+        { title: 'بعد نجاح ترحيل المجموعة للشحن', count: 4, shipped: true, action: 'SUM(final_price_with_discount) = 120; UPDATE all 4 orders;' }
+      ];
+      const names = ['أحمد', 'سارة', 'عمر', 'ريم'];
+      const readStep = (state) => {
+        const n = state?.modelContent?.step;
+        return Number.isInteger(n) && n >= 0 && n < steps.length ? n : 0;
+      };
+      let step = readStep(window.openai?.widgetState);
+      const render = () => {
+        const current = steps[step];
+        get('bb-position').textContent = `${step + 1} / ${steps.length}`;
+        get('bb-step-title').textContent = current.title;
+        get('bb-previous').disabled = step === 0;
+        get('bb-next').disabled = step === steps.length - 1;
+        get('bb-order-rows').innerHTML = current.count === 0
+          ? '<tr><td colspan="5">لا توجد طلبات</td></tr>'
+          : names.slice(0, current.count).map((name, i) => {
+            const status = current.shipped ? 'out_for_delivery' : current.canceled && i === 2 ? 'Canceled' : 'new_order';
+            const active = current.shipped || (current.canceled ? i === 2 : i === current.count - 1);
+            return `<tr${active ? ' class="flow-active"' : ''}><th scope="row">#${104 + i} ${name}</th><td>30</td><td>30 د</td><td>30 د</td><td><code dir="ltr">${status}</code></td></tr>`;
+          }).join('');
+        get('bb-count').textContent = `${current.count} / 3`;
+        get('bb-warning').textContent = current.count === 0 ? '—' : current.count < 3 ? 'المجموعة ناقصة' : 'غير ظاهر';
+        get('bb-customer').textContent = current.count ? '25 د' : '—';
+        get('bb-admin').textContent = current.count ? (current.count < 3 ? '25 د' : '30 د') : '—';
+        get('bb-shipment').textContent = current.shipped ? '120 د / 4 دفاتر' : '—';
+        get('bb-db-action').textContent = current.action;
+      };
+      const move = (offset) => {
+        step = Math.min(steps.length - 1, Math.max(0, step + offset));
+        render();
+        if (window.openai?.setWidgetState) {
+          window.openai.setWidgetState({ modelContent: { step, scenario: steps[step].title }, privateContent: null }).catch(() => {});
+        }
+      };
+      get('bb-previous').addEventListener('click', () => move(-1));
+      get('bb-next').addEventListener('click', () => move(1));
+      window.addEventListener('openai:set_globals', (event) => {
+        const globals = event.detail?.globals;
+        if (globals && Object.prototype.hasOwnProperty.call(globals, 'widgetState')) {
+          step = readStep(globals.widgetState);
+          render();
+        }
+      });
+      render();
+    })();
+  </script>
+</div>

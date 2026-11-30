@@ -30,13 +30,15 @@ class DiscountCodeController extends Controller
             ], 404);
         }
 
+        $effectiveDiscount = $discount->effectiveDiscount();
+
         return response()->json([
             'success' => true,
             'message' => 'Discount code is valid.',
             'id' => $discount->id,
             'discount_code' => $discount->discount_code,
-            'discount_value' => $discount->is_group && $discount->plan_id ? (float) $discount->plan->discount_price : $discount->discount_value,
-            'discount_type' => $discount->is_group ? 'byJd' : $discount->discount_type,
+            'discount_value' => $effectiveDiscount['value'],
+            'discount_type' => $effectiveDiscount['type'],
             'code_name' => $discount->code_name,
             'is_group' => (bool) $discount->is_group,
             'user_phone_number' => $discount->user_phone_number,

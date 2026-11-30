@@ -108,10 +108,9 @@ class OrderPricingService
     }
 
     /**
-     * Calculate price with discount.
-     * When $orderCount is provided, tiered discounts are checked first.
+     * Fixed discounts apply to the total; percentages apply only to the book.
      */
-    public function calculatePriceWithDiscount(float $basePrice, ?int $discountCodeId, ?int $orderCount = null): float
+    public function calculatePriceWithDiscount(float $basePrice, ?int $discountCodeId, float $bookPrice): float
     {
         if (! $discountCodeId) {
             Log::info('[Pricing] No discount code — returning base price', ['base_price' => $basePrice]);
@@ -119,7 +118,7 @@ class OrderPricingService
             return $basePrice;
         }
 
-        $discountCode = DiscountCode::find($discountCodeId);
+        $discountCode = DiscountCode::with('plan')->find($discountCodeId);
 
         if (! $discountCode) {
             Log::warning('[Pricing] Discount code not found', ['discount_code_id' => $discountCodeId]);
@@ -127,14 +126,15 @@ class OrderPricingService
             return $basePrice;
         }
 
-        $discountValue = (float) $discountCode->discount_value;
-        $discountType = $discountCode->discount_type;
-        $source = 'discount_code';
+        $discount = $discountCode->effectiveDiscount();
+        $discountValue = $discount['value'];
+        $discountType = $discount['type'];
+        $source = $discountCode->is_group ? 'plan' : 'discount_code';
 
         $discountAmount = 0;
 
         if ($discountType === 'percentage') {
-            $discountAmount = ($basePrice * $discountValue) / 100;
+            $discountAmount = max(0, $bookPrice) * min(100, $discountValue) / 100;
         } elseif ($discountType === 'byJd') {
             $discountAmount = $discountValue;
         }
@@ -161,7 +161,8 @@ class OrderPricingService
     {
         $basePrice = $this->calculateBasePrice($orderData);
         $discountCodeId = $orderData['discount_code_id'] ?? null;
-        $priceWithDiscount = $this->calculatePriceWithDiscount($basePrice, $discountCodeId);
+        $bookPrice = (float) (BookType::find($orderData['book_type_id'] ?? null)?->price ?? 0);
+        $priceWithDiscount = $this->calculatePriceWithDiscount($basePrice, $discountCodeId, $bookPrice);
 
         return [
             'base_price' => $basePrice,

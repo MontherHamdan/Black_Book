@@ -873,9 +873,7 @@
                             <div class="info-row">
                                 <strong>سعر الطلب شامل كود الخصم:</strong>
                                 <span>
-                                    @if (isset($groupWarning))
-                                        {{ number_format($groupWarning['applied_price'], 2) }} دينار
-                                    @elseif(!is_null($order->final_price_with_discount))
+                                    @if(!is_null($order->final_price_with_discount))
                                         {{ $order->final_price_with_discount }} دينار
                                     @else
                                         غير متوفر
@@ -892,8 +890,7 @@
                                 <strong>قيمة الخصم:</strong>
                                 <span>
                                     @if ($order->discountCode)
-                                        {{ $order->discountCode->discount_value }}
-                                        {{ $order->discountCode->discount_type === 'percentage' ? '%' : 'دينار' }}
+                                        {{ $order->pricingSummary()['discount_display'] }}
                                     @else
                                         غير متوفر
                                     @endif
@@ -1487,6 +1484,12 @@
                                                 'emptyText' => 'لم يتم الرفع بعد (مطلوب 1)',
                                                 'isMutedEmpty' => false,
                                                 'infoTag' => 'ملف التصميم الرئيسي',
+                                                'metaBadge' => [
+                                                    'text' => $order->is_sponge ? 'مع إسفنج' : 'بدون إسفنج',
+                                                    'icon' => $order->is_sponge ? 'fas fa-check-circle' : 'fas fa-times-circle',
+                                                    'class' => $order->is_sponge ? 'final-file-status-pill--ready' : 'final-file-status-pill--muted',
+                                                    'style' => $order->is_sponge ? 'border: 1px solid #a7f3d0;' : 'background: #ffffff; border: 1px solid #cbd5e1;',
+                                                ],
                                                 'svgButtons' => !empty($finalDesignSvg) ? [
                                                     ['class' => 'btn-dark js-copy-final-svg-btn', 'icon' => 'fas fa-copy', 'label' => 'نسخ SVG'],
                                                     ['class' => 'btn-outline-dark js-download-final-svg-file-btn', 'icon' => 'fas fa-file-code', 'label' => 'تنزيل SVG', 'filename' => 'FinalDesign_Order_' . $order->id],
@@ -1563,16 +1566,25 @@
                                                 </div>
 
                                                 {{-- Zone 2: Tools / SVG / Info Strip --}}
-                                                <div class="final-file-card-tools">
+                                                <div class="final-file-card-tools @if (!empty($card['metaBadge']) && !empty($card['svgButtons'])) justify-content-between @endif">
+                                                    @if (!empty($card['metaBadge']))
+                                                        <span class="final-file-status-pill {{ $card['metaBadge']['class'] }}"
+                                                            @if (!empty($card['metaBadge']['style'])) style="{{ $card['metaBadge']['style'] }}" @endif>
+                                                            <i class="{{ $card['metaBadge']['icon'] }}"></i>
+                                                            {{ $card['metaBadge']['text'] }}
+                                                        </span>
+                                                    @endif
                                                     @if (!empty($card['svgButtons']))
-                                                        @foreach ($card['svgButtons'] as $svgBtn)
-                                                            <button type="button"
-                                                                class="btn btn-sm py-1 px-2 {{ $svgBtn['class'] }}"
-                                                                @if (!empty($svgBtn['filename'])) data-filename="{{ $svgBtn['filename'] }}" @endif>
-                                                                <i class="{{ $svgBtn['icon'] }} me-1"></i> {{ $svgBtn['label'] }}
-                                                            </button>
-                                                        @endforeach
-                                                    @else
+                                                        <div class="d-flex align-items-center gap-2 flex-wrap">
+                                                            @foreach ($card['svgButtons'] as $svgBtn)
+                                                                <button type="button"
+                                                                    class="btn btn-sm py-1 px-2 {{ $svgBtn['class'] }}"
+                                                                    @if (!empty($svgBtn['filename'])) data-filename="{{ $svgBtn['filename'] }}" @endif>
+                                                                    <i class="{{ $svgBtn['icon'] }} me-1"></i> {{ $svgBtn['label'] }}
+                                                                </button>
+                                                            @endforeach
+                                                        </div>
+                                                    @elseif (empty($card['metaBadge']))
                                                         <span class="text-muted">{{ $card['infoTag'] }}</span>
                                                     @endif
                                                 </div>

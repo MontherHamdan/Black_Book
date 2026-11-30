@@ -253,42 +253,19 @@ class OrderWebController extends Controller
         if ($order->discountCode && $order->discountCode->is_group && $order->discountCode->plan_id) {
 
             // 1. كم عدد الطلبات الفعلي اللي استخدموا هاد الكود؟
-            $groupOrdersCount = \App\Models\Order::where('discount_code_id', $order->discountCode->id)->count();
+            $groupOrdersCount = $order->discountCode->orders()->notCanceled()->count();
 
             // 2. شو الخطة المربوطة بكود الخصم؟
             $appliedPlan = \App\Models\Plan::find($order->discountCode->plan_id);
 
             if ($appliedPlan) {
-                // 3. 🚨 التنبيه يظهر لما العدد الحالي لسه أقل من العدد المطلوب بالخطة
-                // (يعني: الخصم طُبِّق بس المجموعة ما اكتملت بعد!)
-                if ($groupOrdersCount < $appliedPlan->person_number) {
-
-                    $dc = $order->discountCode;
-
-                    // ✅ 1. قيمة الخصم من الخطة
-                    $discountAmount = (float) $appliedPlan->discount_price;
-
-                    // ✅ 2. السعر الأصلي أولاً
-                    $originalPrice = ! is_null($order->final_price)
-                        ? (float) $order->final_price
-                        : (float) ($appliedPlan->book_price + $discountAmount);
-
-                    // ✅ 3. السعر المُطبَّق بعدها (يعتمد على $originalPrice)
-                    $appliedPrice = max(0, $originalPrice - $discountAmount);
-
-                    // ✅ 4. نص عرض الخصم
-                    $discountDisplay = $dc->discount_value
-                        . ($dc->discount_type === 'percentage' ? '%' : ' دينار');
-
-                    $groupWarning = [
-                        'original_price' => $originalPrice,
-                        'discount_amount' => $discountAmount,
-                        'discount_display' => $discountDisplay,
-                        'applied_price' => $appliedPrice,
+                // Group progress must never recalculate the saved order price.
+                if ($groupOrdersCount < (int) $appliedPlan->person_number) {
+                    $groupWarning = array_merge($order->pricingSummary(), [
                         'applied_plan' => $appliedPlan->title ?? ('Plan ' . $appliedPlan->id),
                         'current_count' => $groupOrdersCount,
-                        'required_count' => $appliedPlan->person_number,
-                    ];
+                        'required_count' => (int) $appliedPlan->person_number,
+                    ]);
                 }
             }
         }
@@ -642,35 +619,22 @@ class OrderWebController extends Controller
                 $incomplete = false;
 
                 if ($isGroup && $dc->plan_id) {
-                    $groupCount = \App\Models\Order::where('discount_code_id', $dc->id)->count();
+                    $groupCount = $dc->orders()->notCanceled()->count();
                     $plan = \App\Models\Plan::find($dc->plan_id);
                     if ($plan) {
                         $requiredCount = (int) $plan->person_number;
                         $incomplete = $groupCount < $requiredCount;
-
-                        // حساب الأسعار
-                        $planDiscountAmount = (float) $plan->discount_price;
-                        $planOriginalPrice = ! is_null($order->final_price)
-                            ? (float) $order->final_price
-                            : (float) ($plan->book_price + $plan->discount_price);
-                        $planAppliedPrice = max(0, $planOriginalPrice - $planDiscountAmount);
-                        $planDiscountDisplay = $dc->discount_value
-                            . ($dc->discount_type === 'percentage' ? '%' : ' دينار');
                     }
                 }
 
-                $discountInfo = [
+                $discountInfo = array_merge($order->pricingSummary(), [
                     'code' => $dc->discount_code,
                     'name' => $dc->code_name,
                     'is_group' => $isGroup,
                     'group_count' => $groupCount,
                     'required_count' => $requiredCount,
                     'incomplete' => $incomplete,
-                    'original_price' => $planOriginalPrice ?? null,
-                    'discount_amount' => $planDiscountAmount ?? null,
-                    'discount_display' => $planDiscountDisplay ?? null,
-                    'applied_price' => $planAppliedPrice ?? null,
-                ];
+                ]);
             }
 
             // 🎓 الجامعة أو الدبلوم / الكلية (مع دعم جامعة التوصيل)
@@ -761,6 +725,13 @@ class OrderWebController extends Controller
 
         $newStatus = $request->status;
 
+        if ($newStatus === Order::STATUS_OUT_FOR_DELIVERY && $order->isCanceled()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'لا يمكن ترحيل طلب ملغى إلى شركة التوصيل.',
+            ], 422);
+        }
+
         // 🛡️ حماية: منع المصمم من التغيير إلى "قيد التجهيز" إذا لم يرفع الملفات
         if ($newStatus === 'preparing') {
             $missingFiles = [];
@@ -821,7 +792,7 @@ class OrderWebController extends Controller
                 ], 422);
             }
 
-            $isGroupOrder = ! empty($order->discount_code_id);
+            $isGroupOrder = $order->isGroupOrder();
 
             // نتأكد إنه الطلب مش مترحل من قبل
             if (empty($order->logestechs_order_id)) {
@@ -830,6 +801,7 @@ class OrderWebController extends Controller
                 $alreadyDispatched = false;
                 if ($isGroupOrder) {
                     $sibling = Order::where('discount_code_id', $order->discount_code_id)
+                        ->notCanceled()
                         ->whereNotNull('logestechs_order_id')
                         ->first();
 
@@ -856,6 +828,7 @@ class OrderWebController extends Controller
                     // 🪄 سحر إضافي: تحديث جميع أفراد المجموعة ليصبحوا Out For Delivery برقم بوليصة واحد!
                     if ($isGroupOrder && $order->logestechs_order_id) {
                         Order::where('discount_code_id', $order->discount_code_id)
+                            ->notCanceled()
                             ->where('id', '!=', $order->id)
                             ->update([
                                 'logestechs_order_id' => $order->logestechs_order_id,
@@ -1162,7 +1135,14 @@ class OrderWebController extends Controller
 
         $updateData = ['status' => $status];
         if ($status === Order::STATUS_OUT_FOR_DELIVERY) {
-            $orders = Order::whereIn('id', $orderIds)->get();
+            $orders = Order::whereIn('id', $orderIds)->notCanceled()->get();
+
+            if ($orders->isEmpty()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'لا توجد طلبات غير ملغاة لترحيلها.',
+                ], 422);
+            }
 
             foreach ($orders as $order) {
                 // إذا الطلب عنده logestechs_order_id مسبقاً — تجاوز الـ API وحدّث مباشرة
@@ -1204,10 +1184,11 @@ class OrderWebController extends Controller
                 }
 
                 // 2. Group check ثانياً
-                $isGroupOrder = ! empty($order->discount_code_id);
+                $isGroupOrder = $order->isGroupOrder();
 
                 if ($isGroupOrder) {
                     $sibling = Order::where('discount_code_id', $order->discount_code_id)
+                        ->notCanceled()
                         ->whereNotNull('logestechs_order_id')
                         ->first();
 
@@ -1240,6 +1221,7 @@ class OrderWebController extends Controller
 
                 if ($isGroupOrder && $order->logestechs_order_id) {
                     Order::where('discount_code_id', $order->discount_code_id)
+                        ->notCanceled()
                         ->where('id', '!=', $order->id)
                         ->update([
                             'logestechs_order_id' => $order->logestechs_order_id,
@@ -1251,7 +1233,7 @@ class OrderWebController extends Controller
 
             return response()->json([
                 'success' => true,
-                'message' => 'تم ترحيل ' . count($orderIds) . ' طلب بنجاح.',
+                'message' => 'تم ترحيل ' . $orders->count() . ' طلب بنجاح.',
             ]);
         }
 

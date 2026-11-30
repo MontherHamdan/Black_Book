@@ -220,9 +220,6 @@ class OrderController extends Controller
         $frontendBasePrice = $data['final_price'] ?? null;
         $frontendDiscountedPrice = $data['final_price_with_discount'] ?? null;
 
-        // Calculate prices on server side
-        $calculatedPrices = $this->pricingService->calculateOrderPrices($data);
-
         // If frontend provided prices, validate them
         if ($frontendBasePrice !== null || $frontendDiscountedPrice !== null) {
             $validation = $this->pricingService->validateFrontendPrices(
@@ -239,6 +236,10 @@ class OrderController extends Controller
                     ],
                 ], 422);
             }
+
+            $calculatedPrices = $validation['calculated_prices'];
+        } else {
+            $calculatedPrices = $this->pricingService->calculateOrderPrices($data);
         }
 
         // ALWAYS use server-calculated prices (ignore frontend values)

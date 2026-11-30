@@ -13,6 +13,10 @@ trait LogesTechsIntegration
      */
     public function dispatchOrderToLogesTechs(Order $order)
     {
+        if ($order->isCanceled()) {
+            return ['success' => false, 'message' => 'لا يمكن ترحيل طلب ملغى إلى شركة التوصيل.'];
+        }
+
         $url = 'https://apisv2.logestechs.com/api/ship/request/by-email';
 
         // 1. Get login data from .env file
@@ -50,8 +54,8 @@ trait LogesTechsIntegration
         $description = 'طلب دفتر تخرج';
 
         // إذا الطلب تابع لمجموعة، نجمع السعر والكمية لكل المجموعة
-        if (! empty($order->discount_code_id)) {
-            $groupOrders = Order::where('discount_code_id', $order->discount_code_id)->get();
+        if ($order->isGroupOrder()) {
+            $groupOrders = Order::where('discount_code_id', $order->discount_code_id)->notCanceled()->get();
             $quantity = $groupOrders->count();
 
             $cod = 0; // نصفر العداد ونجمع أسعار كل زملائه
@@ -81,7 +85,7 @@ trait LogesTechsIntegration
             'pkgUnitType' => 'METRIC',
 
             'pkg' => [
-                'cod' => $cod, // 🔴 السعر الديناميكي
+                'cod' => round($cod, 2),
                 'notes' => $order->note ?? '',
                 'invoiceNumber' => 'ORD-'.$order->id,
                 'senderName' => 'اسم متجركم',

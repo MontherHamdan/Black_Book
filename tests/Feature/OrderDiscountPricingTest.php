@@ -1,0 +1,278 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Http\Controllers\DeliveryDispatchController;
+use App\Http\Controllers\DiscountCodeController;
+use App\Models\DiscountCode;
+use App\Models\Order;
+use App\Models\Plan;
+use App\Models\User;
+use App\Traits\LogesTechsIntegration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Support\CustomDesignTestSchema;
+use Tests\TestCase;
+
+class OrderDiscountPricingTest extends TestCase
+{
+    use CustomDesignTestSchema;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->createDesignTestSchema();
+        Http::preventStrayRequests();
+
+        (require database_path('migrations/2026_02_19_205151_create_plans_table.php'))->up();
+        Schema::create('discount_codes', function (Blueprint $table) {
+            $table->id();
+            $table->string('discount_code');
+            $table->string('code_name')->nullable();
+            $table->boolean('is_group')->default(false);
+            $table->unsignedBigInteger('plan_id')->nullable();
+            $table->integer('discount_value')->nullable();
+            $table->string('discount_type')->nullable();
+            foreach (['university_id', 'governorate_id', 'city_id', 'area_id'] as $field) {
+                $table->unsignedBigInteger($field)->nullable();
+            }
+            $table->string('user_phone_number')->nullable();
+            $table->string('delivery_number_two')->nullable();
+            $table->timestamps();
+        });
+        Schema::table('orders', function (Blueprint $table) {
+            foreach (['discount_code_id', 'governorate_id', 'city_id', 'area_id', 'book_color_id'] as $field) {
+                $table->unsignedBigInteger($field)->nullable();
+            }
+            $table->string('logestechs_order_id')->nullable();
+            $table->timestamp('dispatched_at')->nullable();
+            $table->boolean('designer_done')->default(false);
+            $table->timestamp('designer_done_at')->nullable();
+            $table->decimal('designer_commission', 10, 2)->nullable();
+        });
+        foreach (['governorates', 'cities', 'areas'] as $name) {
+            Schema::create($name, function (Blueprint $table) {
+                $table->id();
+                $table->unsignedBigInteger('logestechs_id');
+            });
+            DB::table($name)->insert(['id' => 1, 'logestechs_id' => 11]);
+        }
+        DB::table('book_types')->where('id', 1)->update(['price' => 25]);
+        DB::table('page_options')->insert(['pages' => 150, 'extra_price' => 5]);
+    }
+
+    private function payload(array $extra = []): array
+    {
+        return array_merge([
+            'user_gender' => 'female', 'book_type_id' => 1, 'book_design_id' => 1,
+            'user_type' => 'university', 'username_ar' => 'ليان', 'username_en' => 'Layan',
+            'user_phone_number' => '0790000000', 'is_sponge' => false, 'pages_number' => 150,
+            'delivery_number_one' => '0790000000', 'delivery_target' => 'home',
+            'governorate_id' => 1, 'city_id' => 1, 'area_id' => 1,
+            'university_id' => 1, 'university_major_id' => 1, 'gift_type' => 'none',
+        ], $extra);
+    }
+
+    private function groupCode(): DiscountCode
+    {
+        $plan = Plan::create([
+            'title' => 'Three people', 'discount_price' => 5.25,
+            'book_price' => 19.75, 'person_number' => '3',
+        ]);
+
+        return DiscountCode::create([
+            'discount_code' => 'GROUP5', 'is_group' => true, 'plan_id' => $plan->id,
+        ]);
+    }
+
+    private function ordinaryCode(string $type = 'byJd', int $value = 5): DiscountCode
+    {
+        return DiscountCode::create([
+            'discount_code' => 'SAVE', 'is_group' => false,
+            'discount_type' => $type, 'discount_value' => $value,
+        ]);
+    }
+
+    private function admin(): void
+    {
+        $this->actingAs((new User)->forceFill(['id' => 1, 'role' => 'admin', 'is_admin' => true]));
+    }
+
+    private function shipmentOrder(DiscountCode $code, array $extra = []): Order
+    {
+        return Order::create(array_merge($this->payload(), [
+            'discount_code_id' => $code->id, 'final_price' => 30,
+            'final_price_with_discount' => 25, 'status' => 'Printed',
+        ], $extra));
+    }
+
+    public function test_group_check_and_saved_orders_use_the_plan_discount_before_and_after_completion(): void
+    {
+        $code = $this->groupCode();
+        $this->getJson('/api/v1/discount_codes/check?code=GROUP5')
+            ->assertOk()->assertJsonPath('discount_value', 5.25)->assertJsonPath('discount_type', 'byJd');
+
+        for ($i = 0; $i < 3; $i++) {
+            $this->postJson('/api/v1/orders', $this->payload([
+                'discount_code_id' => $code->id,
+                'final_price' => 30, 'final_price_with_discount' => 24.75,
+            ]))->assertCreated();
+        }
+
+        foreach ($code->orders as $order) {
+            $this->assertSame(30.0, (float) $order->final_price);
+            $this->assertSame(24.75, (float) $order->final_price_with_discount);
+            $this->assertSame(24.75, $order->pricingSummary()['applied_price']);
+        }
+
+        $code->plan->update(['discount_price' => 8]);
+        $saved = $code->orders()->first();
+        $this->assertSame(5.25, $saved->pricingSummary()['discount_amount']);
+        $this->assertSame(24.75, $saved->pricingSummary()['applied_price']);
+    }
+
+    public static function individualDiscounts(): array
+    {
+        return [
+            'percentage excludes extras' => ['percentage', 10, 27.5],
+            'full book discount keeps extras' => ['percentage', 100, 5.0],
+            'oversized percentage keeps extras' => ['percentage', 150, 5.0],
+            'fixed discount' => ['byJd', 5, 25.0],
+            'fixed discount may include extras' => ['byJd', 28, 2.0],
+            'fixed discount cannot go negative' => ['byJd', 40, 0.0],
+        ];
+    }
+
+    #[DataProvider('individualDiscounts')]
+    public function test_individual_discount_prices_are_validated_and_persisted(string $type, int $value, float $expected): void
+    {
+        $code = $this->ordinaryCode($type, $value);
+        $response = $this->postJson('/api/v1/orders', $this->payload([
+            'discount_code_id' => $code->id, 'final_price' => 30,
+            'final_price_with_discount' => $expected,
+        ]))->assertCreated();
+
+        $this->assertSame($expected, (float) $response->json('pricing.final_price_with_discount'));
+        $this->assertSame($expected, (float) Order::firstOrFail()->final_price_with_discount);
+    }
+
+    public function test_no_code_keeps_the_full_total_and_stale_frontend_prices_do_not_create_an_order(): void
+    {
+        $this->postJson('/api/v1/orders', $this->payload())->assertCreated();
+        $this->assertSame(30.0, (float) Order::first()->final_price_with_discount);
+
+        $code = $this->ordinaryCode('percentage', 10);
+        $this->postJson('/api/v1/orders', $this->payload([
+            'discount_code_id' => $code->id, 'final_price' => 30,
+            'final_price_with_discount' => 27,
+        ]))->assertUnprocessable();
+        $this->assertSame(1, Order::count());
+    }
+
+    public function test_group_counts_exclude_canceled_and_deleted_orders(): void
+    {
+        $code = $this->groupCode();
+        $this->shipmentOrder($code);
+        $this->shipmentOrder($code, ['status' => null]);
+        $this->shipmentOrder($code, ['status' => 'Canceled']);
+        $this->shipmentOrder($code, ['status' => 'canceled']);
+        $this->shipmentOrder($code)->delete();
+
+        $this->assertSame(2, $code->orders()->notCanceled()->count());
+        $view = app(DiscountCodeController::class)->index();
+        $this->assertSame(2, $view->getData()['discountCodes']->first()->orders_count);
+    }
+
+    public static function dispatchRoutes(): array
+    {
+        return [['orders.updateStatus'], ['orders.bulkUpdateStatus']];
+    }
+
+    private function dispatch(string $route, array $ids)
+    {
+        $this->admin();
+        Http::fake(['apisv2.logestechs.com/*' => Http::response(['id' => 1234], 200)]);
+
+        return $this->postJson(route($route), [
+            'id' => $ids[0], 'order_ids' => $ids, 'status' => 'out_for_delivery',
+        ]);
+    }
+
+    #[DataProvider('dispatchRoutes')]
+    public function test_group_dispatch_excludes_canceled_orders_from_quantity_cod_and_updates(string $route): void
+    {
+        $code = $this->groupCode();
+        $first = $this->shipmentOrder($code);
+        $second = $this->shipmentOrder($code, ['final_price_with_discount' => 20]);
+        $canceled = $this->shipmentOrder($code, ['status' => 'Canceled', 'logestechs_order_id' => '999', 'final_price_with_discount' => 99]);
+        $lowercase = $this->shipmentOrder($code, ['status' => 'canceled']);
+        $deleted = $this->shipmentOrder($code);
+        $deleted->delete();
+
+        $this->dispatch($route, [$first->id, $second->id, $canceled->id, $lowercase->id])->assertOk();
+
+        Http::assertSentCount(1);
+        Http::assertSent(fn ($request) => $request['pkg']['quantity'] === 2 && (float) $request['pkg']['cod'] === 45.0);
+        $this->assertSame('out_for_delivery', $second->fresh()->status);
+        $this->assertSame('1234', $second->fresh()->logestechs_order_id);
+        $this->assertSame('Canceled', $canceled->fresh()->status);
+        $this->assertSame('999', $canceled->fresh()->logestechs_order_id);
+        $this->assertSame('canceled', $lowercase->fresh()->status);
+        $this->assertNull($lowercase->fresh()->logestechs_order_id);
+        $this->assertNull($deleted->fresh()->logestechs_order_id);
+    }
+
+    #[DataProvider('dispatchRoutes')]
+    public function test_individual_coupon_does_not_combine_shipments_or_reuse_another_customers_shipment(string $route): void
+    {
+        $code = $this->ordinaryCode();
+        $first = $this->shipmentOrder($code);
+        $other = $this->shipmentOrder($code, ['logestechs_order_id' => '999', 'final_price_with_discount' => 20]);
+
+        $this->dispatch($route, [$first->id])->assertOk();
+
+        Http::assertSentCount(1);
+        Http::assertSent(fn ($request) => $request['pkg']['quantity'] === 1 && (float) $request['pkg']['cod'] === 25.0);
+        $this->assertSame('1234', $first->fresh()->logestechs_order_id);
+        $this->assertSame('999', $other->fresh()->logestechs_order_id);
+        $this->assertSame('Printed', $other->fresh()->status);
+    }
+
+    #[DataProvider('dispatchRoutes')]
+    public function test_explicitly_selected_canceled_order_cannot_be_dispatched(string $route): void
+    {
+        $order = $this->shipmentOrder($this->groupCode(), ['status' => 'Canceled']);
+        $this->dispatch($route, [$order->id])->assertUnprocessable();
+        Http::assertNothingSent();
+        $this->assertSame('Canceled', $order->fresh()->status);
+    }
+
+    public function test_delivery_groups_keep_individual_coupons_and_canceled_orders_separate(): void
+    {
+        $this->admin();
+        $groupCode = $this->groupCode();
+        $first = $this->shipmentOrder($groupCode);
+        $second = $this->shipmentOrder($groupCode);
+        $canceled = $this->shipmentOrder($groupCode, ['status' => 'Canceled']);
+        $individualCode = $this->ordinaryCode();
+        $individual = $this->shipmentOrder($individualCode);
+        $other = $this->shipmentOrder($individualCode);
+
+        $groups = app(DeliveryDispatchController::class)->index()->getData()['deliveryGroups'];
+        $this->assertEqualsCanonicalizing([$first->id, $second->id], $groups['group_'.$groupCode->id]->pluck('id')->all());
+        foreach ([$canceled, $individual, $other] as $solo) {
+            $this->assertSame([$solo->id], $groups['individual_'.$solo->id]->pluck('id')->all());
+        }
+    }
+
+    public function test_direct_shipping_integration_rejects_a_canceled_order(): void
+    {
+        $shipping = new class { use LogesTechsIntegration; };
+        $order = $this->shipmentOrder($this->groupCode(), ['status' => 'canceled']);
+        $this->assertFalse($shipping->dispatchOrderToLogesTechs($order)['success']);
+        Http::assertNothingSent();
+    }
+}

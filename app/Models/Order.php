@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -139,6 +140,38 @@ class Order extends Model
     public function discountCode()
     {
         return $this->belongsTo(DiscountCode::class);
+    }
+
+    public function isGroupOrder(): bool
+    {
+        return (bool) $this->discountCode?->is_group;
+    }
+
+    public function isCanceled(): bool
+    {
+        return in_array(strtolower((string) $this->status), ['canceled', 'cancelled'], true);
+    }
+
+    public function scopeNotCanceled(Builder $query): Builder
+    {
+        return $query->where(function (Builder $query) {
+            $query->whereNull('status')
+                ->orWhereNotIn('status', ['Canceled', 'canceled', 'Cancelled', 'cancelled']);
+        });
+    }
+
+    public function pricingSummary(): array
+    {
+        $original = (float) ($this->final_price ?? 0);
+        $applied = (float) ($this->final_price_with_discount ?? $original);
+        $discount = round(max(0, $original - $applied), 2);
+
+        return [
+            'original_price' => $original,
+            'applied_price' => $applied,
+            'discount_amount' => $discount,
+            'discount_display' => number_format($discount, 2).' دينار',
+        ];
     }
 
     public function bookType()

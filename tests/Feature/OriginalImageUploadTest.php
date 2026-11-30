@@ -3,8 +3,13 @@
 namespace Tests\Feature;
 
 use App\Models\CustomDesignUpload;
+use App\Models\Order;
+use App\Models\User;
 use App\Models\UserImage;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\Support\CustomDesignTestSchema;
@@ -33,7 +38,7 @@ class OriginalImageUploadTest extends TestCase
         // Valid 300 DPI metadata and a large text chunk exceed the old compression
         // threshold. Both must survive alongside the full pixel dimensions.
         $metadata = $chunk('pHYs', pack('NNC', 11811, 11811, 1))
-            .$chunk('tEXt', "Description\0".str_repeat('Original print metadata. ', 90000));
+            .$chunk('tEXt', "Description\0".str_repeat('Original print metadata. ', 230000));
         $image = UploadedFile::fake()->createWithContent('original.png', substr($bytes, 0, 33).$metadata.substr($bytes, 33));
 
         return $image;
@@ -50,7 +55,7 @@ class OriginalImageUploadTest extends TestCase
     {
         $file = $this->originalPng();
         $original = file_get_contents($file->getPathname());
-        $this->assertGreaterThan(1.5 * 1024 * 1024, strlen($original));
+        $this->assertGreaterThan(5 * 1024 * 1024, strlen($original));
         $response = $this->post('/api/v1/user_upload_image', ['image' => $file], ['Accept' => 'application/json'])
             ->assertOk()->assertJsonPath('success', true)->assertJsonPath('type', 'single');
 
@@ -90,6 +95,56 @@ class OriginalImageUploadTest extends TestCase
             $upload = CustomDesignUpload::findOrFail($response->json('data.id'));
             $this->assertOriginalStored($original, Storage::disk('local')->get($upload->path));
             $this->get($response->json('data.preview_url'))->assertOk()->assertStreamedContent($original);
+
+            $order = Order::create(['custom_'.$purpose.'_upload_id' => $upload->id]);
+            $this->actingAs((new User)->forceFill(['id' => 123, 'role' => 'admin']));
+            $this->get(route('orders.customerDesign', [$order, $purpose]))
+                ->assertOk()->assertDownload('original.png')->assertStreamedContent($original);
+        }
+    }
+
+    public function test_back_and_additional_zip_downloads_preserve_originals_over_five_mb(): void
+    {
+        Schema::table('orders', fn (Blueprint $table) => $table->json('additional_image_id')->nullable());
+        $previousStorage = $this->app->storagePath();
+        $testStorage = $previousStorage.'/framework/testing/original-download-'.Str::uuid();
+        $this->app->useStoragePath($testStorage);
+        Storage::set('public', Storage::build(['driver' => 'local', 'root' => storage_path('app/public')]));
+
+        try {
+            $png = $this->originalPng();
+            $jpeg = UploadedFile::fake()->image('original.jpeg', 3200, 1800);
+            $jpegBytes = file_get_contents($jpeg->getPathname());
+            // Valid JPEG comment segments exercise preservation of large files and metadata.
+            $comment = str_repeat('Original JPEG metadata. ', 2700);
+            $segments = str_repeat("\xff\xfe".pack('n', strlen($comment) + 2).$comment, 82);
+            $jpeg = UploadedFile::fake()->createWithContent('original.jpeg', substr($jpegBytes, 0, 2).$segments.substr($jpegBytes, 2));
+            $originals = array_map(fn ($file) => file_get_contents($file->getPathname()), [$png, $jpeg]);
+            foreach ($originals as $bytes) {
+                $this->assertGreaterThan(5 * 1024 * 1024, strlen($bytes));
+            }
+            $uploaded = $this->post('/api/v1/user_upload_image', ['images' => [$png, $jpeg]], ['Accept' => 'application/json'])
+                ->assertOk()->assertJsonCount(2, 'data')->json('data');
+            $ids = array_column($uploaded, 'image_id');
+            $order = Order::create(['back_image_ids' => $ids, 'additional_image_id' => $ids]);
+            $this->actingAs((new User)->forceFill(['id' => 123, 'role' => 'admin']));
+
+            foreach (['orders.backImages.download', 'orders.additionalImages.download'] as $route) {
+                $response = $this->get(route($route, $order))->assertOk()->assertDownload();
+                $zip = new \ZipArchive;
+                $this->assertTrue($zip->open($response->baseResponse->getFile()->getPathname()));
+                try {
+                    $this->assertSame(2, $zip->numFiles);
+                    foreach ($uploaded as $index => $image) {
+                        $this->assertOriginalStored($originals[$index], $zip->getFromName($image['image_name']));
+                    }
+                } finally {
+                    $zip->close();
+                }
+            }
+        } finally {
+            $this->app->useStoragePath($previousStorage);
+            File::deleteDirectory($testStorage);
         }
     }
 

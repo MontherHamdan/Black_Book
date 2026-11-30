@@ -254,48 +254,80 @@ document.addEventListener('DOMContentLoaded', function () {
     ────────────────────────────────────────────── */
 
     /**
-     * Helper to download an image from a URL programmatically
+     * Helper to download an image from a URL programmatically.
+     * Downloads the ORIGINAL stored bytes as-is (no canvas / no re-encoding / no resizing),
+     * so the file keeps its full resolution, quality, DPI and size.
      */
+    const MIME_EXTENSIONS = {
+        'image/jpeg': 'jpg',
+        'image/png': 'png',
+        'image/webp': 'webp',
+        'image/gif': 'gif',
+        'image/svg+xml': 'svg',
+        'image/bmp': 'bmp',
+        'image/tiff': 'tif',
+        'image/heic': 'heic',
+        'application/pdf': 'pdf',
+    };
+
+    function triggerDirectDownload(url, filename) {
+        const a = document.createElement('a');
+        a.href = url;
+        if (filename) a.download = filename;
+        a.target = '_blank';
+        a.rel = 'noopener';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+    }
+
     async function downloadImageURL(url, defaultFilename) {
         if (!url) return;
+
+        // Prefer the real filename from the URL (keeps the original extension)
+        let filename = null;
         try {
-            const response = await fetch(url);
+            const lastPart = decodeURIComponent(new URL(url, window.location.href).pathname.split('/').pop() || '');
+            if (lastPart && lastPart.indexOf('.') !== -1) filename = lastPart;
+        } catch (e) { /* ignore */ }
+
+        try {
+            // cache: 'no-store' guarantees we get the original file from the server, not a cached/altered copy
+            const response = await fetch(url, { cache: 'no-store', credentials: 'same-origin' });
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+
             const blob = await response.blob();
-            const blobUrl = window.URL.createObjectURL(blob);
+            const mime = (blob.type || '').split(';')[0].trim().toLowerCase();
 
-            const a = document.createElement('a');
-            a.href = blobUrl;
-
-            // Extract filename from URL or use default
-            let filename = defaultFilename || 'image.jpg';
-            const urlParts = url.split('/');
-            const lastPart = urlParts[urlParts.length - 1];
-            if (lastPart && lastPart.indexOf('.') !== -1) {
-                filename = lastPart.split('?')[0]; // Remove query params if any
+            // Never save an HTML/JSON error page as an "image"
+            if (mime && !mime.startsWith('image/') && mime !== 'application/pdf' && mime !== 'application/octet-stream') {
+                throw new Error('Unexpected content type: ' + mime);
             }
 
+            if (!filename) {
+                const base = (defaultFilename || 'image').replace(/\.[a-z0-9]+$/i, '');
+                filename = base + '.' + (MIME_EXTENSIONS[mime] || 'jpg');
+            }
+
+            const blobUrl = window.URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = blobUrl;
             a.download = filename;
             document.body.appendChild(a);
             a.click();
             document.body.removeChild(a);
-            window.URL.revokeObjectURL(blobUrl);
+            setTimeout(() => window.URL.revokeObjectURL(blobUrl), 1500);
         } catch (err) {
-            console.error('Error downloading image, falling back to window.open', err);
-            // Fallback
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = defaultFilename || 'image.jpg';
-            a.target = '_blank';
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
+            console.error('Error downloading image, falling back to direct original link', err);
+            // Fallback: open the original file URL directly (still the untouched original)
+            triggerDirectDownload(url, filename || defaultFilename);
         }
     }
 
     async function downloadMultipleImages(urls, prefix) {
         if (!urls || urls.length === 0) return;
         for (let i = 0; i < urls.length; i++) {
-            await downloadImageURL(urls[i], prefix + '_' + (i + 1) + '.jpg');
+            await downloadImageURL(urls[i], prefix + '_' + (i + 1));
             // Small delay to prevent browser blocking all of them at once
             await new Promise(r => setTimeout(r, 300));
         }

@@ -108,9 +108,11 @@ class OrderPricingService
     }
 
     /**
-     * Fixed discounts apply to the total; percentages apply only to the book.
+     * Both fixed (byJd) and percentage discounts apply to the WHOLE order total
+     * (book + decoration + additional images + pages + custom gift).
+     * $bookPrice is kept for backward compatibility with existing callers.
      */
-    public function calculatePriceWithDiscount(float $basePrice, ?int $discountCodeId, float $bookPrice): float
+    public function calculatePriceWithDiscount(float $basePrice, ?int $discountCodeId, float $bookPrice = 0): float
     {
         if (! $discountCodeId) {
             Log::info('[Pricing] No discount code — returning base price', ['base_price' => $basePrice]);
@@ -134,7 +136,8 @@ class OrderPricingService
         $discountAmount = 0;
 
         if ($discountType === 'percentage') {
-            $discountAmount = max(0, $bookPrice) * min(100, $discountValue) / 100;
+            // النسبة تُطبّق على إجمالي الطلب كاملاً (وليس على سعر المنتج فقط)
+            $discountAmount = max(0, $basePrice) * min(100, $discountValue) / 100;
         } elseif ($discountType === 'byJd') {
             $discountAmount = $discountValue;
         }
@@ -161,8 +164,7 @@ class OrderPricingService
     {
         $basePrice = $this->calculateBasePrice($orderData);
         $discountCodeId = $orderData['discount_code_id'] ?? null;
-        $bookPrice = (float) (BookType::find($orderData['book_type_id'] ?? null)?->price ?? 0);
-        $priceWithDiscount = $this->calculatePriceWithDiscount($basePrice, $discountCodeId, $bookPrice);
+        $priceWithDiscount = $this->calculatePriceWithDiscount($basePrice, $discountCodeId);
 
         return [
             'base_price' => $basePrice,

@@ -137,9 +137,9 @@ class OrderDiscountPricingTest extends TestCase
     public static function individualDiscounts(): array
     {
         return [
-            'percentage excludes extras' => ['percentage', 10, 27.5],
-            'full book discount keeps extras' => ['percentage', 100, 5.0],
-            'oversized percentage keeps extras' => ['percentage', 150, 5.0],
+            'percentage applies to whole order' => ['percentage', 10, 27.0],
+            'full percentage discount covers whole order' => ['percentage', 100, 0.0],
+            'oversized percentage is capped at whole order' => ['percentage', 150, 0.0],
             'fixed discount' => ['byJd', 5, 25.0],
             'fixed discount may include extras' => ['byJd', 28, 2.0],
             'fixed discount cannot go negative' => ['byJd', 40, 0.0],
@@ -167,9 +167,30 @@ class OrderDiscountPricingTest extends TestCase
         $code = $this->ordinaryCode('percentage', 10);
         $this->postJson('/api/v1/orders', $this->payload([
             'discount_code_id' => $code->id, 'final_price' => 30,
-            'final_price_with_discount' => 27,
+            'final_price_with_discount' => 27.5,
         ]))->assertUnprocessable();
         $this->assertSame(1, Order::count());
+    }
+
+    public function test_percentage_discount_applies_to_all_order_extras(): void
+    {
+        $code = $this->ordinaryCode('percentage', 20);
+
+        // Book (25) + Pages (5) + Decoration (2.5) + Custom Gift (3) = 35.50
+        // 20% off whole order = 35.50 - 7.10 = 28.40
+        $response = $this->postJson('/api/v1/orders', $this->payload([
+            'discount_code_id' => $code->id,
+            'book_decorations_id' => 1,
+            'gift_type' => 'custom',
+            'gift_title' => 'إهداء تخرج',
+        ]))->assertCreated();
+
+        $this->assertSame(35.5, (float) $response->json('pricing.final_price'));
+        $this->assertSame(28.4, (float) $response->json('pricing.final_price_with_discount'));
+
+        $order = Order::firstOrFail();
+        $this->assertSame(35.5, (float) $order->final_price);
+        $this->assertSame(28.4, (float) $order->final_price_with_discount);
     }
 
     public function test_group_counts_exclude_canceled_and_deleted_orders(): void
@@ -274,5 +295,50 @@ class OrderDiscountPricingTest extends TestCase
         $order = $this->shipmentOrder($this->groupCode(), ['status' => 'canceled']);
         $this->assertFalse($shipping->dispatchOrderToLogesTechs($order)['success']);
         Http::assertNothingSent();
+    }
+
+    public function test_individual_discount_code_can_be_created_and_updated_without_null_phone_error(): void
+    {
+        $this->admin();
+
+        // Reproduce the pre-migration production schema where user_phone_number was NOT NULL
+        Schema::table('discount_codes', function (Blueprint $table) {
+            $table->string('user_phone_number')->default('')->nullable(false)->change();
+        });
+
+        $this->post(route('discount-codes.store'), [
+            'code_name' => 'طلبات الاوشحة',
+            'discount_code' => 'SASH10',
+            'is_group' => '0',
+            'discount_value' => 10,
+            'discount_type' => 'percentage',
+        ])->assertRedirect(route('discount-codes.index'));
+
+        $code = DiscountCode::where('discount_code', 'SASH10')->firstOrFail();
+
+        $this->put(route('discount-codes.update', $code->id), [
+            'code_name' => 'طلبات الاوشحة',
+            'discount_code' => 'وشاحي من بلاك بوك',
+            'is_group' => '0',
+            'discount_value' => 15,
+            'discount_type' => 'percentage',
+        ])->assertRedirect(route('discount-codes.index'));
+
+        $code->refresh();
+        $this->assertSame('وشاحي من بلاك بوك', $code->discount_code);
+        $this->assertSame(15, $code->discount_value);
+        $this->assertSame('', $code->user_phone_number);
+
+        // Verify the new migration makes user_phone_number nullable as well
+        (require database_path('migrations/2026_12_01_032500_make_user_phone_number_nullable_on_discount_codes_table.php'))->up();
+
+        $nullableCode = DiscountCode::create([
+            'discount_code' => 'NULLPHONE',
+            'is_group' => false,
+            'discount_type' => 'percentage',
+            'discount_value' => 20,
+            'user_phone_number' => null,
+        ]);
+        $this->assertNull($nullableCode->fresh()->user_phone_number);
     }
 }

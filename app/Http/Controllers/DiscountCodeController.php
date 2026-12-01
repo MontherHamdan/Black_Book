@@ -97,7 +97,7 @@ class DiscountCodeController extends Controller
         $universities = University::all();
         $governorates = Governorate::all();
         $cities = City::all();
-        $areas = area::all();
+        $areas = Area::all();
 
         return view('admin.discount-codes.edit', compact('discountCode', 'plans', 'universities', 'governorates', 'cities', 'areas'));
     }
@@ -165,8 +165,8 @@ class DiscountCodeController extends Controller
             $data['discount_value'] = $request->discount_value;
             $data['discount_type'] = $request->discount_type;
 
-            // تصفير كل شيء يخص المجموعات إذا تم تحويله لفردي
-            $data['user_phone_number'] = null;
+            // تصفير كل شيء يخص المجموعات إذا تم تحويله لفردي (نص فارغ ليتوافق مع السيرفر حتى قبل تشغيل الـ migration)
+            $data['user_phone_number'] = '';
             $data['delivery_number_two'] = null;
             $data['university_id'] = null;
             $data['governorate_id'] = null;

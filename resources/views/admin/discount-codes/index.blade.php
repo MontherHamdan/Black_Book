@@ -74,8 +74,8 @@
                                             {{ ucfirst($code->discount_type) }}
                                         @endif
                                     </td>
-                                    <td class="text-center fw-bold">{{ $code->user_phone_number ?? '-' }}</td>
-                                    <td class="text-center text-muted">{{ $code->delivery_number_two ?? '-' }}</td>
+                                    <td class="text-center fw-bold">{{ $code->user_phone_number ?: '-' }}</td>
+                                    <td class="text-center text-muted">{{ $code->delivery_number_two ?: '-' }}</td>
                                     <td class="text-center">{{ $code->university ? $code->university->name : '-' }}</td>
                                     <td class="text-center">{{ $code->governorate ? $code->governorate->name_ar : '-' }}</td>
                                     <td class="text-center">{{ $code->city ? $code->city->name_ar : '-' }}</td>

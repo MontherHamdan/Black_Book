@@ -2,11 +2,13 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\DiscountCode;
 use App\Models\Order;
+use Illuminate\Http\Request;
 
 class AllOrdersController extends Controller
 {
-    public function index()
+    public function index(Request $request)
     {
         /** @var \App\Models\User $user */
         $user = auth()->user();
@@ -16,10 +18,22 @@ class AllOrdersController extends Controller
             abort(403);
         }
 
-        $orders = Order::with(['bookType', 'designer', 'university', 'diploma', 'governorate', 'deliveryUniversity'])
-            ->orderBy('created_at', 'desc')
-            ->paginate(15);
+        $selectedDiscountCode = null;
+        $query = Order::with(['bookType', 'designer', 'university', 'diploma', 'governorate', 'deliveryUniversity']);
 
-        return view('admin.all_orders.index', compact('orders'));
+        if ($request->filled('discount_code_id')) {
+            $selectedDiscountCode = DiscountCode::find($request->integer('discount_code_id'));
+            if ($selectedDiscountCode) {
+                $query->where('discount_code_id', $selectedDiscountCode->id);
+            } else {
+                $query->whereRaw('1 = 0');
+            }
+        }
+
+        $orders = $query->orderBy('created_at', 'desc')
+            ->paginate(15)
+            ->withQueryString();
+
+        return view('admin.all_orders.index', compact('orders', 'selectedDiscountCode'));
     }
 }

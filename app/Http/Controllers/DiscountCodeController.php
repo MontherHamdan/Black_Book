@@ -15,7 +15,10 @@ class DiscountCodeController extends Controller
     public function index()
     {
         $discountCodes = DiscountCode::with(['plan', 'university', 'governorate', 'city', 'area'])
-            ->withCount(['orders' => fn ($query) => $query->notCanceled()])
+            ->withCount([
+                'orders' => fn ($query) => $query->notCanceled(),
+                'orders as canceled_orders_count' => fn ($query) => $query->whereIn('status', ['Canceled', 'canceled', 'Cancelled', 'cancelled']),
+            ])
             ->orderByDesc('id')
             ->get();
 

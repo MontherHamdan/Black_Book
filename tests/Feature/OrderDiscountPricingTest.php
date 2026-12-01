@@ -204,7 +204,37 @@ class OrderDiscountPricingTest extends TestCase
 
         $this->assertSame(2, $code->orders()->notCanceled()->count());
         $view = app(DiscountCodeController::class)->index();
-        $this->assertSame(2, $view->getData()['discountCodes']->first()->orders_count);
+        $firstCode = $view->getData()['discountCodes']->first();
+        $this->assertSame(2, $firstCode->orders_count);
+        $this->assertSame(2, $firstCode->canceled_orders_count);
+    }
+
+    public function test_all_orders_filters_by_discount_code_id(): void
+    {
+        $this->admin();
+        $targetCode = $this->ordinaryCode('percentage', 15);
+        $otherCode = DiscountCode::create([
+            'discount_code' => 'OTHER',
+            'is_group' => false,
+            'discount_type' => 'byJd',
+            'discount_value' => 3,
+            'user_phone_number' => '',
+        ]);
+
+        $matchedOne = $this->shipmentOrder($targetCode);
+        $matchedTwo = $this->shipmentOrder($targetCode, ['status' => 'Canceled']);
+        $this->shipmentOrder($otherCode);
+
+        $request = \Illuminate\Http\Request::create('/all-orders', 'GET', [
+            'discount_code_id' => $targetCode->id,
+        ]);
+        $data = app(\App\Http\Controllers\AllOrdersController::class)->index($request)->getData();
+
+        $this->assertSame($targetCode->id, $data['selectedDiscountCode']->id);
+        $this->assertEqualsCanonicalizing(
+            [$matchedOne->id, $matchedTwo->id],
+            $data['orders']->getCollection()->pluck('id')->all()
+        );
     }
 
     public static function dispatchRoutes(): array

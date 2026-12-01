@@ -97,6 +97,27 @@
         <span class="ao-count ms-auto">{{ $orders->total() }} طلب</span>
     </div>
 
+    @if(!empty($selectedDiscountCode))
+        <div class="alert alert-primary d-flex align-items-center justify-content-between flex-wrap gap-2 rounded-4 border-0 shadow-sm mb-4">
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                <i class="fas fa-tag"></i>
+                <span>عرض الطلبات المستخدمة لكود الخصم:</span>
+                <span class="badge bg-white text-primary border px-2 py-1 fs-6">{{ $selectedDiscountCode->discount_code }}</span>
+                @if($selectedDiscountCode->code_name)
+                    <span class="text-muted fw-semibold">({{ $selectedDiscountCode->code_name }})</span>
+                @endif
+            </div>
+            <div class="d-flex align-items-center gap-2">
+                <a href="{{ route('discount-codes.index') }}" class="btn btn-sm btn-outline-primary rounded-pill px-3">
+                    <i class="fas fa-arrow-right me-1"></i> أكواد الخصم
+                </a>
+                <a href="{{ route('all-orders.index') }}" class="btn btn-sm btn-primary rounded-pill px-3">
+                    <i class="fas fa-times me-1"></i> إلغاء الفلتر
+                </a>
+            </div>
+        </div>
+    @endif
+
     @if($orders->isEmpty())
         <div class="card ao-table">
             <div class="ao-empty">

@@ -293,6 +293,48 @@ class OrderDiscountPricingTest extends TestCase
     }
 
     #[DataProvider('dispatchRoutes')]
+    public function test_shipment_sends_blackbook_empty_notes_and_the_product_name(string $route): void
+    {
+        Schema::table('orders', fn (Blueprint $table) => $table->text('note')->nullable());
+        DB::table('book_types')->where('id', 1)->update(['name_ar' => 'دفتر تخرج مع ستاند عادي']);
+        $order = $this->shipmentOrder($this->ordinaryCode(), ['note' => 'ملاحظات خاصة بالتصميم']);
+
+        $this->dispatch($route, [$order->id])->assertOk();
+
+        Http::assertSent(fn ($request) => $request['pkg']['notes'] === ''
+            && $request['pkg']['senderName'] === 'BlackBook'
+            && $request['pkg']['businessSenderName'] === 'BlackBook'
+            && $request['pkg']['description'] === 'دفتر تخرج مع ستاند عادي'
+            && $request['pkg']['quantity'] === 1);
+        $this->assertSame('ملاحظات خاصة بالتصميم', $order->fresh()->note);
+    }
+
+    #[DataProvider('dispatchRoutes')]
+    public function test_group_shipment_description_contains_only_the_selected_orders_product_name(string $route): void
+    {
+        DB::table('book_types')->where('id', 1)->update(['name_ar' => 'دفتر مع ستاند']);
+        DB::table('book_types')->insert([
+            ['id' => 2, 'price' => 30, 'name_ar' => 'دفتر بدون ستاند'],
+            ['id' => 3, 'price' => 40, 'name_ar' => 'منتج ملغى'],
+        ]);
+        $code = $this->groupCode();
+        $first = $this->shipmentOrder($code);
+        $this->shipmentOrder($code);
+        $selected = $this->shipmentOrder($code, ['book_type_id' => 2]);
+        $this->shipmentOrder($code, ['book_type_id' => 3, 'status' => 'Canceled']);
+        $this->shipmentOrder($code, ['book_type_id' => 3])->delete();
+
+        $this->dispatch($route, [$selected->id])->assertOk();
+
+        Http::assertSent(fn ($request) => $request['pkg']['description'] === 'دفتر بدون ستاند'
+            && $request['pkg']['notes'] === ''
+            && $request['pkg']['senderName'] === 'BlackBook'
+            && $request['pkg']['businessSenderName'] === 'BlackBook'
+            && $request['pkg']['quantity'] === 3
+            && (float) $request['pkg']['cod'] === 75.0);
+    }
+
+    #[DataProvider('dispatchRoutes')]
     public function test_explicitly_selected_canceled_order_cannot_be_dispatched(string $route): void
     {
         $order = $this->shipmentOrder($this->groupCode(), ['status' => 'Canceled']);

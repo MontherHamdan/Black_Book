@@ -51,7 +51,9 @@ trait LogesTechsIntegration
         // 2. حساب السعر والكمية بناءً على إذا كان الطلب فردي أو مجموعة
         $cod = (float) ($order->final_price_with_discount ?? $order->final_price ?? 0);
         $quantity = 1;
-        $description = 'طلب دفتر تخرج';
+        $order->loadMissing('bookType');
+        $description = trim((string) $order->bookType?->name_ar)
+            ?: (trim((string) $order->bookType?->name_en) ?: 'دفتر تخرج');
 
         // إذا الطلب تابع لمجموعة، نجمع السعر والكمية لكل المجموعة
         if ($order->isGroupOrder()) {
@@ -62,7 +64,6 @@ trait LogesTechsIntegration
             foreach ($groupOrders as $gOrder) {
                 $cod += (float) ($gOrder->final_price_with_discount ?? $gOrder->final_price ?? 0);
             }
-            $description = 'طلب مجموعة (عدد الدفاتر: '.$quantity.')';
         }
 
         if (! optional($governorate)->logestechs_id || ! optional($city)->logestechs_id || ! optional($area)->logestechs_id) {
@@ -86,10 +87,10 @@ trait LogesTechsIntegration
 
             'pkg' => [
                 'cod' => round($cod, 2),
-                'notes' => $order->note ?? '',
+                'notes' => '',
                 'invoiceNumber' => 'ORD-'.$order->id,
-                'senderName' => 'اسم متجركم',
-                'businessSenderName' => 'اسم متجركم',
+                'senderName' => 'BlackBook',
+                'businessSenderName' => 'BlackBook',
                 'senderPhone' => '0790000000',
                 'receiverName' => $order->username_ar,
                 'receiverPhone' => $order->delivery_number_one,

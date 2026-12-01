@@ -2232,8 +2232,8 @@
                                             <button type="button"
                                                 class="btn btn-sm btn-light border ms-2 p-0 d-inline-flex align-items-center justify-content-center shadow-sm copy-text-btn"
                                                 style="width: 28px; height: 28px; border-radius: 6px; transition: all 0.2s;"
-                                                onclick="copyPhoneNumber(this, '{{ addslashes($order->user_phone_number) }}')"
                                                 data-clipboard-text="{{ $order->user_phone_number }}"
+                                                data-copy-message="تم نسخ الرقم بنجاح"
                                                 title="نسخ الرقم">
                                                 <i class="far fa-copy text-secondary" style="font-size: 13px;"></i>
                                             </button>
@@ -2243,12 +2243,24 @@
                             </div>
 
                             {{-- الاسم عربي + زر نسخ SVG للاسم --}}
-                            <p>
-                                <strong>الاسم (عربي):</strong> {{ $order->username_ar }}
+                            <div class="mb-3">
+                                <div class="d-flex align-items-center flex-wrap gap-2">
+                                    <strong>الاسم (عربي):</strong>
+                                    <span>{{ $order->username_ar ?: 'غير متوفر' }}</span>
+                                    @if (!empty($order->username_ar))
+                                        <button type="button"
+                                            class="btn btn-sm btn-light border p-0 d-inline-flex align-items-center justify-content-center shadow-sm copy-text-btn"
+                                            style="width: 28px; height: 28px; border-radius: 6px; transition: all 0.2s;"
+                                            data-clipboard-text="{{ $order->username_ar }}"
+                                            title="نسخ الاسم بالعربي">
+                                            <i class="far fa-copy text-secondary" style="font-size: 13px;"></i>
+                                        </button>
+                                    @endif
+                                </div>
 
                                 {{-- عرض SVG الخاص باسم الخريج --}}
                                 @if (!empty($svgCodeForName) && is_array($svgCodeForName))
-                                    <div class="d-flex align-items-start mb-3 mt-2">
+                                    <div class="d-flex align-items-start mb-2 mt-2">
                                         <div class="svg-preview-box me-3 border p-2 rounded bg-white shadow-sm"
                                             style="width: 160px; text-align: center;">
                                             <img src="{{ $svgCodeForName['url'] }}" alt="SVG Name" class="drag-to-ps"
@@ -2272,38 +2284,107 @@
                                         </div>
                                     </div>
                                 @else
-                                    <span class="badge bg-warning ms-2">SVG للاسم غير مضاف بعد</span>
+                                    <span class="badge bg-warning mt-2 d-inline-block">SVG للاسم غير مضاف بعد</span>
                                 @endif
-                            </p>
+                            </div>
 
                             {{-- الاسم إنجليزي --}}
-                            <p>
-                                <strong>الاسم (إنجليزي):</strong> {{ $order->username_en ?? 'غير متوفر' }}
-                            </p>
-
-                            {{-- الجامعة / الدبلوم --}}
-                            <p>
-                                <strong>الجامعة / الدبلوم:</strong>
-                                @if ($order->university)
-                                    {{ $order->university->name }}
-                                @elseif($order->diploma)
-                                    {{ $order->diploma->name }}
+                            <div class="mb-3 d-flex align-items-center flex-wrap gap-2">
+                                <strong>الاسم (إنجليزي):</strong>
+                                @if (!empty($order->username_en))
+                                    <span dir="ltr">{{ $order->username_en }}</span>
+                                    <button type="button"
+                                        class="btn btn-sm btn-light border p-0 d-inline-flex align-items-center justify-content-center shadow-sm copy-text-btn"
+                                        style="width: 28px; height: 28px; border-radius: 6px; transition: all 0.2s;"
+                                        data-clipboard-text="{{ $order->username_en }}"
+                                        title="نسخ الاسم بالإنجليزي">
+                                        <i class="far fa-copy text-secondary" style="font-size: 13px;"></i>
+                                    </button>
                                 @else
                                     <span class="text-muted">غير متوفر</span>
                                 @endif
-                            </p>
+                            </div>
 
-                            {{-- التخصص --}}
-                            <p>
-                                <strong>التخصص:</strong>
-                                @if ($order->universityMajor)
-                                    {{ $order->universityMajor->name }}
-                                @elseif($order->diplomaMajor)
-                                    {{ $order->diplomaMajor->name }}
-                                @else
-                                    <span class="text-muted">غير متوفر</span>
-                                @endif
-                            </p>
+                            @php
+                                $institutionTitle = $order->university
+                                    ? 'الجامعة'
+                                    : ($order->diploma ? 'الدبلوم' : 'الجامعة / الدبلوم');
+                                $institutionRaw = $order->university->name ?? ($order->diploma->name ?? null);
+                                $institutionSplit = splitBilingualText($institutionRaw);
+
+                                $majorRaw = $order->universityMajor->name ?? ($order->diplomaMajor->name ?? null);
+                                $majorSplit = splitBilingualText($majorRaw);
+                            @endphp
+
+                            {{-- الجامعة / الدبلوم (مفصول عربي وتحته إنجليزي + زر نسخ) --}}
+                            <div class="mb-3 p-2 rounded-3 border bg-light bg-opacity-50">
+                                <div class="d-flex align-items-center flex-wrap gap-2 mb-2">
+                                    <strong>{{ $institutionTitle }} (عربي):</strong>
+                                    @if (!empty($institutionSplit['ar']))
+                                        <span>{{ $institutionSplit['ar'] }}</span>
+                                        <button type="button"
+                                            class="btn btn-sm btn-white bg-white border p-0 d-inline-flex align-items-center justify-content-center shadow-sm copy-text-btn"
+                                            style="width: 28px; height: 28px; border-radius: 6px; transition: all 0.2s;"
+                                            data-clipboard-text="{{ $institutionSplit['ar'] }}"
+                                            title="نسخ {{ $institutionTitle }} بالعربي">
+                                            <i class="far fa-copy text-secondary" style="font-size: 13px;"></i>
+                                        </button>
+                                    @else
+                                        <span class="text-muted">غير متوفر</span>
+                                    @endif
+                                </div>
+
+                                <div class="d-flex align-items-center flex-wrap gap-2">
+                                    <strong>{{ $institutionTitle }} (إنجليزي):</strong>
+                                    @if (!empty($institutionSplit['en']))
+                                        <span dir="ltr" class="d-inline-block">{{ $institutionSplit['en'] }}</span>
+                                        <button type="button"
+                                            class="btn btn-sm btn-white bg-white border p-0 d-inline-flex align-items-center justify-content-center shadow-sm copy-text-btn"
+                                            style="width: 28px; height: 28px; border-radius: 6px; transition: all 0.2s;"
+                                            data-clipboard-text="{{ $institutionSplit['en'] }}"
+                                            title="نسخ {{ $institutionTitle }} بالإنجليزي">
+                                            <i class="far fa-copy text-secondary" style="font-size: 13px;"></i>
+                                        </button>
+                                    @else
+                                        <span class="text-muted">غير متوفر</span>
+                                    @endif
+                                </div>
+                            </div>
+
+                            {{-- التخصص (مفصول عربي وتحته إنجليزي + زر نسخ) --}}
+                            <div class="mb-3 p-2 rounded-3 border bg-light bg-opacity-50">
+                                <div class="d-flex align-items-center flex-wrap gap-2 mb-2">
+                                    <strong>التخصص (عربي):</strong>
+                                    @if (!empty($majorSplit['ar']))
+                                        <span>{{ $majorSplit['ar'] }}</span>
+                                        <button type="button"
+                                            class="btn btn-sm btn-white bg-white border p-0 d-inline-flex align-items-center justify-content-center shadow-sm copy-text-btn"
+                                            style="width: 28px; height: 28px; border-radius: 6px; transition: all 0.2s;"
+                                            data-clipboard-text="{{ $majorSplit['ar'] }}"
+                                            title="نسخ التخصص بالعربي">
+                                            <i class="far fa-copy text-secondary" style="font-size: 13px;"></i>
+                                        </button>
+                                    @else
+                                        <span class="text-muted">غير متوفر</span>
+                                    @endif
+                                </div>
+
+                                <div class="d-flex align-items-center flex-wrap gap-2">
+                                    <strong>التخصص (إنجليزي):</strong>
+                                    @if (!empty($majorSplit['en']))
+                                        <span dir="ltr" class="d-inline-block">{{ $majorSplit['en'] }}</span>
+                                        <button type="button"
+                                            class="btn btn-sm btn-white bg-white border p-0 d-inline-flex align-items-center justify-content-center shadow-sm copy-text-btn"
+                                            style="width: 28px; height: 28px; border-radius: 6px; transition: all 0.2s;"
+                                            data-clipboard-text="{{ $majorSplit['en'] }}"
+                                            title="نسخ التخصص بالإنجليزي">
+                                            <i class="far fa-copy text-secondary" style="font-size: 13px;"></i>
+                                        </button>
+                                    @else
+                                        <span class="text-muted">غير متوفر</span>
+                                    @endif
+                                </div>
+                            </div>
 
                             <div class="section-separator"></div>
 
@@ -4045,13 +4126,14 @@
             });
         }
 
-        window.copyPhoneNumber = function(btn, text) {
+        window.copyPhoneNumber = function(btn, text, customMessage) {
             if (!text && btn) {
                 text = btn.getAttribute('data-clipboard-text');
             }
             if (!text) return;
 
             const icon = btn ? btn.querySelector('i') : null;
+            const successMsg = customMessage || (btn && btn.getAttribute('data-copy-message')) || 'تم النسخ إلى الحافظة';
 
             function onDone() {
                 if (icon) {
@@ -4061,7 +4143,7 @@
                     }, 2000);
                 }
                 if (typeof toastr !== 'undefined') {
-                    toastr.success('تم نسخ الرقم بنجاح');
+                    toastr.success(successMsg);
                 } else if (typeof Swal !== 'undefined') {
                     const Toast = Swal.mixin({
                         toast: true,
@@ -4069,10 +4151,12 @@
                         showConfirmButton: false,
                         timer: 2000,
                         timerProgressBar: true,
+                        heightAuto: false,
+                        returnFocus: false,
                     });
                     Toast.fire({
                         icon: 'success',
-                        title: 'تم نسخ الرقم بنجاح'
+                        title: successMsg
                     });
                 }
             }

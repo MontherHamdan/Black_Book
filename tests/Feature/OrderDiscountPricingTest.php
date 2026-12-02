@@ -354,11 +354,44 @@ class OrderDiscountPricingTest extends TestCase
         $individual = $this->shipmentOrder($individualCode);
         $other = $this->shipmentOrder($individualCode);
 
-        $groups = app(DeliveryDispatchController::class)->index()->getData()['deliveryGroups'];
+        $viewData = app(DeliveryDispatchController::class)->index()->getData();
+        $groups = $viewData['deliveryGroups'];
+        $stats = $viewData['deliveryStats'];
+
         $this->assertEqualsCanonicalizing([$first->id, $second->id], $groups['group_'.$groupCode->id]->pluck('id')->all());
         foreach ([$canceled, $individual, $other] as $solo) {
             $this->assertSame([$solo->id], $groups['individual_'.$solo->id]->pluck('id')->all());
         }
+
+        $this->assertSame([
+            'total_orders' => 5,
+            'total_parcels' => 4,
+            'group_parcels' => 1,
+            'group_orders' => 2,
+            'individual_parcels' => 3,
+        ], $stats);
+    }
+
+    public function test_delivery_stats_count_across_all_pages_beyond_50_orders(): void
+    {
+        $this->admin();
+        $groupCode = $this->groupCode();
+        for ($i = 0; $i < 4; $i++) {
+            $this->shipmentOrder($groupCode);
+        }
+        $individualCode = $this->ordinaryCode();
+        for ($i = 0; $i < 51; $i++) {
+            $this->shipmentOrder($individualCode);
+        }
+
+        $stats = app(DeliveryDispatchController::class)->index()->getData()['deliveryStats'];
+        $this->assertSame([
+            'total_orders' => 55,
+            'total_parcels' => 52,
+            'group_parcels' => 1,
+            'group_orders' => 4,
+            'individual_parcels' => 51,
+        ], $stats);
     }
 
     public function test_direct_shipping_integration_rejects_a_canceled_order(): void

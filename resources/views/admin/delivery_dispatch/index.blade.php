@@ -17,10 +17,20 @@
                         <div class="position-absolute top-0 start-0 opacity-10" style="transform: translate(-10%, -10%);">
                         </div>
 
-                        <div class="row align-items-center position-relative z-1">
-                            <div class="col-md-7 mb-4 mb-md-0">
+                        @php
+                            $stats = $deliveryStats ?? [
+                                'total_orders' => $paginatedOrders->total(),
+                                'total_parcels' => $deliveryGroups->count(),
+                                'group_parcels' => $deliveryGroups->filter(fn ($_, $key) => str_starts_with($key, 'group_'))->count(),
+                                'group_orders' => $deliveryGroups->filter(fn ($_, $key) => str_starts_with($key, 'group_'))->flatten(1)->count(),
+                                'individual_parcels' => $deliveryGroups->filter(fn ($_, $key) => str_starts_with($key, 'individual_'))->count(),
+                            ];
+                        @endphp
+
+                        <div class="row align-items-center position-relative z-1 g-4">
+                            <div class="col-xl-5">
                                 <div class="d-flex align-items-center">
-                                    <div class="rounded-3 d-flex align-items-center justify-content-center ms-4 shadow-sm"
+                                    <div class="rounded-3 d-flex align-items-center justify-content-center ms-4 shadow-sm flex-shrink-0"
                                         style="width: 75px; height: 75px; background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255,255,255,0.15);">
                                         <i class="fas fa-shipping-fast fs-2 text-white"></i>
                                     </div>
@@ -31,17 +41,56 @@
                                     </div>
                                 </div>
                             </div>
-                            <div class="col-md-5">
-                                <div class="d-flex justify-content-md-end gap-3 text-center">
-                                    <div class="rounded-3 p-3 shadow-sm"
-                                        style="min-width: 130px; background: rgba(0, 0, 0, 0.2); border: 1px solid rgba(255,255,255,0.1);">
-                                        <div class="fs-2 fw-bolder text-white mb-1">{{ $paginatedOrders->count() }}</div>
-                                        <div class="small text-white-50 fw-bold">إجمالي الطلبات</div>
+                            <div class="col-xl-7">
+                                <div class="row g-2 g-sm-3 text-center">
+                                    {{-- 1. عدد الطرود (إجمالي الشحنات) --}}
+                                    <div class="col-6 col-sm-3">
+                                        <div class="rounded-3 p-3 shadow-sm h-100 d-flex flex-column justify-content-center"
+                                            style="background: rgba(0, 0, 0, 0.22); border: 1px solid rgba(56, 189, 248, 0.3);">
+                                            <div class="fs-2 fw-bolder text-white mb-1">{{ $stats['total_parcels'] }}</div>
+                                            <div class="small text-info fw-bold">
+                                                <i class="fas fa-boxes-stacked ms-1"></i>عدد الطرود
+                                            </div>
+                                            <div class="text-white-50 mt-1" style="font-size: 0.72rem;">إجمالي الشحنات</div>
+                                        </div>
                                     </div>
-                                    <div class="rounded-3 p-3 shadow-sm"
-                                        style="min-width: 130px; background: rgba(0, 0, 0, 0.2); border: 1px solid rgba(255,255,255,0.1);">
-                                        <div class="fs-2 fw-bolder text-white mb-1">{{ $deliveryGroups->count() }}</div>
-                                        <div class="small text-white-50 fw-bold">عدد المجموعات</div>
+
+                                    {{-- 2. الطلبات الجماعية (المجموعات) --}}
+                                    <div class="col-6 col-sm-3">
+                                        <div class="rounded-3 p-3 shadow-sm h-100 d-flex flex-column justify-content-center"
+                                            style="background: rgba(0, 0, 0, 0.22); border: 1px solid rgba(96, 165, 250, 0.3);">
+                                            <div class="fs-2 fw-bolder text-white mb-1">{{ $stats['group_parcels'] }}</div>
+                                            <div class="small fw-bold" style="color: #93c5fd;">
+                                                <i class="fas fa-layer-group ms-1"></i>الطلبات الجماعية
+                                            </div>
+                                            <div class="text-white-50 mt-1" style="font-size: 0.72rem;">
+                                                تضم {{ $stats['group_orders'] }} {{ $stats['group_orders'] >= 3 && $stats['group_orders'] <= 10 ? 'دفاتر' : 'دفتر' }}
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {{-- 3. الطلبات الفردية --}}
+                                    <div class="col-6 col-sm-3">
+                                        <div class="rounded-3 p-3 shadow-sm h-100 d-flex flex-column justify-content-center"
+                                            style="background: rgba(0, 0, 0, 0.22); border: 1px solid rgba(251, 191, 36, 0.3);">
+                                            <div class="fs-2 fw-bolder text-white mb-1">{{ $stats['individual_parcels'] }}</div>
+                                            <div class="small text-warning fw-bold">
+                                                <i class="fas fa-user ms-1"></i>الطلبات الفردية
+                                            </div>
+                                            <div class="text-white-50 mt-1" style="font-size: 0.72rem;">طرد لكل طلب</div>
+                                        </div>
+                                    </div>
+
+                                    {{-- 4. إجمالي الدفاتر / الطلبات --}}
+                                    <div class="col-6 col-sm-3">
+                                        <div class="rounded-3 p-3 shadow-sm h-100 d-flex flex-column justify-content-center"
+                                            style="background: rgba(0, 0, 0, 0.22); border: 1px solid rgba(52, 211, 153, 0.3);">
+                                            <div class="fs-2 fw-bolder text-white mb-1">{{ $stats['total_orders'] }}</div>
+                                            <div class="small fw-bold" style="color: #6ee7b7;">
+                                                <i class="fas fa-book ms-1"></i>إجمالي الدفاتر
+                                            </div>
+                                            <div class="text-white-50 mt-1" style="font-size: 0.72rem;">جميع الطلبات</div>
+                                        </div>
                                     </div>
                                 </div>
                             </div>

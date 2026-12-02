@@ -18,6 +18,28 @@ class DeliveryDispatchController extends Controller
             abort(403);
         }
 
+        $deliveryStatuses = ['out_for_delivery', 'Received', 'returned', 'Canceled', 'Printed'];
+
+        $baseQuery = Order::whereIn('status', $deliveryStatuses);
+        $totalOrdersCount = (clone $baseQuery)->count();
+
+        $groupOrdersQuery = (clone $baseQuery)
+            ->notCanceled()
+            ->whereHas('discountCode', fn ($q) => $q->where('is_group', true));
+
+        $groupOrdersCount = (clone $groupOrdersQuery)->count();
+        $groupParcelsCount = (clone $groupOrdersQuery)->distinct()->count('discount_code_id');
+        $individualParcelsCount = $totalOrdersCount - $groupOrdersCount;
+        $totalParcelsCount = $groupParcelsCount + $individualParcelsCount;
+
+        $deliveryStats = [
+            'total_orders' => $totalOrdersCount,
+            'total_parcels' => $totalParcelsCount,
+            'group_parcels' => $groupParcelsCount,
+            'group_orders' => $groupOrdersCount,
+            'individual_parcels' => $individualParcelsCount,
+        ];
+
         $paginatedOrders = Order::with([
             'bookType',
             'university',
@@ -30,7 +52,7 @@ class DeliveryDispatchController extends Controller
             'city',
             'area',
         ])
-            ->whereIn('status', ['out_for_delivery', 'Received', 'returned', 'Canceled', 'Printed'])
+            ->whereIn('status', $deliveryStatuses)
             ->orderBy('updated_at', 'desc')
             ->paginate(50);
 
@@ -41,7 +63,7 @@ class DeliveryDispatchController extends Controller
                 : 'individual_'.$order->id;
         });
 
-        return view('admin.delivery_dispatch.index', compact('deliveryGroups', 'paginatedOrders'));
+        return view('admin.delivery_dispatch.index', compact('deliveryGroups', 'paginatedOrders', 'deliveryStats'));
     }
 
     /**

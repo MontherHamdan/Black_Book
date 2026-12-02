@@ -202,6 +202,10 @@
             border-right: 4px solid #ef4444 !important;
         }
 
+        .order-duplicate.order-has-notes td:first-child {
+            box-shadow: inset -4px 0 0 #f59e0b !important;
+        }
+
         .order-with-additives td {
             background-color: #eef2ff !important;
         }
@@ -1281,7 +1285,12 @@
                 rowCallback: function(row, data) {
                     $(row).removeClass('order-has-notes order-duplicate order-with-additives');
 
-                    // 🔴 تلوين السطر بالأحمر إذا كان الاسم أو الرقم مكرر فقط
+                    // 🟡 تلوين السطر بالأصفر إذا كان يحتوي على ملاحظة داخلية
+                    if (data.has_internal_notes || data.has_notes) {
+                        $(row).addClass('order-has-notes');
+                    }
+
+                    // 🔴 تلوين السطر بالأحمر إذا كان الاسم أو الرقم مكرر
                     if (data.is_duplicate) {
                         $(row).addClass('order-duplicate');
                     }

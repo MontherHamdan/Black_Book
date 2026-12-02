@@ -489,7 +489,7 @@ class OrderWebController extends Controller
             'diploma',
             'governorate',
             'city',
-        ]);
+        ])->withExists('notes');
 
         // 🚫 إخفاء طلبات "قيد التجهيز" و "خرج مع التوصيل" عن المصممين
         $authUser = auth()->user();
@@ -680,7 +680,8 @@ class OrderWebController extends Controller
                 'status' => $order->status,
                 'price' => $order->final_price_with_discount,
 
-                'has_notes' => Note::where('order_id', $order->id)->exists(),
+                'has_notes' => $order->hasInternalNotes(),
+                'has_internal_notes' => $order->hasInternalNotes(),
                 'is_duplicate' => in_array($order->user_phone_number, $duplicatePhones) || in_array($order->username_ar, $duplicateNames),
                 'is_with_additives' => (bool) $order->is_with_additives,
 

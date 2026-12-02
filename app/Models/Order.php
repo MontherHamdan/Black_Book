@@ -252,6 +252,31 @@ class Order extends Model
         return $this->hasMany(Note::class);
     }
 
+    public function hasInternalNotes(?bool $notesRelationExists = null): bool
+    {
+        $hasNotesTableEntry = $notesRelationExists
+            ?? (array_key_exists('notes_exists', $this->attributes)
+                ? (bool) $this->attributes['notes_exists']
+                : $this->notes()->exists());
+
+        if ($hasNotesTableEntry) {
+            return true;
+        }
+
+        foreach ([
+            $this->design_followup_note,
+            $this->notebook_followup_note,
+            $this->binding_followup_note,
+            $this->delivery_followup_note,
+        ] as $followupNote) {
+            if (is_string($followupNote) && trim($followupNote) !== '') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
 
     public function designer()
     {

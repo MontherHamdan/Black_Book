@@ -922,7 +922,7 @@
                     }
                 },
                 lengthMenu: [10, 25, 50, 100],
-                pageLength: 10,
+                pageLength: 100,
                 columns: [
                     @if (auth()->user()->isAdmin())
                         {

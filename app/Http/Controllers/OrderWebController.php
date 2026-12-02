@@ -444,7 +444,7 @@ class OrderWebController extends Controller
      */
     public function fetchOrders(Request $request)
     {
-        $perPage = $request->input('length', 10);
+        $perPage = $request->input('length', 100);
         $page = ($request->input('start', 0) / max($perPage, 1)) + 1;
 
         $columnIndex = $request->input('order.0.column');

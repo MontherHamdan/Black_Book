@@ -26,6 +26,15 @@ class Order extends Model
     public const STATUS_RECEIVED = 'Received';
     public const STATUS_CANCELED = 'Canceled';
 
+    public const COMMISSION_EARNED_STATUSES = [
+        'preparing',
+        'Completed',
+        'Printed',
+        'Received',
+        'out_for_delivery',
+        'returned',
+    ];
+
     protected $fillable = [
         'user_gender',
         'discount_code_id',
@@ -323,6 +332,49 @@ class Order extends Model
     public function hasCustomGift(): bool
     {
         return $this->gift_type === 'custom' || ! empty($this->custom_gift_upload_id);
+    }
+
+    public function calculateCommissionAmount(?User $assignee = null): float
+    {
+        $assignee = $assignee ?? $this->designer;
+        if (! $assignee) {
+            return 0.0;
+        }
+
+        $commission = (float) ($assignee->base_order_price ?? 0);
+
+        if ($this->hasDecoration()) {
+            $commission += (float) ($assignee->decoration_price ?? 0);
+        }
+
+        if ($this->hasCustomGift()) {
+            $commission += (float) ($assignee->custom_gift_price ?? 0);
+        }
+
+        $additionalIds = $this->additional_image_id;
+        if (is_string($additionalIds)) {
+            $additionalIds = json_decode($additionalIds, true);
+        }
+        if (is_array($additionalIds) && count(array_filter($additionalIds, fn ($v) => $v !== null && $v !== '')) > 0) {
+            $commission += (float) ($assignee->internal_image_price ?? 0);
+        }
+
+        return round($commission, 2);
+    }
+
+    public function ensureDesignerCommission(?User $assignee = null): float
+    {
+        if ($this->designer_commission !== null && (float) $this->designer_commission > 0) {
+            return (float) $this->designer_commission;
+        }
+
+        $commission = $this->calculateCommissionAmount($assignee);
+        if ($commission > 0 && $this->exists) {
+            $this->designer_commission = $commission;
+            $this->saveQuietly();
+        }
+
+        return $commission;
     }
 
     public function calculateIsWithAdditives(): bool

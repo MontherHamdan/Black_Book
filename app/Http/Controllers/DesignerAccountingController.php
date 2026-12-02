@@ -8,18 +8,12 @@ use Illuminate\Http\Request;
 
 class DesignerAccountingController extends Controller
 {
-    private $doneStatuses = ['preparing', 'Completed', 'Received', 'out_for_delivery', 'returned'];
+    private $doneStatuses = Order::COMMISSION_EARNED_STATUSES;
 
     public function index()
     {
-        // جلب المصممين والمشرفين الذين لديهم طلبات لتجنب مشكلة N+1
-        $designers = User::where(function ($query) {
-                $query->where('role', User::ROLE_DESIGNER)
-                    ->orWhere(function ($q) {
-                        $q->where('role', User::ROLE_SUPERVISOR)
-                            ->whereHas('designerOrders');
-                    });
-            })
+        // جلب المصممين والمشرفين مع طلباتهم المنجزة لتجنب مشكلة N+1
+        $designers = User::whereIn('role', [User::ROLE_DESIGNER, User::ROLE_SUPERVISOR])
             ->with([
                 'designerOrders' => function ($query) {
                     $query->whereIn('status', $this->doneStatuses);
@@ -173,34 +167,6 @@ class DesignerAccountingController extends Controller
      */
     private function ensureOrderCommission(Order $order, User $user): float
     {
-        if ($order->designer_commission !== null && (float) $order->designer_commission > 0) {
-            return (float) $order->designer_commission;
-        }
-
-        $commission = (float) ($user->base_order_price ?? 0);
-
-        // 1. فحص الزخرفة
-        if ($order->hasDecoration()) {
-            $commission += (float) ($user->decoration_price ?? 0);
-        }
-
-        // 2. فحص الإهداء المخصص
-        if ($order->gift_type === 'custom') {
-            $commission += (float) ($user->custom_gift_price ?? 0);
-        }
-
-        // 3. فحص الصورة الداخلية
-        $additionalIds = $order->additional_image_id;
-        if (is_string($additionalIds)) {
-            $additionalIds = json_decode($additionalIds, true);
-        }
-        if (is_array($additionalIds) && !empty($additionalIds)) {
-            $commission += (float) ($user->internal_image_price ?? 0);
-        }
-
-        $order->designer_commission = $commission;
-        $order->saveQuietly();
-
-        return $commission;
+        return $order->ensureDesignerCommission($user);
     }
 }

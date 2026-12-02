@@ -275,11 +275,14 @@
     {{-- 🔹 قسم المصمم: جدول الملاحظات + كارد المحفظة --}}
     {{-- 🟢 الشرط الرئيسي: يسمح للآدمن، المشرف، والمصمم برؤية هذا القسم --}}
     @if(auth()->check() && (auth()->user()->isAdmin() || auth()->user()->isSupervisor() || auth()->user()->isDesigner()))
+        @php
+            $hasWalletSection = !auth()->user()->isAdmin() && (auth()->user()->isDesigner() || auth()->user()->isSupervisor());
+        @endphp
         <div class="row mt-4" style="direction: rtl; text-align: right; font-family: 'Cairo', sans-serif;">
 
             {{-- 1. جدول ملاحظات المتابعة --}}
-            {{-- 💡 لمسة ذكية: إذا كان المستخدم مصمم نعطيه حجم 8، وإذا آدمن/مشرف نعطيه حجم 12 (عرض كامل) لأن المحفظة مخفية --}}
-            <div class="{{ auth()->user()->isDesigner() ? 'col-xl-8 col-lg-8' : 'col-12' }} mb-4">
+            {{-- 💡 إذا كان المستخدم مصمم أو مشرف نعطيه حجم 8 بجانب المحفظة، وإذا آدمن نعطيه حجم 12 (عرض كامل) --}}
+            <div class="{{ $hasWalletSection ? 'col-xl-8 col-lg-8' : 'col-12' }} mb-4">
                 <div class="card border-0 shadow-sm rounded-4 overflow-hidden h-100 bg-white">
                     <div class="card-header bg-white border-0 py-3 d-flex justify-content-between align-items-center mt-2">
                         <h4 class="mb-0 text-primary fw-bold fs-5">
@@ -338,8 +341,8 @@
                 </div>
             </div>
 
-            {{-- 2. كارد المحفظة المالية (🔴 يظهر للمصمم فقط 🔴) --}}
-            @if(auth()->user()->isDesigner())
+            {{-- 2. كارد المحفظة المالية (يظهر للمصمم والمشرف) --}}
+            @if($hasWalletSection)
                 <div class="col-xl-4 col-lg-4 mb-4">
                     <div
                         class="card border-0 shadow-lg rounded-4 bg-primary text-white h-100 position-relative overflow-hidden card-fintech">
@@ -447,8 +450,8 @@
                         </div>
 
                         <div class="modal-footer border-0 bg-light p-4 d-flex justify-content-between align-items-center">
-                            {{-- 🔴 زر "تمت المراجعة" يظهر للمصمم فقط 🔴 --}}
-                            @if(auth()->user()->isDesigner())
+                            {{-- زر "تمت المراجعة" يظهر للمصمم والمشرف --}}
+                            @if($hasWalletSection)
                                 <div class="form-check form-switch custom-switch-lg mb-0 p-0 d-flex align-items-center">
                                     <label class="form-check-label fw-bold me-4 text-dark" for="dismissNotes-{{ $note->id }}">تمت
                                         المراجعة</label>
@@ -470,8 +473,8 @@
             </div>
         @endforeach
 
-        {{-- 🔹 سجل العمولات (🔴 يظهر للمصمم فقط 🔴) --}}
-        @if(auth()->user()->isDesigner())
+        {{-- 🔹 سجل العمولات (يظهر للمصمم والمشرف) --}}
+        @if($hasWalletSection)
             <div class="row mt-4" style="direction: rtl; text-align: right;">
                 <div class="col-12">
                     <div class="card border-0 shadow-sm rounded-4 bg-white overflow-hidden">

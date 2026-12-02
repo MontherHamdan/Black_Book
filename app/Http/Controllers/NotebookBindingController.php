@@ -68,15 +68,16 @@ class NotebookBindingController extends Controller
             'order_id' => 'required|exists:orders,id',
         ]);
 
-        $order = Order::findOrFail($request->order_id);
+        $order = Order::with('designer')->findOrFail($request->order_id);
         $order->status = 'Printed';
-        
-        // Mark designer as done
+
+        // Mark designer/supervisor as done & ensure commission is calculated
         $order->designer_done = true;
         if (! $order->designer_done_at) {
             $order->designer_done_at = now();
         }
-        
+        $order->designer_commission = $order->calculateCommissionAmount();
+
         $order->save();
 
         return response()->json(['success' => true]);
@@ -92,10 +93,16 @@ class NotebookBindingController extends Controller
             'order_ids.*' => 'exists:orders,id',
         ]);
 
-        Order::whereIn('id', $request->order_ids)->update([
-            'status' => 'Printed',
-            'designer_done' => true,
-        ]);
+        $orders = Order::with('designer')->whereIn('id', $request->order_ids)->get();
+        foreach ($orders as $order) {
+            $order->status = 'Printed';
+            $order->designer_done = true;
+            if (! $order->designer_done_at) {
+                $order->designer_done_at = now();
+            }
+            $order->designer_commission = $order->calculateCommissionAmount();
+            $order->save();
+        }
 
         return response()->json(['success' => true]);
     }

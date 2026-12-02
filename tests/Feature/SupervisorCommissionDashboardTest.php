@@ -1,0 +1,211 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\DesignerAccountingController;
+use App\Models\Order;
+use App\Models\User;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
+use Tests\Support\CustomDesignTestSchema;
+use Tests\TestCase;
+
+class SupervisorCommissionDashboardTest extends TestCase
+{
+    use CustomDesignTestSchema;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->createDesignTestSchema();
+
+        Schema::create('users', function (Blueprint $table) {
+            $table->id();
+            $table->string('name');
+            $table->string('email')->unique();
+            $table->string('password');
+            $table->string('title')->nullable();
+            $table->string('image')->nullable();
+            $table->boolean('is_admin')->default(false);
+            $table->string('role')->default('designer');
+            $table->decimal('base_order_price', 10, 2)->default(0);
+            $table->decimal('decoration_price', 10, 2)->default(0);
+            $table->decimal('custom_gift_price', 10, 2)->default(0);
+            $table->decimal('internal_image_price', 10, 2)->default(0);
+            $table->timestamp('penalized_until')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('settings', function (Blueprint $table) {
+            $table->id();
+            $table->string('key')->unique();
+            $table->string('value')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('diplomas', function (Blueprint $table) {
+            $table->id();
+            $table->string('name')->nullable();
+        });
+
+        Schema::table('universities', function (Blueprint $table) {
+            if (! Schema::hasColumn('universities', 'name')) {
+                $table->string('name')->nullable();
+            }
+        });
+
+        Schema::table('orders', function (Blueprint $table) {
+            if (! Schema::hasColumn('orders', 'additional_image_id')) {
+                $table->json('additional_image_id')->nullable();
+            }
+            if (! Schema::hasColumn('orders', 'transparent_printing_id')) {
+                $table->unsignedBigInteger('transparent_printing_id')->nullable();
+            }
+            if (! Schema::hasColumn('orders', 'diploma_id')) {
+                $table->unsignedBigInteger('diploma_id')->nullable();
+            }
+            foreach ([
+                'design_followup_note',
+                'binding_followup_note',
+                'notebook_followup_note',
+            ] as $col) {
+                if (! Schema::hasColumn('orders', $col)) {
+                    $table->text($col)->nullable();
+                }
+            }
+            if (! Schema::hasColumn('orders', 'designer_read_notes')) {
+                $table->boolean('designer_read_notes')->default(false);
+            }
+            if (! Schema::hasColumn('orders', 'designer_done')) {
+                $table->boolean('designer_done')->default(false);
+            }
+            if (! Schema::hasColumn('orders', 'designer_done_at')) {
+                $table->timestamp('designer_done_at')->nullable();
+            }
+            if (! Schema::hasColumn('orders', 'designer_commission')) {
+                $table->decimal('designer_commission', 10, 2)->nullable();
+            }
+            if (! Schema::hasColumn('orders', 'paid_commission')) {
+                $table->decimal('paid_commission', 10, 2)->default(0);
+            }
+            if (! Schema::hasColumn('orders', 'is_commission_paid')) {
+                $table->boolean('is_commission_paid')->default(false);
+            }
+            if (! Schema::hasColumn('orders', 'commission_paid_at')) {
+                $table->timestamp('commission_paid_at')->nullable();
+            }
+        });
+    }
+
+    private function createSupervisor(array $rates = []): User
+    {
+        return User::create(array_merge([
+            'name' => 'Supervisor One',
+            'email' => 'supervisor@example.com',
+            'password' => Hash::make('password'),
+            'role' => User::ROLE_SUPERVISOR,
+            'is_admin' => false,
+            'base_order_price' => 1.50,
+            'decoration_price' => 0.25,
+            'custom_gift_price' => 0.25,
+            'internal_image_price' => 0.50,
+        ], $rates));
+    }
+
+    public function test_supervisor_dashboard_calculates_and_renders_wallet_and_history(): void
+    {
+        $supervisor = $this->createSupervisor();
+
+        // Order 1: Completed with decoration + custom gift + internal images => 1.50 + 0.25 + 0.25 + 0.50 = 2.50
+        $orderOne = Order::create([
+            'book_type_id' => 1,
+            'designer_id' => $supervisor->id,
+            'status' => 'Completed',
+            'book_decorations_id' => 1,
+            'gift_type' => 'custom',
+            'gift_title' => 'إهداء تخرج',
+            'additional_image_id' => [10, 11],
+            'username_ar' => 'تالا',
+            'design_followup_note' => 'ملاحظة للمراجعة',
+            'designer_read_notes' => false,
+        ]);
+
+        // Order 2: Printed (base only) => 1.50
+        $orderTwo = Order::create([
+            'book_type_id' => 1,
+            'designer_id' => $supervisor->id,
+            'status' => 'Printed',
+            'gift_type' => 'default',
+            'username_ar' => 'رامي',
+        ]);
+
+        $this->actingAs($supervisor);
+        $view = app(DashboardController::class)->index();
+        $data = $view->getData();
+
+        // 2.50 + 1.50 = 4.00
+        $this->assertSame(4.0, (float) $data['totalCommission']);
+        $this->assertCount(2, $data['historyOrders']);
+        $this->assertSame(2.5, (float) $orderOne->fresh()->designer_commission);
+        $this->assertSame(1.5, (float) $orderTwo->fresh()->designer_commission);
+
+        // Supervisor can render dashboard wallet card & commission history
+        $html = $view->render();
+        $this->assertStringContainsString('المستحقات المعلقة', $html);
+        $this->assertStringContainsString('4.00', $html);
+        $this->assertStringContainsString('سجل العمولات المنجزة', $html);
+
+        // Supervisor can dismiss follow-up notes
+        $this->putJson(route('dashboard.dismissNotes', $orderOne->id))
+            ->assertOk()
+            ->assertJsonPath('success', true);
+        $this->assertTrue((bool) $orderOne->fresh()->designer_read_notes);
+    }
+
+    public function test_assigning_supervisor_and_settling_commission_in_accounting_works_end_to_end(): void
+    {
+        $admin = User::create([
+            'name' => 'Admin',
+            'email' => 'admin@example.com',
+            'password' => Hash::make('password'),
+            'role' => User::ROLE_ADMIN,
+            'is_admin' => true,
+        ]);
+        $supervisor = $this->createSupervisor(['base_order_price' => 2.00]);
+
+        $order = Order::create([
+            'book_type_id' => 1,
+            'status' => 'preparing',
+            'gift_type' => 'none',
+            'username_ar' => 'يزن',
+        ]);
+
+        // Assign supervisor on an already-preparing order -> recalculates commission immediately
+        $this->actingAs($admin)
+            ->postJson(route('orders.updateDesigner'), [
+                'order_id' => $order->id,
+                'designer_id' => $supervisor->id,
+            ])
+            ->assertOk();
+
+        $this->assertSame(2.0, (float) $order->fresh()->designer_commission);
+
+        // Accounting index lists supervisor with 2.00 unpaid
+        $accountingData = app(DesignerAccountingController::class)->index()->getData();
+        $listedSupervisor = $accountingData['designers']->firstWhere('id', $supervisor->id);
+        $this->assertNotNull($listedSupervisor);
+        $this->assertSame(2.0, (float) $listedSupervisor->unpaid_commission);
+
+        // Admin settles supervisor balance -> supervisor dashboard pending commission becomes 0
+        $this->actingAs($admin)
+            ->post(route('designer-accounting.settle', $supervisor->id))
+            ->assertRedirect();
+
+        $this->actingAs($supervisor);
+        $afterSettleData = app(DashboardController::class)->index()->getData();
+        $this->assertSame(0.0, (float) $afterSettleData['totalCommission']);
+        $this->assertTrue((bool) $order->fresh()->is_commission_paid);
+    }
+}

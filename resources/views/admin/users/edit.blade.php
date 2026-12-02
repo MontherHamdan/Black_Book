@@ -107,7 +107,7 @@
                         </div>
                     </div>
 <hr>
-                    <h5 class="text-primary mb-3"><i class="fas fa-coins me-2"></i>إعدادات عمولة المصمم</h5>
+                    <h5 class="text-primary mb-3"><i class="fas fa-coins me-2"></i>إعدادات العمولة (للمصمم والمشرف)</h5>
                     <div class="row">
                         <div class="col-md-3 mb-3">
                             <label for="base_order_price" class="form-label">السعر الأساسي للطلب</label>

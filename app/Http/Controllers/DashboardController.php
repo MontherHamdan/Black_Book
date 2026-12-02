@@ -125,9 +125,37 @@ class DashboardController extends Controller
         $currentPenaltyThreshold = Setting::where('key', 'max_modification_orders')->value('value') ?? 5;
         $designersPenaltyStats = collect();
 
-        // 🟢 1. إذا كان المستخدم مصمم: يرى فقط ملاحظاته وعمولاته
-        if (!$authUser->isAdmin() && $authUser->isDesigner()) {
+        $isSupervisor = method_exists($authUser, 'isSupervisor') && $authUser->isSupervisor();
 
+        // 💰 حساب المحفظة وسجل العمولات للمصمم وكذلك للسوبرفايزر على الطلبات المسندة إليه
+        if (!$authUser->isAdmin() && ($authUser->isDesigner() || $isSupervisor)) {
+            $doneStatuses = Order::COMMISSION_EARNED_STATUSES;
+
+            $unpaidCommissionOrders = Order::where('designer_id', $authUser->id)
+                ->whereIn('status', $doneStatuses)
+                ->where('is_commission_paid', false)
+                ->get();
+
+            foreach ($unpaidCommissionOrders as $order) {
+                $order->ensureDesignerCommission($authUser);
+            }
+
+            $totalCommission = $unpaidCommissionOrders->sum(function ($order) {
+                return max(0, (float) $order->designer_commission - (float) $order->paid_commission);
+            });
+
+            $historyOrders = $authUser->designerOrders()
+                ->whereIn('status', $doneStatuses)
+                ->orderBy('updated_at', 'desc')
+                ->paginate(5);
+
+            foreach ($historyOrders as $historyOrder) {
+                $historyOrder->ensureDesignerCommission($authUser);
+            }
+        }
+
+        // 🟢 1. إذا كان المستخدم مصمم: يرى فقط ملاحظات متابعة طلباته
+        if (!$authUser->isAdmin() && $authUser->isDesigner()) {
             $designerNotes = Order::where('designer_id', $authUser->id)
                 ->where(function ($q) {
                     $q->where('designer_read_notes', false)
@@ -139,26 +167,10 @@ class DashboardController extends Controller
                         ->orWhereNotNull('notebook_followup_note')->where('notebook_followup_note', '!=', '');
                 })
                 ->orderBy('updated_at', 'desc')
-                ->get(['id', 'username_ar', 'username_en', 'design_followup_note', 'binding_followup_note', 'notebook_followup_note']);
-
-            $doneStatuses = ['preparing', 'Completed', 'Received', 'out_for_delivery', 'returned'];
-
-            $totalCommission = Order::where('designer_id', $authUser->id)
-                ->whereIn('status', $doneStatuses)
-                ->where('is_commission_paid', false)
-                ->get()
-                ->sum(function ($order) {
-                    return $order->designer_commission - $order->paid_commission;
-                });
-
-            // 👈 نقلنا استعلام سجل العمولات من الـ Blade للـ Controller
-            $historyOrders = $authUser->designerOrders()
-                ->whereIn('status', $doneStatuses)
-                ->orderBy('updated_at', 'desc')
-                ->paginate(5);
+                ->get(['id', 'designer_id', 'username_ar', 'username_en', 'design_followup_note', 'binding_followup_note', 'notebook_followup_note']);
         }
-        // 🟢 2. إذا كان المستخدم آدمن أو مشرف: يرى كل الملاحظات (لكل الطلبات)
-        elseif ($authUser->isAdmin() || (method_exists($authUser, 'isSupervisor') && $authUser->isSupervisor())) {
+        // 🟢 2. إذا كان المستخدم آدمن أو مشرف: يرى كل الملاحظات + إحصائيات العقوبات
+        elseif ($authUser->isAdmin() || $isSupervisor) {
 
             $designerNotes = Order::where(function ($q) {
                 $q->where('designer_read_notes', false)
@@ -170,7 +182,7 @@ class DashboardController extends Controller
                         ->orWhereNotNull('notebook_followup_note')->where('notebook_followup_note', '!=', '');
                 })
                 ->orderBy('updated_at', 'desc')
-                ->get(['id', 'username_ar', 'username_en', 'design_followup_note', 'binding_followup_note', 'notebook_followup_note']);
+                ->get(['id', 'designer_id', 'username_ar', 'username_en', 'design_followup_note', 'binding_followup_note', 'notebook_followup_note']);
 
             $designersPenaltyStats = User::where(function ($query) {
                 $query->where('role', User::ROLE_DESIGNER)
@@ -229,8 +241,9 @@ class DashboardController extends Controller
     public function dismissNotes($id)
     {
         $order = Order::findOrFail($id);
+        $user = auth()->user();
 
-        if (auth()->user()->isAdmin() || $order->designer_id == auth()->id()) {
+        if ($user->isAdmin() || (method_exists($user, 'isSupervisor') && $user->isSupervisor()) || $order->designer_id == $user->id) {
             $order->update(['designer_read_notes' => true]);
 
             return response()->json([

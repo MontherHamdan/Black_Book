@@ -874,33 +874,7 @@ class OrderWebController extends Controller
 
     private function calculateDesignerCommission(Order $order): float
     {
-        if (! $order->designer) {
-            return 0;
-        }
-
-        $designer = $order->designer;
-        $commission = (float) ($designer->base_order_price ?? 0);
-
-        // 1. فحص الزخرفة
-        if ($order->hasDecoration()) {
-            $commission += (float) ($designer->decoration_price ?? 0);
-        }
-
-        // 2. فحص الإهداء المخصص
-        if ($order->gift_type === 'custom') {
-            $commission += (float) ($designer->custom_gift_price ?? 0);
-        }
-
-        // 3. فحص الصورة الداخلية
-        $additionalIds = $order->additional_image_id;
-        if (is_string($additionalIds)) {
-            $additionalIds = json_decode($additionalIds, true);
-        }
-        if (is_array($additionalIds) && ! empty($additionalIds)) {
-            $commission += (float) ($designer->internal_image_price ?? 0);
-        }
-
-        return $commission;
+        return $order->calculateCommissionAmount();
     }
 
     /**
@@ -1238,7 +1212,20 @@ class OrderWebController extends Controller
             ]);
         }
 
-        Order::whereIn('id', $orderIds)->update($updateData);
+        if (in_array($status, Order::COMMISSION_EARNED_STATUSES, true)) {
+            $ordersToComplete = Order::with('designer')->whereIn('id', $orderIds)->get();
+            foreach ($ordersToComplete as $targetOrder) {
+                $targetOrder->status = $status;
+                $targetOrder->designer_done = true;
+                if (! $targetOrder->designer_done_at) {
+                    $targetOrder->designer_done_at = now();
+                }
+                $targetOrder->designer_commission = $targetOrder->calculateCommissionAmount();
+                $targetOrder->save();
+            }
+        } else {
+            Order::whereIn('id', $orderIds)->update($updateData);
+        }
 
         return response()->json([
             'success' => true,
@@ -1672,8 +1659,19 @@ class OrderWebController extends Controller
             }
         }
 
-        // 📝 حفظ الـ designer_id (Admin يقدر يعيّن أي مصمم أو يفرّغ)
+        // 📝 حفظ الـ designer_id (Admin / Supervisor يقدر يعيّن مصمم أو مشرف أو يفرّغ)
+        $previousDesignerId = $order->designer_id;
         $order->designer_id = $request->designer_id ?: null;
+
+        if ((int) $previousDesignerId !== (int) $order->designer_id) {
+            $order->unsetRelation('designer');
+            if (! $order->designer_id) {
+                $order->designer_commission = null;
+            } elseif (in_array($order->status, Order::COMMISSION_EARNED_STATUSES, true)) {
+                $order->designer_commission = $order->calculateCommissionAmount();
+            }
+        }
+
         $order->save();
 
         return response()->json([

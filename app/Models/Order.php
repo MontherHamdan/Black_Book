@@ -295,19 +295,13 @@ class Order extends Model
 
 
 
+    public function hasCustomGift(): bool
+    {
+        return $this->gift_type === 'custom' || ! empty($this->custom_gift_upload_id);
+    }
+
     public function calculateIsWithAdditives(): bool
     {
-        $hasSponge = (bool) $this->is_sponge;
-
-        $back = $this->back_image_ids;
-        if (is_string($back)) {
-            $decoded = json_decode($back, true);
-            if (json_last_error() === JSON_ERROR_NONE) {
-                $back = $decoded;
-            }
-        }
-        $hasBackImgs = is_array($back) && !empty($back);
-
         $additional = $this->additional_image_id;
         if (is_string($additional)) {
             $decoded = json_decode($additional, true);
@@ -315,11 +309,14 @@ class Order extends Model
                 $additional = $decoded;
             }
         }
-        $hasAdditionalImages = is_array($additional) && !empty($additional);
+        $hasAdditionalImages = is_array($additional)
+            && count(array_filter($additional, fn ($v) => $v !== null && $v !== '')) > 0;
 
-        $hasTransparent = !is_null($this->transparent_printing_id);
+        $hasDecoration = $this->hasDecoration();
+        $hasCustomGift = $this->hasCustomGift();
+        $hasTransparent = ! empty($this->transparent_printing_id);
 
-        return $hasSponge || $hasBackImgs || $hasAdditionalImages || $hasTransparent;
+        return $hasAdditionalImages || $hasDecoration || $hasCustomGift || $hasTransparent;
     }
 
 

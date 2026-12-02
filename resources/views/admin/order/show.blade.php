@@ -29,12 +29,13 @@
             padding: 10px;
         }
 
-        /* Allow final back images carousel & custom design carousel to show full images without cropping */
+        /* Compact 380px outer frame / 350x350 full-image (contain) frame matching internal images */
         #orderTabsContent #finalBackImagesCarousel,
         #orderTabsContent #anotherDesignCarousel,
         #finalBackImagesCarousel,
-        #anotherDesignCarousel {
-            max-width: 550px !important;
+        #anotherDesignCarousel,
+        .graduate-compact-frame {
+            max-width: 380px !important;
             width: 100% !important;
             margin: 0 auto !important;
             background: #f8f9fa;
@@ -54,24 +55,28 @@
         }
 
         #finalBackImagesCarousel .image-wrapper-relative,
-        #anotherDesignCarousel .image-wrapper-relative {
-            max-width: 550px !important;
+        #anotherDesignCarousel .image-wrapper-relative,
+        .graduate-compact-frame .image-wrapper-relative {
+            max-width: 350px !important;
             width: 100% !important;
             display: block !important;
             margin: 0 auto !important;
+            position: relative;
         }
 
         #finalBackImagesCarousel img,
-        #anotherDesignCarousel img {
+        #anotherDesignCarousel img,
+        .graduate-compact-frame img.graduate-compact-img {
             width: 100% !important;
-            max-width: 100% !important;
-            height: auto !important;
-            max-height: none !important;
+            max-width: 350px !important;
+            height: 350px !important;
             object-fit: contain !important;
             object-position: center !important;
+            background: #ffffff;
             border-radius: 12px !important;
             display: block !important;
             margin: 0 auto !important;
+            cursor: zoom-in;
         }
 
         /* 🔹 Order Page Header & Top Bar */
@@ -1240,6 +1245,10 @@
                                             <div class="binding-faq-meta">
                                                 <span class="binding-faq-pill">صور داخلية: {{ $internalImagesCountBinding }}</span>
                                                 <span class="binding-faq-pill">{{ $order->hasDecoration() ? 'مع زخرفة' : 'بدون زخرفة' }}</span>
+                                                <span class="binding-faq-pill">{{ $order->hasCustomGift() ? 'إهداء مخصص' : 'بدون إهداء مخصص' }}</span>
+                                                @if (!empty($order->transparent_printing_id))
+                                                    <span class="binding-faq-pill">طباعة شفافة</span>
+                                                @endif
                                                 <i class="fas fa-chevron-down binding-faq-chevron"></i>
                                             </div>
                                         </button>
@@ -1253,11 +1262,13 @@
                                                             صور داخلية
                                                             @if ($internalImagesCountBinding > 0)
                                                                 (عدد: {{ $internalImagesCountBinding }})
+                                                            @else
+                                                                <span class="ms-1 text-muted">(لا توجد صور داخلية)</span>
                                                             @endif
                                                         </label>
                                                     </div>
 
-                                                    <div class="form-check mb-0">
+                                                    <div class="form-check mb-2">
                                                         <input class="form-check-input" type="checkbox" disabled
                                                             {{ $order->hasDecoration() ? 'checked' : '' }}>
                                                         <label class="form-check-label">
@@ -1282,6 +1293,34 @@
                                                             </div>
                                                         @endif
                                                     </div>
+
+                                                    <div class="form-check {{ !empty($order->transparent_printing_id) ? 'mb-2' : 'mb-0' }}">
+                                                        <input class="form-check-input" type="checkbox" disabled
+                                                            {{ $order->hasCustomGift() ? 'checked' : '' }}>
+                                                        <label class="form-check-label">
+                                                            إهداء مخصص
+                                                            @if ($order->hasCustomGift())
+                                                                @if ($order->customGiftUpload)
+                                                                    (تصميم رفعه العميل)
+                                                                @elseif (filled($order->gift_title))
+                                                                    (عبارة إهداء مخصصة)
+                                                                @endif
+                                                            @elseif ($order->gift_type === 'default')
+                                                                <span class="ms-1 text-muted">(الإهداء موحّد — لا يُعد إضافة)</span>
+                                                            @else
+                                                                <span class="ms-1 text-muted">(بدون إهداء مخصص)</span>
+                                                            @endif
+                                                        </label>
+                                                    </div>
+
+                                                    @if (!empty($order->transparent_printing_id))
+                                                        <div class="form-check mb-0">
+                                                            <input class="form-check-input" type="checkbox" disabled checked>
+                                                            <label class="form-check-label">
+                                                                طباعة شفافة
+                                                            </label>
+                                                        </div>
+                                                    @endif
                                                 </div>
                                             </div>
                                         </div>
@@ -2424,8 +2463,8 @@
                             <div class="section-separator"></div>
 
                             {{-- 2️⃣ صورة التصميم المختار --}}
-                            <div class="mb-4 image-block" id="designImageBlock">
-                                <div class="section-label">صورة التصميم المختارة</div>
+                            <div class="mb-4 text-center image-block" id="designImageBlock">
+                                <strong class="d-block mb-2">صورة التصميم المختارة</strong>
 
                                 @if ($designImagePath)
                                     @if ($designTitle)
@@ -2436,39 +2475,23 @@
                                         </p>
                                     @endif
 
-                                    <div class="design-image-wrapper position-relative text-center mx-auto"
-                                        style="max-width: 550px; width: 100%; display: block;">
-                                        <img src="{{ $designImagePath }}" class="mb-2"
-                                            style="width: 100%; max-width: 100%; height: auto; border-radius: 12px; display: block; margin: 0 auto;"
-                                            alt="صورة التصميم المختارة">
-
-                                        @if ($isAdmin || $isDesigner)
-                                            <button type="button"
-                                                class="btn btn-sm btn-light position-absolute shadow-sm"
-                                                style="top: 10px; right: 10px; border-radius: 50%; width: 35px; height: 35px; padding: 0; z-index: 10;"
-                                                title="تعديل"
-                                                onclick="document.getElementById('direct_upload_book_design').click();">
-                                                <i class="fas fa-pencil-alt text-primary"></i>
-                                            </button>
-                                        @endif
+                                    <div class="graduate-compact-frame mb-3">
+                                        <div class="image-wrapper-relative mx-auto">
+                                            @if ($isAdmin || $isDesigner)
+                                                <button type="button"
+                                                    class="btn btn-sm btn-light position-absolute shadow-sm"
+                                                    style="top: 10px; right: 10px; border-radius: 50%; width: 35px; height: 35px; padding: 0; z-index: 10;"
+                                                    title="تعديل"
+                                                    onclick="document.getElementById('direct_upload_book_design').click();">
+                                                    <i class="fas fa-pencil-alt text-primary"></i>
+                                                </button>
+                                            @endif
+                                            <img src="{{ $designImagePath }}" class="graduate-compact-img"
+                                                onclick="openFinalFilePreview({url: this.src, name: '', title: 'صورة التصميم المختارة', ext: 'jpg', isImage: true}, 0)"
+                                                title="اضغط للمعاينة بالحجم الكامل"
+                                                alt="صورة التصميم المختارة">
+                                        </div>
                                     </div>
-
-
-                                    <!-- <div class="download-buttons-wrapper">
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    <button type="button"
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        class="btn-download btn-download-all"
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        id="downloadAllDesignImages">
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        <i class="fas fa-cloud-download-alt"></i>
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        تحميل جميع الصور
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    </button>
-
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    <button type="button"
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        class="btn-download btn-download-current"
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        id="downloadCurrentDesignImage">
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        <i class="fas fa-download"></i>
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        تحميل الصورة الحالية
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    </button>
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                </div> -->
                                 @else
                                     <p class="text-muted mb-0">لا يوجد تصميم محدّد لهذا الطلب.</p>
                                     @if ($isAdmin || $isDesigner)
@@ -2504,31 +2527,21 @@
                                 </strong>
 
                                 @if ($customDesignImages && $customDesignImages->isNotEmpty())
-                                    {{-- ✅ تم حذف ה- div الزائد (another-carousel-wrap) ليتطابق مع الصور الخلفية --}}
-                                    <div id="anotherDesignCarousel" class="carousel slide mb-3" data-bs-ride="false"
-                                        style="max-width: 550px !important;">
-
+                                    <div id="anotherDesignCarousel" class="carousel slide mb-3" data-bs-ride="false">
                                         <div class="carousel-inner text-center">
                                             @foreach ($customDesignImages as $index => $img)
                                                 <div class="carousel-item {{ $index === 0 ? 'active' : '' }}">
-                                                    <div class="image-wrapper-relative mx-auto" style="max-width: 550px; width: 100%; display: block;">
+                                                    <div class="image-wrapper-relative mx-auto">
                                                         @if ($isAdmin || $isDesigner)
                                                             <button type="button" class="delete-image-btn"
                                                                 onclick="deleteOrderImage('custom_design_image_id', {{ $img->id }})"
                                                                 title="حذف الصورة">
                                                                 <i class="fas fa-trash-alt"></i>
                                                             </button>
-                                                            <div
-                                                                class="text-center mt-2 d-flex gap-2 justify-content-center flex-wrap">
-                                                                <button type="button"
-                                                                    class="btn btn-sm btn-outline-secondary"
-                                                                    onclick="document.getElementById('direct_upload_custom_design').click();">
-                                                                    <i class="fas fa-file-upload me-1"></i> رفع ملف
-                                                                </button>
-                                                            </div>
                                                         @endif
-                                                        <img src="{{ $img->resolved_url }}" class="mb-2"
-                                                            style="width: 100%; max-width: 100%; height: auto; border-radius: 12px; display: block; margin: 0 auto;"
+                                                        <img src="{{ $img->resolved_url }}"
+                                                            onclick="openFinalFilePreview({url: this.src, name: '', title: this.alt, ext: 'jpg', isImage: true}, 0)"
+                                                            title="اضغط للمعاينة بالحجم الكامل"
                                                             alt="تصميم آخر {{ $index + 1 }}">
                                                     </div>
                                                 </div>
@@ -2548,7 +2561,6 @@
                                                 <span class="visually-hidden">التالي</span>
                                             </button>
                                         @endif
-
                                     </div>
 
                                     <div class="download-buttons-wrapper">
@@ -2563,6 +2575,13 @@
                                             <i class="fas fa-download"></i>
                                             تحميل الصورة الحالية
                                         </button>
+
+                                        @if ($isAdmin || $isDesigner)
+                                            <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-3"
+                                                onclick="document.getElementById('direct_upload_custom_design').click();">
+                                                <i class="fas fa-file-upload me-1"></i> رفع ملف
+                                            </button>
+                                        @endif
                                     </div>
                                 @else
                                     <p class="text-muted">لا يوجد تصميم آخر.</p>
@@ -2588,25 +2607,26 @@
                             </div>
 
                             {{-- 4️⃣ الصورة الأمامية --}}
-                            <div class="mb-4 image-block" id="frontImageBlock">
+                            <div class="mb-4 text-center image-block" id="frontImageBlock">
                                 <strong class="d-block mb-2">الصورة الأمامية</strong>
 
                                 @if ($frontSrc)
-                                    <div class="image-wrapper-relative mx-auto" style="max-width: 550px; width: 100%; display: block;">
-                                        @if ($isAdmin || $isDesigner)
-                                            <button type="button" class="delete-image-btn"
-                                                onclick="deleteOrderImage('front_image_id')" title="حذف الصورة">
-                                                <i class="fas fa-trash-alt"></i>
-                                            </button>
-                                        @endif
-                                        <img src="{{ $frontSrc }}" class="mb-2"
-                                            style="width: 100%; max-width: 100%; height: auto; border-radius: 12px; display: block; margin: 0 auto;"
-                                            alt="الصورة الأمامية">
+                                    <div class="graduate-compact-frame mb-3">
+                                        <div class="image-wrapper-relative mx-auto">
+                                            @if ($isAdmin || $isDesigner)
+                                                <button type="button" class="delete-image-btn"
+                                                    onclick="deleteOrderImage('front_image_id')" title="حذف الصورة">
+                                                    <i class="fas fa-trash-alt"></i>
+                                                </button>
+                                            @endif
+                                            <img src="{{ $frontSrc }}" class="graduate-compact-img"
+                                                onclick="openFinalFilePreview({url: this.src, name: '', title: 'الصورة الأمامية', ext: 'jpg', isImage: true}, 0)"
+                                                title="اضغط للمعاينة بالحجم الكامل"
+                                                alt="الصورة الأمامية">
+                                        </div>
                                     </div>
 
                                     <div class="download-buttons-wrapper">
-
-
                                         <button type="button" class="btn-download btn-download-current"
                                             id="downloadCurrentFrontImage">
                                             <i class="fas fa-download"></i>
@@ -2619,7 +2639,7 @@
                             </div>
 
                             {{-- 5️⃣ الصور من الخلف --}}
-                            <div class="mb-4 text-center">
+                            <div class="mb-4 text-center image-block">
                                 <strong class="d-block mb-2">
                                     الصور من الخلف
                                     @if ($backImages && $backImages->isNotEmpty())
@@ -2628,8 +2648,7 @@
                                 </strong>
 
                                 @if ($backImages && $backImages->isNotEmpty())
-                                    <div id="finalBackImagesCarousel" class="carousel slide mb-3" data-bs-ride="false"
-                                        style="max-width: 550px !important;">
+                                    <div id="finalBackImagesCarousel" class="carousel slide mb-3" data-bs-ride="false">
                                         <div class="carousel-inner text-center">
                                             @foreach ($backImages as $index => $backImage)
                                                 @php
@@ -2638,7 +2657,7 @@
 
                                                 @if ($backSrc)
                                                     <div class="carousel-item {{ $index === 0 ? 'active' : '' }}">
-                                                        <div class="image-wrapper-relative mx-auto" style="max-width: 550px; width: 100%; display: block;">
+                                                        <div class="image-wrapper-relative mx-auto">
                                                             @if ($isAdmin || $isDesigner)
                                                                 <button type="button" class="delete-image-btn"
                                                                     onclick="deleteOrderImage('back_image_ids', {{ $backImage->id }})"
@@ -2646,8 +2665,9 @@
                                                                     <i class="fas fa-trash-alt"></i>
                                                                 </button>
                                                             @endif
-                                                            <img src="{{ $backSrc }}" class="mb-2"
-                                                                style="width: 100% !important; max-width: 100% !important; height: auto !important; object-fit: contain !important; border-radius: 12px; display: block; margin: 0 auto;"
+                                                            <img src="{{ $backSrc }}"
+                                                                onclick="openFinalFilePreview({url: this.src, name: '', title: this.alt, ext: 'jpg', isImage: true}, 0)"
+                                                                title="اضغط للمعاينة بالحجم الكامل"
                                                                 alt="الصورة الخلفية {{ $index + 1 }}">
                                                         </div>
                                                     </div>

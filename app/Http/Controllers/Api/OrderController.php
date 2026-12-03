@@ -30,6 +30,8 @@ class OrderController extends Controller
     public function store(Request $request)
     {
         $validator = Validator::make($request->all(), [
+            'customer_password' => 'nullable|string|max:255',
+            'submission_key' => 'nullable|uuid',
             'user_gender' => 'required|in:male,female,group',
             'discount_code_id' => 'nullable|exists:discount_codes,id',
             'book_type_id' => 'required|exists:book_types,id',
@@ -253,7 +255,18 @@ class OrderController extends Controller
 
         $data['address'] = $data['address'] ?? '';
 
-        $order = app(CustomDesignOrderService::class)->create($data);
+        $accounts = app(\App\Services\CustomerAccountService::class);
+        [$order, $customer, $token] = DB::transaction(function () use ($request, $data, $accounts) {
+            $customer = $accounts->forCheckout($request, $data);
+            unset($data['customer_password']);
+            $data['customer_id'] = $customer->id;
+            $order = ! empty($data['submission_key'])
+                ? $customer->orders()->withTrashed()->where('submission_key', $data['submission_key'])->first()
+                : null;
+            abort_if($order?->trashed(), 409, 'تم حذف هذا الطلب. ابدأ طلباً جديداً.');
+            $order ??= app(CustomDesignOrderService::class)->create($data);
+            return [$order, $customer, $accounts->current() ? null : $accounts->token($customer)];
+        });
 
         $firstArabicName = ArabicNameNormalizer::firstArabicName($order->username_ar ?? '');
 
@@ -271,6 +284,8 @@ class OrderController extends Controller
 
         return response()->json([
             'message' => 'Order created successfully.',
+            'customer' => $customer,
+            'customer_token' => $token,
             'order' => $order->fresh(['customDecorationUpload', 'customGiftUpload']),
 
             'pricing' => [

@@ -36,6 +36,8 @@ class Order extends Model
     ];
 
     protected $fillable = [
+        'customer_id',
+        'submission_key',
         'user_gender',
         'discount_code_id',
         'book_type_id',
@@ -144,6 +146,11 @@ class Order extends Model
                 $order->custom_decoration_upload_id, $order->custom_gift_upload_id,
             ]))->get()->each->delete();
         });
+    }
+
+    public function customer()
+    {
+        return $this->belongsTo(Customer::class);
     }
 
     public function discountCode()

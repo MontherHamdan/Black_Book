@@ -65,3 +65,37 @@ If you discover a security vulnerability within Laravel, please send an e-mail t
 
 The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
 # Black_Book
+
+## Customer accounts deployment
+
+Deploy the Laravel changes and the `new-blackbook` React frontend together. The React
+build must use `VITE_APP_API_URL=https://<backend-host>/api/v1`; the old Vue directory
+inside this repository is not the customer account frontend.
+
+1. Run `php artisan migrate --force` before enabling the new checkout.
+2. Run `php artisan optimize:clear` and rebuild the deployment's configuration,
+   route and view caches. Deploy `public/js/invoice-download.js` and
+   `public/assets/libs/invoice/` alongside the PHP code.
+3. Build the React checkout with `npm run build` in the `new-blackbook` repository
+   and publish its `dist` directory. Configure SPA fallback for `/account` and
+   `/account/orders/*` just like `/product`.
+4. Preview historical linking with `php artisan customers:link-orders`.
+   To apply the reviewed links, run `php artisan customers:link-orders --apply`.
+   Invalid phones are skipped. Existing customer passwords are never reset.
+
+Customers are created on successful checkout. The initial password is their
+normalized Jordanian phone number (`07xxxxxxxx`), stored as a hash. Customers
+can change it from `/account`; subsequent unauthenticated orders for that phone
+require the current password. Active customer sessions can place orders for a
+different recipient. Changing the password revokes other sessions. Customer
+identity is separate from staff accounts; no SMS provider is required.
+
+Checkout accepts `submission_key` (UUID) to make retries idempotent per customer.
+Customer APIs live under `/api/v1/customer`. Invoice URLs are obtained from the
+customer's authenticated order endpoint and expire after ten minutes. Old unsigned
+public invoice URLs no longer grant access. PDF/PNG generation runs in the invoice
+page using bundled libraries; the prepared file has explicit save/share controls.
+
+Validation: `php artisan test --filter=CustomerAccountTest` and
+`node --test tests/JavaScript/invoice-download.test.cjs`. The React project also
+supports `node --test src/lib/*.test.js` and `npm run build`.

@@ -32,6 +32,8 @@ trait CustomDesignTestSchema
             $table->timestamps();
             $table->softDeletes();
         });
+        (require database_path('migrations/2019_12_14_000001_create_personal_access_tokens_table.php'))->up();
+        (require database_path('migrations/2026_12_03_120000_create_customer_accounts.php'))->up();
         Schema::create('book_types', function (Blueprint $table) {
             $table->id();
             $table->decimal('price', 10, 2);

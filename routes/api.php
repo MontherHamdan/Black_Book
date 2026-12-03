@@ -122,3 +122,17 @@ Route::match(['get', 'post'], '/orders/image', [OrderInvoiceApiController::class
 Route::get('/page_options', [PageOptionController::class, 'index']);
 Route::get('/pages', [PageOptionController::class, 'index']);
 
+
+// Customer accounts use their own identity and token provider.
+Route::prefix('v1/customer')->group(function () {
+    Route::post('/login', [\App\Http\Controllers\Api\CustomerController::class, 'login'])->middleware('throttle:5,1');
+    Route::middleware(\App\Http\Middleware\EnsureCustomer::class)->group(function () {
+        Route::get('/profile', [\App\Http\Controllers\Api\CustomerController::class, 'profile']);
+        Route::put('/profile', [\App\Http\Controllers\Api\CustomerController::class, 'updateProfile']);
+        Route::put('/password', [\App\Http\Controllers\Api\CustomerController::class, 'password'])->middleware('throttle:5,1');
+        Route::post('/logout', [\App\Http\Controllers\Api\CustomerController::class, 'logout']);
+        Route::get('/orders', [\App\Http\Controllers\Api\CustomerController::class, 'orders']);
+        Route::get('/orders/{id}', [\App\Http\Controllers\Api\CustomerController::class, 'show'])->whereNumber('id');
+        Route::get('/orders/{id}/invoice', [\App\Http\Controllers\Api\CustomerController::class, 'invoice'])->whereNumber('id');
+    });
+});

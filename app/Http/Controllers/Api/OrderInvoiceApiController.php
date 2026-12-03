@@ -68,7 +68,10 @@ class OrderInvoiceApiController extends Controller
             return null;
         }
 
-        return Order::with([
+        $order = Order::find($orderId);
+        $customer = app(\App\Services\CustomerAccountService::class)->current();
+        abort_unless($request->hasValidSignature() || ($customer && $order && (int) $order->customer_id === (int) $customer->id), 404);
+        if ($order) $order->load([
             'discountCode',
             'bookType',
             'bookColor',
@@ -83,7 +86,8 @@ class OrderInvoiceApiController extends Controller
             'diploma',
             'diplomaMajor',
             'deliveryUniversity',
-        ])->find($orderId);
+        ]);
+        return $order;
     }
 
     /**

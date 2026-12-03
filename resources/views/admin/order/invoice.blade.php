@@ -1006,8 +1006,10 @@
     </div>
 
     <!-- 🔹 html2canvas & jsPDF for Direct Image & PDF Generation -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="{{ asset('assets/libs/invoice/html2canvas.min.js') }}"></script>
+    <script src="{{ asset('assets/libs/invoice/jspdf.umd.min.js') }}"></script>
+
+    <script src="{{ asset('js/invoice-download.js') }}?v=1"></script>
 
     <!-- 🔹 Scripts for Direct PDF Download, Image Download, and Print -->
     <script>
@@ -1040,9 +1042,9 @@
                 }));
 
                 const canvas = await html2canvas(invoiceArea, {
-                    scale: 2.5,
+                    scale: Math.min(2, Math.sqrt(4000000 / (invoiceArea.scrollWidth * invoiceArea.scrollHeight))),
                     useCORS: true,
-                    allowTaint: true,
+                    allowTaint: false,
                     backgroundColor: '#ffffff',
                     logging: false,
                     scrollX: 0,
@@ -1068,13 +1070,22 @@
                 const marginX = 8;
                 const marginY = 8;
                 const printableWidth = pageWidth - (marginX * 2); // 194mm
-                const printableHeight = (canvas.height * printableWidth) / canvas.width;
+                const pagePixels = Math.max(1, Math.floor((pageHeight - marginY * 2) * canvas.width / printableWidth));
+                for (let top = 0; top < canvas.height; top += pagePixels) {
+                    const slice = document.createElement('canvas');
+                    slice.width = canvas.width;
+                    slice.height = Math.min(pagePixels, canvas.height - top);
+                    slice.getContext('2d').drawImage(canvas, 0, top, canvas.width, slice.height, 0, 0, slice.width, slice.height);
+                    if (top > 0) pdf.addPage();
+                    pdf.addImage(slice.toDataURL('image/png'), 'PNG', marginX, marginY, printableWidth, slice.height * printableWidth / slice.width, undefined, 'FAST');
+                }
 
-                pdf.addImage(canvas.toDataURL('image/png', 1.0), 'PNG', marginX, marginY, printableWidth, printableHeight, undefined, 'FAST');
-                pdf.save('فاتورة-طلب-#{{ $order->id }}-BlackBook.pdf');
+                presentInvoiceDownload(pdf.output('blob'), 'فاتورة-طلب-{{ $order->id }}-BlackBook.pdf');
+                return true;
             } catch (error) {
                 console.error('Error generating PDF:', error);
-                alert('حدث خطأ أثناء تنزيل ملف الـ PDF، يرجى المحاولة مرة أخرى.');
+                alert('تعذر تجهيز PDF. جرّب مرة أخرى أو استخدم زر الطباعة.');
+                return false;
             } finally {
                 btn.disabled = false;
                 btn.style.opacity = '1';
@@ -1107,9 +1118,9 @@
                 }));
 
                 const canvas = await html2canvas(invoiceArea, {
-                    scale: 2.5,
+                    scale: Math.min(2, Math.sqrt(4000000 / (invoiceArea.scrollWidth * invoiceArea.scrollHeight))),
                     useCORS: true,
-                    allowTaint: true,
+                    allowTaint: false,
                     backgroundColor: '#ffffff',
                     logging: false,
                     scrollX: 0,
@@ -1123,15 +1134,15 @@
                     }
                 });
 
-                const link = document.createElement('a');
-                link.download = 'فاتورة-طلب-#{{ $order->id }}-BlackBook.png';
-                link.href = canvas.toDataURL('image/png', 1.0);
-                document.body.appendChild(link);
-                link.click();
-                document.body.removeChild(link);
+                const blob = await new Promise((resolve, reject) => {
+                    canvas.toBlob(value => value ? resolve(value) : reject(new Error('Image generation failed')), 'image/png');
+                });
+                presentInvoiceDownload(blob, 'فاتورة-طلب-{{ $order->id }}-BlackBook.png');
+                return true;
             } catch (error) {
                 console.error('Error generating image:', error);
-                alert('حدث خطأ أثناء تنزيل الفاتورة كصورة، يرجى المحاولة مرة أخرى.');
+                alert('تعذر تجهيز الصورة. جرّب مرة أخرى.');
+                return false;
             } finally {
                 btn.disabled = false;
                 btn.style.opacity = '1';
@@ -1156,18 +1167,18 @@
 
         @if($isAutoPdf)
             window.addEventListener('load', function() {
-                showDownloadNotice('جاري تحضير وتنزيل ملف PDF تلقائياً...');
+                showDownloadNotice('جاري تجهيز ملف PDF...');
                 setTimeout(async function() {
-                    await downloadDirectPdf();
-                    updateDownloadNotice('تم تنزيل فاتورة الـ PDF بنجاح!');
+                    const ready = await downloadDirectPdf();
+                    updateDownloadNotice(ready ? 'ملف PDF جاهز. اضغط حفظ الملف أو مشاركة.' : 'تعذر تجهيز PDF. استخدم زر التنزيل للمحاولة مجددًا.', ready);
                 }, 600);
             });
         @elseif($isAutoImage)
             window.addEventListener('load', function() {
-                showDownloadNotice('جاري تحضير وتنزيل الصورة تلقائياً...');
+                showDownloadNotice('جاري تجهيز الصورة...');
                 setTimeout(async function() {
-                    await downloadImage();
-                    updateDownloadNotice('تم تنزيل صورة الفاتورة بنجاح!');
+                    const ready = await downloadImage();
+                    updateDownloadNotice(ready ? 'الصورة جاهزة. اضغط حفظ الملف أو مشاركة.' : 'تعذر تجهيز الصورة. استخدم زر التنزيل للمحاولة مجددًا.', ready);
                 }, 600);
             });
         @endif
@@ -1184,10 +1195,11 @@
             notice.innerHTML = '<i class="fas fa-spinner fa-spin" style="color:#D1232A;"></i> <span>' + text + '</span>';
         }
 
-        function updateDownloadNotice(text) {
+        function updateDownloadNotice(text, ready = true) {
             const notice = document.getElementById('autoDownloadNotice');
             if (notice) {
-                notice.innerHTML = '<i class="fas fa-check-circle" style="color:#22c55e;"></i> <span>' + text + '</span>';
+                notice.textContent = text;
+                notice.style.borderColor = ready ? '#22c55e' : '#ef4444';
                 setTimeout(function() {
                     notice.style.opacity = '0';
                     notice.style.transform = 'translateX(-50%) translateY(-20px)';

@@ -1,0 +1,165 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\Customer;
+use App\Models\Order;
+use App\Models\UserImage;
+use App\Services\CustomerAccountService;
+use App\Support\CustomerPhone;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\URL;
+use Illuminate\Validation\ValidationException;
+
+class CustomerController extends Controller
+{
+    public function login(Request $request, CustomerAccountService $accounts)
+    {
+        $data = $request->validate(['phone' => 'required|string|max:30', 'password' => 'required|string|max:255']);
+        $phone = CustomerPhone::normalize($data['phone']);
+        $customer = Customer::where('phone', $phone)->first();
+        $password = $data['password'];
+        if ($customer && $customer->password_changed_at === null) {
+            try {
+                $password = CustomerPhone::normalize($password);
+            } catch (ValidationException $e) { /* Check the supplied password below. */
+            }
+        }
+        if (! $customer || ! Hash::check($password, $customer->password)) {
+            throw ValidationException::withMessages(['phone' => 'رقم الهاتف أو كلمة السر غير صحيحة.']);
+        }
+
+        return response()->json(['customer' => $customer, 'customer_token' => $accounts->token($customer)]);
+    }
+
+    private function customer(): Customer
+    {
+        return app(CustomerAccountService::class)->current();
+    }
+
+    public function profile()
+    {
+        return response()->json(['customer' => $this->customer()]);
+    }
+
+    public function updateProfile(Request $request)
+    {
+        $data = $request->validate(['name' => 'required|string|max:255']);
+        $this->customer()->update($data);
+
+        return $this->profile();
+    }
+
+    public function password(Request $request)
+    {
+        $data = $request->validate([
+            'current_password' => 'required|string|max:255',
+            'password' => 'required|string|min:8|max:255|confirmed',
+        ]);
+        $customer = $this->customer();
+        DB::transaction(function () use ($customer, $data) {
+            $locked = Customer::whereKey($customer->id)->lockForUpdate()->firstOrFail();
+            if (! Hash::check($data['current_password'], $locked->password)) {
+                throw ValidationException::withMessages(['current_password' => 'كلمة السر الحالية غير صحيحة.']);
+            }
+            $locked->update(['password' => Hash::make($data['password']), 'password_changed_at' => now()]);
+            // Keep this session; sign out other devices after changing the password.
+            $locked->tokens()->where('id', '!=', $customer->currentAccessToken()->id)->delete();
+        });
+
+        return response()->json(['message' => 'تم تغيير كلمة السر بنجاح.']);
+    }
+
+    public function logout()
+    {
+        $this->customer()->currentAccessToken()->delete();
+
+        return response()->noContent();
+    }
+
+    private function summary(Order $order): array
+    {
+        return [
+            'id' => $order->id, 'status' => $order->status,
+            'created_at' => $order->created_at?->toIso8601String(),
+            'name' => $order->username_ar, 'product' => $order->bookType?->name_ar,
+            'total' => $order->final_price_with_discount ?? $order->final_price,
+        ];
+    }
+
+    public function orders()
+    {
+        $orders = $this->customer()->orders()->with('bookType')->latest('id')->paginate(12);
+        $orders->getCollection()->transform(fn ($order) => $this->summary($order));
+
+        return response()->json($orders);
+    }
+
+    public function show($id)
+    {
+        $order = $this->customer()->orders()->with([
+            'bookType', 'bookColor', 'bookDesign', 'bookDecoration', 'discountCode',
+            'university', 'universityMajor', 'diploma', 'diplomaMajor',
+            'governorate', 'city', 'area', 'deliveryUniversity',
+        ])->findOrFail($id);
+        // Explicit customer-facing fields: never return staff notes, commissions or designer files.
+        $details = $order->only([
+            'username_ar', 'username_en', 'user_phone_number', 'pages_number', 'is_sponge',
+            'gift_type', 'gift_title', 'svg_title', 'note', 'decoration_note',
+            'product_question', 'product_answer', 'additional_images_placement',
+            'delivery_target', 'delivery_number_one', 'delivery_number_two',
+            'final_price', 'final_price_with_discount', 'is_with_additives',
+        ]);
+        foreach (['bookColor', 'bookDesign', 'bookDecoration', 'university', 'universityMajor', 'diploma', 'diplomaMajor', 'governorate', 'city', 'area', 'deliveryUniversity'] as $relation) {
+            $item = $order->$relation;
+            $details[$relation] = $item?->name_ar ?? $item?->name;
+        }
+        $ids = function ($value): array {
+            for ($i = 0; $i < 2 && is_string($value); $i++) {
+                $value = json_decode($value, true);
+            }
+
+            return is_array($value) ? $value : [];
+        };
+        $imageIds = array_filter(array_merge(
+            [$order->front_image_id, $order->transparent_printing_id],
+            $ids($order->back_image_ids), $ids($order->additional_image_id), $ids($order->custom_design_image_id)
+        ));
+        $images = empty($imageIds) ? [] : UserImage::whereIn('id', $imageIds)->get()->map(function ($image) {
+            $path = $image->image_path;
+            if (! $path) {
+                return null;
+            }
+            if (preg_match('#^https?://#', $path)) {
+                return ['url' => $path, 'name' => 'صورة الطلب'];
+            }
+            $path = ltrim($path, '/');
+            if (! str_starts_with($path, 'storage/')) {
+                $path = 'storage/'.(str_starts_with($path, 'user_images/') ? '' : 'user_images/').$path;
+            }
+
+            return ['url' => asset($path), 'name' => 'صورة الطلب'];
+        })->filter()->values()->all();
+        foreach (['customDecorationUpload', 'customGiftUpload'] as $relation) {
+            if ($upload = $order->$relation) {
+                $images[] = ['url' => URL::temporarySignedRoute('api.custom-designs.preview', now()->addMinutes(10), ['upload' => $upload->id]), 'name' => $upload->original_name];
+            }
+        }
+
+        return response()->json(['order' => array_merge($this->summary($order), ['details' => $details, 'images' => $images])]);
+    }
+
+    public function invoice($id)
+    {
+        $order = $this->customer()->orders()->findOrFail($id);
+
+        return response()->json([
+            'pdf' => URL::temporarySignedRoute('api.orders.invoice.pdf', now()->addMinutes(10), ['id' => $order->id]),
+            'image' => URL::temporarySignedRoute('api.orders.invoice.image', now()->addMinutes(10), ['id' => $order->id]),
+            'preview' => URL::temporarySignedRoute('api.orders.invoice.pdf', now()->addMinutes(10), ['id' => $order->id, 'preview' => 1]),
+        ]);
+    }
+}

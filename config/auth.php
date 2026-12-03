@@ -36,6 +36,7 @@ return [
     */
 
     'guards' => [
+        'customer' => ['driver' => 'sanctum', 'provider' => 'customers'],
         'web' => [
             'driver' => 'session',
             'provider' => 'users',
@@ -60,6 +61,7 @@ return [
     */
 
     'providers' => [
+        'customers' => ['driver' => 'eloquent', 'model' => App\Models\Customer::class],
         'users' => [
             'driver' => 'eloquent',
             'model' => App\Models\User::class,

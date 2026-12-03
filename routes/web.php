@@ -54,6 +54,9 @@ Route::middleware(['auth'])->group(function () {
     Route::get('/orders/fetch', [OrderWebController::class, 'fetchOrders'])->name('orders.fetch');
     Route::post('/orders/update-status', [OrderWebController::class, 'updateStatus'])->name('orders.updateStatus');
     Route::post('/orders/bulk-update-status', [OrderWebController::class, 'bulkUpdateStatus'])->name('orders.bulkUpdateStatus');
+    // Soft deletion is restricted to admins and supervisors in the controller.
+    Route::delete('/orders/{id}', [OrderWebController::class, 'destroy'])->name('orders.destroy');
+    Route::post('/orders/bulk-delete', [OrderWebController::class, 'bulkDelete'])->name('orders.bulkDelete');
     Route::post('orders/add-note', [OrderWebController::class, 'addNote'])->name('orders.addNote');
     Route::get('/orders/{order}/notes', [OrderWebController::class, 'getNotes'])->name('orders.getNotes');
     Route::put('/orders/{order}/update-notebook-followup', [OrderWebController::class, 'updateNotebookFollowup'])->name('orders.updateNotebookFollowup');
@@ -116,9 +119,7 @@ Route::middleware(['auth', 'admin'])->group(function () {
 
     Route::resource('users', UserController::class);
 
-    // Order deletion & trash management (Admin strictly)
-    Route::delete('/orders/{id}', [OrderWebController::class, 'destroy'])->name('orders.destroy');
-    Route::post('/orders/bulk-delete', [OrderWebController::class, 'bulkDelete'])->name('orders.bulkDelete');
+    // Order trash management (Admin strictly)
     Route::post('/orders/{id}/restore', [OrderWebController::class, 'restore'])->name('orders.restore');
     Route::delete('/orders/{id}/force-delete', [OrderWebController::class, 'forceDestroy'])->name('orders.forceDestroy');
     Route::post('/orders/bulk-restore', [OrderWebController::class, 'bulkRestore'])->name('orders.bulkRestore');

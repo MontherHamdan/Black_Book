@@ -433,7 +433,7 @@
             </div>
         </div>
         <div class="col-md-4 text-start mt-3 mt-md-0 d-flex gap-2 justify-content-md-end">
-            @if (auth()->user()->isAdmin())
+            @if (auth()->user()->canDeleteOrders())
                 <button id="bulkDeleteBtn" class="btn btn-pill-action btn-pill-danger" disabled style="display: none;">
                     <i class="fas fa-trash"></i> حذف المحدد (<span id="selectedCount">0</span>)
                 </button>
@@ -456,7 +456,7 @@
                     <table id="orders-table" class="table table-hover table-borderless align-middle w-100 mb-0">
                         <thead>
                             <tr>
-                                @if (auth()->user()->isAdmin())
+                                @if (auth()->user()->canDeleteOrders())
                                     <th width="40" class="text-center">
                                         <input type="checkbox" id="selectAllOrders" title="تحديد الكل"
                                             class="form-check-input shadow-sm">
@@ -924,7 +924,7 @@
                 lengthMenu: [10, 25, 50, 100],
                 pageLength: 100,
                 columns: [
-                    @if (auth()->user()->isAdmin())
+                    @if (auth()->user()->canDeleteOrders())
                         {
                             data: null,
                             name: 'checkbox',
@@ -1685,9 +1685,9 @@
                 table.ajax.reload();
             });
 
-            @if (auth()->user()->isAdmin())
+            @if (auth()->user()->canDeleteOrders())
                 // ============================================
-                // Bulk Delete Functionality (Admin Only)
+                // Delete Functionality (Admins and Supervisors)
                 // ============================================
 
                 // Update selected count and toggle bulk delete button
@@ -1742,7 +1742,7 @@
 
                     Swal.fire({
                         title: 'تأكيد الحذف الجماعي',
-                        html: `هل أنت متأكد من حذف <strong>${orderIds.length}</strong> طلب؟<br><br><span style="color:#dc2626;font-weight:700;">هذا الإجراء لا يمكن التراجع عنه!</span>`,
+                        html: `هل أنت متأكد من حذف <strong>${orderIds.length}</strong> طلب؟<br><br>سيتم نقل الطلبات إلى سلة المحذوفات، ويمكن للأدمن استعادتها.`,
                         icon: 'warning',
                         showCancelButton: true,
                         confirmButtonText: 'نعم، احذف',
@@ -1830,7 +1830,7 @@
 
                     Swal.fire({
                         title: 'تأكيد حذف الطلب',
-                        html: `هل أنت متأكد من حذف الطلب <strong>#${orderId}</strong>؟<br><br><span style="color:#dc2626;font-weight:700;">هذا الإجراء لا يمكن التراجع عنه!</span>`,
+                        html: `هل أنت متأكد من حذف الطلب <strong>#${orderId}</strong>؟<br><br>سيتم نقل الطلب إلى سلة المحذوفات، ويمكن للأدمن استعادته.`,
                         icon: 'warning',
                         showCancelButton: true,
                         confirmButtonText: 'نعم، احذف',

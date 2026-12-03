@@ -878,15 +878,14 @@ class OrderWebController extends Controller
     }
 
     /**
-     * Delete a single order and all related data.
-     * Only admins can delete orders.
+     * Move a single order to the trash (admins and supervisors).
      */
     public function destroy($id)
     {
         /** @var \App\Models\User $user */
         $user = auth()->user();
 
-        if (! $user->isAdmin()) {
+        if (! $user->canDeleteOrders()) {
             return response()->json([
                 'success' => false,
                 'message' => 'غير مصرح لك بحذف الطلبات.',
@@ -903,14 +902,14 @@ class OrderWebController extends Controller
     }
 
     /**
-     * Bulk soft-delete multiple orders (admin only).
+     * Bulk soft-delete multiple orders (admins and supervisors).
      */
     public function bulkDelete(Request $request)
     {
         /** @var \App\Models\User $user */
         $user = auth()->user();
 
-        if (! $user->isAdmin()) {
+        if (! $user->canDeleteOrders()) {
             return response()->json([
                 'success' => false,
                 'message' => 'غير مصرح لك بحذف الطلبات.',

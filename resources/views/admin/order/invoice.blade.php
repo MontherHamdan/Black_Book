@@ -713,6 +713,18 @@
             }
         }
     </style>
+    @if(request()->boolean('embed'))
+        <style>
+            body { padding: 0; background: #fff; }
+            .invoice-actions-bar { display: none !important; }
+            .invoice-sheet { max-width: none; box-shadow: none; }
+            @media (max-width: 600px) {
+                .invoice-sheet { padding: 14px 10px; }
+                .invoice-header { gap: 12px; flex-wrap: wrap; }
+                .info-grid { grid-template-columns: 1fr; }
+            }
+        </style>
+    @endif
 </head>
 
 <body>
@@ -1017,7 +1029,7 @@
             window.print();
         }
 
-        async function downloadDirectPdf() {
+        async function downloadDirectPdf(deliver = presentInvoiceDownload) {
             const btn = document.getElementById('btnDirectPdf');
             const originalHtml = btn.innerHTML;
             btn.disabled = true;
@@ -1080,11 +1092,11 @@
                     pdf.addImage(slice.toDataURL('image/png'), 'PNG', marginX, marginY, printableWidth, slice.height * printableWidth / slice.width, undefined, 'FAST');
                 }
 
-                presentInvoiceDownload(pdf.output('blob'), 'فاتورة-طلب-{{ $order->id }}-BlackBook.pdf');
+                deliver(pdf.output('blob'), 'فاتورة-طلب-{{ $order->id }}-BlackBook.pdf');
                 return true;
             } catch (error) {
                 console.error('Error generating PDF:', error);
-                alert('تعذر تجهيز PDF. جرّب مرة أخرى أو استخدم زر الطباعة.');
+                if (window.parent === window) alert('تعذر تجهيز PDF. جرّب مرة أخرى أو استخدم زر الطباعة.');
                 return false;
             } finally {
                 btn.disabled = false;
@@ -1093,7 +1105,7 @@
             }
         }
 
-        async function downloadImage() {
+        async function downloadImage(deliver = presentInvoiceDownload) {
             const btn = document.getElementById('btnDownloadImage');
             const originalHtml = btn.innerHTML;
             btn.disabled = true;
@@ -1137,11 +1149,11 @@
                 const blob = await new Promise((resolve, reject) => {
                     canvas.toBlob(value => value ? resolve(value) : reject(new Error('Image generation failed')), 'image/png');
                 });
-                presentInvoiceDownload(blob, 'فاتورة-طلب-{{ $order->id }}-BlackBook.png');
+                deliver(blob, 'فاتورة-طلب-{{ $order->id }}-BlackBook.png');
                 return true;
             } catch (error) {
                 console.error('Error generating image:', error);
-                alert('تعذر تجهيز الصورة. جرّب مرة أخرى.');
+                if (window.parent === window) alert('تعذر تجهيز الصورة. جرّب مرة أخرى.');
                 return false;
             } finally {
                 btn.disabled = false;
@@ -1208,6 +1220,9 @@
             }
         }
     </script>
+    @if(request()->boolean('embed'))
+        <script src="{{ asset('js/invoice-embed.js') }}" data-parent-origin="{{ request('parent_origin') }}"></script>
+    @endif
 </body>
 
 </html>

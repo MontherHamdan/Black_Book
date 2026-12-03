@@ -152,11 +152,23 @@ class CustomerController extends Controller
         return response()->json(['order' => array_merge($this->summary($order), ['details' => $details, 'images' => $images])]);
     }
 
-    public function invoice($id)
+    public function invoice(Request $request, $id)
     {
         $order = $this->customer()->orders()->findOrFail($id);
 
+        $request->validate(['parent_origin' => 'nullable|string|max:255']);
+        $origin = $request->input('parent_origin');
+        $embed = null;
+        if ($origin !== null) {
+            $parts = parse_url($origin);
+            $canonical = isset($parts['scheme'], $parts['host']) ? $parts['scheme'].'://'.$parts['host'].(isset($parts['port']) ? ':'.$parts['port'] : '') : null;
+            abort_unless(in_array($parts['scheme'] ?? '', ['http', 'https'], true) && $origin === $canonical, 422);
+            $embed = URL::temporarySignedRoute('api.orders.invoice.pdf', now()->addMinutes(10), [
+                'id' => $order->id, 'preview' => 1, 'embed' => 1, 'parent_origin' => $origin,
+            ]);
+        }
         return response()->json([
+            'embed' => $embed,
             'pdf' => URL::temporarySignedRoute('api.orders.invoice.pdf', now()->addMinutes(10), ['id' => $order->id]),
             'image' => URL::temporarySignedRoute('api.orders.invoice.image', now()->addMinutes(10), ['id' => $order->id]),
             'preview' => URL::temporarySignedRoute('api.orders.invoice.pdf', now()->addMinutes(10), ['id' => $order->id, 'preview' => 1]),

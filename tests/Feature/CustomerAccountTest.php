@@ -131,6 +131,22 @@ class CustomerAccountTest extends TestCase
         $this->assertSame(1, Customer::count());
     }
 
+    public function test_embedded_invoice_is_signed_for_the_parent_origin_and_has_no_auto_download(): void
+    {
+        $created = $this->postJson('/api/v1/orders', $this->payload())->assertCreated();
+        $id = $created->json('order.id');
+        $this->token($created->json('customer_token'));
+        $endpoint = '/api/v1/customer/orders/'.$id.'/invoice';
+        $links = $this->getJson($endpoint.'?parent_origin='.urlencode('https://shop.example'))->assertOk();
+        $this->getJson($endpoint.'?parent_origin='.urlencode('javascript:alert(1)'))->assertUnprocessable();
+        $this->token(null);
+        $url = $links->json('embed');
+        $this->get($url)->assertOk()->assertSee('invoice-embed.js')
+            ->assertSee('data-parent-origin="https://shop.example"', false)
+            ->assertDontSee("showDownloadNotice('جاري تجهيز ملف PDF...')", false);
+        $this->get(str_replace('shop.example', 'other.example', $url))->assertNotFound();
+    }
+
     public function test_retrying_a_deleted_submission_does_not_recreate_it(): void
     {
         $first = $this->postJson('/api/v1/orders', $this->payload())->assertCreated();

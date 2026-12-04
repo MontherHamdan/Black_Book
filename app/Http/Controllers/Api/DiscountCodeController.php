@@ -30,7 +30,6 @@ class DiscountCodeController extends Controller
             ], 404);
         }
 
-        if ($discount->is_group) app(\App\Services\GroupPricing::class)->assertOpen($discount);
         $count = $discount->is_group ? $discount->orders()->notCanceled()->count() : null;
         $effectiveDiscount = $discount->effectiveDiscount($count === null ? null : $count + 1);
         // Open ladder-priced groups change price as members join; the code's own plan is only shown to the customer.

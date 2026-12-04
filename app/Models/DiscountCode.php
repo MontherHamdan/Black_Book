@@ -21,7 +21,7 @@ class DiscountCode extends Model
         return [
             'type' => $this->is_group ? 'byJd' : $this->discount_type,
             'value' => max(0, (float) ($this->is_group
-                ? ($this->locked_discount ?? Plan::groupDiscountFor($count ?? $this->activeOrderCount(), $this->plan))
+                ? Plan::groupDiscountFor($count ?? $this->activeOrderCount(), $this->plan)
                 : $this->discount_value)),
         ];
     }

@@ -42,7 +42,7 @@ class CustomerOrderEditing
 
     public function assertEditable(Order $order, Request $request): void
     {
-        if ($order->discount_code_id && $order->discountCode?->is_group) app(GroupPricing::class)->assertOpen($order->discountCode);
+        abort_if($order->group_pricing_batch_id !== null, 409, 'تم تثبيت سعر الطلب قبل الشحن. تواصل معنا عند الحاجة.');
         abort_unless($order->customer_edit_enabled, 409, 'تم إيقاف تعديل الطلب من الإدارة. تواصل معنا عند الحاجة.');
         $request->validate(['version' => 'required|string|size:64']);
         abort_unless(hash_equals($this->version($order), $request->input('version')), 409, 'تم تحديث الطلب. حدّث الصفحة وراجع البيانات قبل التعديل.');

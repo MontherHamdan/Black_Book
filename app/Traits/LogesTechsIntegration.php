@@ -58,7 +58,7 @@ trait LogesTechsIntegration
 
         // إذا الطلب تابع لمجموعة، نجمع السعر والكمية لكل المجموعة
         if ($order->isGroupOrder()) {
-            $groupOrders = Order::where('discount_code_id', $order->discount_code_id)->notCanceled()->get();
+            $groupOrders = $order->shipmentGroup()->get();
             $quantity = $groupOrders->count();
 
             $cod = 0; // نصفر العداد ونجمع أسعار كل زملائه

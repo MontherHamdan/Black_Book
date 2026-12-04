@@ -45,9 +45,11 @@ class GroupPricingTiersTest extends TestCase
         Schema::table('orders', function (Blueprint $table) {
             $table->unsignedBigInteger('discount_code_id')->nullable();
             $table->string('logestechs_order_id')->nullable();
+            $table->timestamp('dispatched_at')->nullable();
         });
         (require database_path('migrations/2026_12_04_180000_add_group_pricing_tiers.php'))->up();
         (require database_path('migrations/2026_12_05_090000_give_each_group_plan_its_own_range.php'))->up();
+        (require database_path('migrations/2026_12_05_100000_allow_reusing_group_discount_codes.php'))->up();
         // The ladder: each range is its own plan. Fewer than 5 orders = no discount.
         $this->small = Plan::create(['title' => 'Five to ten', 'discount_price' => 2, 'book_price' => 20, 'min_orders' => 5, 'max_orders' => 10]);
         $this->large = Plan::create(['title' => 'Eleven plus', 'discount_price' => 3, 'book_price' => 20, 'min_orders' => 11]);
@@ -136,22 +138,27 @@ class GroupPricingTiersTest extends TestCase
         $this->assertEquals(18, $code->orders()->where('id', '!=', $changed->id)->where('id', '!=', $cheap->id)->first()->final_price_with_discount);
     }
 
-    public function test_close_freezes_prices_disables_editing_and_rejects_late_joiners(): void
+    public function test_approval_freezes_orders_and_keeps_the_same_code_available(): void
     {
         $code = $this->code();
         for ($i = 0; $i < 5; $i++) $this->order($code);
         $pricing = app(GroupPricing::class);
         $pricing->close($code, $pricing->revision($code));
-        $this->assertNotNull($code->fresh()->group_locked_at);
-        $this->assertFalse($code->orders()->first()->customer_edit_enabled);
+        $approved = $code->orders()->first();
+        $this->assertNotNull($approved->group_pricing_batch_id);
+        $this->assertFalse($approved->customer_edit_enabled);
         $code->orders()->first()->update(['status' => 'Canceled']);
         $this->assertEquals([18], $this->prices($code));
         $this->small->update(['discount_price' => 10]);
         $pricing->reprice($code->fresh());
-        $this->assertEquals(2, $code->fresh()->effectiveDiscount()['value']);
+        $this->assertEquals(0, $code->fresh()->effectiveDiscount()['value']);
         $this->assertEquals([18], $this->prices($code));
-        $this->expectException(ValidationException::class);
-        $this->order($code);
+        $new = $this->order($code);
+        $this->assertNull($new->group_pricing_batch_id);
+        $this->assertEquals(10, $new->final_price_with_discount);
+        $pricing->close($code);
+        $this->assertNotSame($approved->group_pricing_batch_id, $new->fresh()->group_pricing_batch_id);
+        $this->assertEquals([$new->id], $new->fresh()->shipmentGroup()->pluck('id')->all());
     }
 
     public function test_stale_close_review_is_rejected_without_locking(): void
@@ -163,7 +170,7 @@ class GroupPricingTiersTest extends TestCase
         $this->order($code);
         try { $pricing->close($code, $revision); $this->fail('Expected stale review rejection'); }
         catch (ValidationException $e) { $this->assertArrayHasKey('revision', $e->errors()); }
-        $this->assertNull($code->fresh()->group_locked_at);
+        $this->assertFalse($code->orders()->whereNotNull('group_pricing_batch_id')->exists());
     }
 
     public function test_locked_price_and_customer_edit_cannot_be_changed(): void
@@ -171,7 +178,7 @@ class GroupPricingTiersTest extends TestCase
         $code = $this->code(); $order = $this->order($code);
         app(GroupPricing::class)->close($code);
         foreach ([['final_price_with_discount' => 1], ['customer_edit_enabled' => true]] as $change) {
-            try { $order->fresh()->update($change); $this->fail('Expected locked price rejection'); }
+            try { $order->update($change); $this->fail('Expected locked price rejection'); }
             catch (ValidationException $e) { $this->assertArrayHasKey('group', $e->errors()); }
         }
     }
@@ -183,7 +190,7 @@ class GroupPricingTiersTest extends TestCase
         catch (ValidationException $e) { $this->assertArrayHasKey('status', $e->errors()); }
         Http::assertNothingSent();
         app(GroupPricing::class)->close($code);
-        app(GroupPricing::class)->assertDispatchable($order);
+        app(GroupPricing::class)->assertDispatchable($order->refresh());
         $order->refresh()->update(['status' => 'out_for_delivery']);
         $this->assertSame('out_for_delivery', $order->fresh()->status);
     }
@@ -197,7 +204,8 @@ class GroupPricingTiersTest extends TestCase
             ->assertJsonPath('discount_value', 3)->assertJsonPath('group_order_count', 10)
             ->assertJsonPath('group_price_provisional', true);
         app(GroupPricing::class)->close($code);
-        $this->getJson('/api/v1/discount_codes/check?code=GROUP')->assertUnprocessable();
+        $this->getJson('/api/v1/discount_codes/check?code=GROUP')->assertOk()
+            ->assertJsonPath('discount_value', 3)->assertJsonPath('group_order_count', 10);
     }
 
     public function test_plan_ranges_reject_overlaps_and_inverted_ranges_but_allow_gaps(): void
@@ -271,6 +279,10 @@ class GroupPricingTiersTest extends TestCase
         app(GroupPricing::class)->close($code);
         $this->postJson('/api/v1/orders', $payload)->assertCreated()->assertJsonPath('order.id', $created->json('order.id'));
         $this->assertSame(11, $code->orders()->count());
+        $payload['submission_key'] = 'cb9b813b-f244-4d47-96f4-857070143e17';
+        $this->postJson('/api/v1/orders', $payload)->assertCreated()
+            ->assertJsonPath('group_pricing.locked', false)->assertJsonPath('group_pricing.order_count', 12);
+        $this->assertSame(12, $code->orders()->count());
     }
 
     public function test_previous_migration_preserves_old_prices_and_locks_existing_groups(): void
@@ -311,10 +323,10 @@ class GroupPricingTiersTest extends TestCase
     {
         $code = $this->code(); $this->order($code);
         $this->actAsAdmin();
-        $this->get(route('discount-codes.group', $code))->assertOk()->assertSee('اعتماد المجموعة وتثبيت الأسعار');
+        $this->get(route('discount-codes.group', $code))->assertOk()->assertSee('اعتماد الدفعة وتثبيت الأسعار');
         $this->get(route('plans.edit', $this->small))->assertOk()->assertSee('name="min_orders"', false)->assertSee('name="discount_price"', false);
         $this->post(route('discount-codes.close-group', $code), ['revision' => app(GroupPricing::class)->revision($code)])->assertRedirect();
-        $this->assertNotNull($code->fresh()->group_locked_at);
+        $this->assertNotNull($code->orders()->first()->group_pricing_batch_id);
     }
 
     public function test_bulk_cancel_and_restore_recalculate_open_groups_and_reject_locked_restore(): void
@@ -328,9 +340,39 @@ class GroupPricingTiersTest extends TestCase
         $last->delete();
         $this->postJson(route('orders.bulkRestore'), ['order_ids' => [$last->id]])->assertOk();
         $this->assertEquals([18], $this->prices($code));
-        $last->refresh()->delete();
         app(GroupPricing::class)->close($code);
+        $last->refresh()->delete();
         $this->postJson(route('orders.bulkRestore'), ['order_ids' => [$last->id]])->assertUnprocessable();
         $this->assertTrue(Order::withTrashed()->find($last->id)->trashed());
+    }
+
+    public function test_adoption_reprices_old_unshipped_orders_and_preserves_existing_shipments(): void
+    {
+        $code = $this->code('OLD');
+        $code->forceFill(['group_locked_at' => now(), 'locked_order_count' => 5, 'locked_discount' => 6])->save();
+        $oldOrder = ['discount_code_id' => $code->id, 'final_price' => 20, 'final_price_with_discount' => 14];
+        $shipped = Order::findOrFail(DB::table('orders')->insertGetId($oldOrder + ['status' => 'Received', 'logestechs_order_id' => 'first-parcel']));
+        $otherParcel = Order::findOrFail(DB::table('orders')->insertGetId($oldOrder + ['status' => 'out_for_delivery', 'logestechs_order_id' => 'second-parcel']));
+        $pending = Order::findOrFail(DB::table('orders')->insertGetId($oldOrder + ['status' => 'new_order']));
+        DB::table('orders')->insert([
+            $oldOrder + ['status' => 'Printed'],
+            $oldOrder + ['status' => 'preparing'],
+            $oldOrder + ['status' => 'Canceled'],
+        ]);
+
+        $migration = require database_path('migrations/2026_12_05_100000_allow_reusing_group_discount_codes.php');
+        $migration->up();
+        $events = DB::table('group_pricing_events')->count();
+        $migration->up();
+
+        $this->assertEquals(18, $pending->fresh()->final_price_with_discount);
+        $this->assertNull($pending->fresh()->group_pricing_batch_id);
+        $this->assertEquals(14, $shipped->fresh()->final_price_with_discount);
+        $this->assertEquals(14, $otherParcel->fresh()->final_price_with_discount);
+        $this->assertEquals([$shipped->id], $shipped->fresh()->shipmentGroup()->pluck('id')->all());
+        $this->assertNotSame($shipped->fresh()->group_pricing_batch_id, $otherParcel->fresh()->group_pricing_batch_id);
+        $this->assertEquals($events, DB::table('group_pricing_events')->count());
+        $this->assertEquals(5, $code->activeOrderCount());
+        $this->assertEquals(18, $this->order($code)->final_price_with_discount);
     }
 }

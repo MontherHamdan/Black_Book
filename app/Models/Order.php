@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Facades\DB;
 use App\Models\UserImage;
 
 class Order extends Model
@@ -25,6 +26,8 @@ class Order extends Model
     public const STATUS_RETURNED = 'returned';
     public const STATUS_RECEIVED = 'Received';
     public const STATUS_CANCELED = 'Canceled';
+
+    public const DISPATCHED_STATUSES = ['shipping', 'out_for_delivery', 'received', 'returned'];
 
     public const COMMISSION_EARNED_STATUSES = [
         'preparing',
@@ -132,6 +135,7 @@ class Order extends Model
         'is_decoration_downloaded' => 'boolean',
         'is_gift_downloaded' => 'boolean',
         'dispatched_at' => 'datetime',
+        'group_pricing_batch_id' => 'integer',
     ];
 
     /*
@@ -184,17 +188,39 @@ class Order extends Model
         });
     }
 
+    public function scopeNotDispatched(Builder $query): Builder
+    {
+        return $query->whereNull('logestechs_order_id')->whereNull('dispatched_at')
+            ->where(fn (Builder $status) => $status->whereNull('status')
+                ->orWhereNotIn(DB::raw('LOWER(status)'), self::DISPATCHED_STATUSES));
+    }
+
+    public function hasEnteredShipping(): bool
+    {
+        return $this->logestechs_order_id !== null || $this->dispatched_at !== null
+            || in_array(strtolower((string) $this->status), self::DISPATCHED_STATUSES, true);
+    }
+
+    public function shipmentGroup(): Builder
+    {
+        return self::where('discount_code_id', $this->discount_code_id)
+            ->where('group_pricing_batch_id', $this->group_pricing_batch_id)->notCanceled();
+    }
+
     public function groupPricingSummary(): ?array
     {
         if (! $this->discount_code_id || ! $this->discountCode?->is_group) return null;
         $code = $this->discountCode;
-        if (! app(\App\Services\GroupPricing::class)->managed($code)) return null;
+        $batchId = $this->group_pricing_batch_id;
+        if ($batchId === null && ! app(\App\Services\GroupPricing::class)->managed($code)) return null;
+        $count = $batchId === null ? $code->activeOrderCount()
+            : DB::table('group_pricing_events')->where('id', $batchId)->value('order_count');
         return ['code_name' => $code->code_name ?: $code->discount_code,
             'plan_title' => $code->plan?->title,
-            'locked' => (bool) $code->group_locked_at,
-            'order_count' => $code->locked_order_count ?? $code->orders()->notCanceled()->count(),
+            'locked' => $batchId !== null,
+            'order_count' => (int) $count,
             'discount' => $this->pricingSummary()['discount_amount'],
-            'tiers' => $code->group_locked_at ? null : Plan::ladderTiers()];
+            'tiers' => $batchId === null ? Plan::ladderTiers() : null];
     }
 
     public function pricingSummary(): array

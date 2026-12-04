@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Order;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 
 class DeliveryDispatchController extends Controller
 {
@@ -28,7 +29,9 @@ class DeliveryDispatchController extends Controller
             ->whereHas('discountCode', fn ($q) => $q->where('is_group', true));
 
         $groupOrdersCount = (clone $groupOrdersQuery)->count();
-        $groupParcelsCount = (clone $groupOrdersQuery)->distinct()->count('discount_code_id');
+        $groupParcelsCount = DB::query()->fromSub(
+            (clone $groupOrdersQuery)->select('discount_code_id', 'group_pricing_batch_id')->distinct(), 'group_parcels'
+        )->count();
         $individualParcelsCount = $totalOrdersCount - $groupOrdersCount;
         $totalParcelsCount = $groupParcelsCount + $individualParcelsCount;
 
@@ -59,7 +62,7 @@ class DeliveryDispatchController extends Controller
         // Keep canceled orders visible as history, outside active shipment groups.
         $deliveryGroups = $paginatedOrders->getCollection()->groupBy(function ($order) {
             return $order->isGroupOrder() && ! $order->isCanceled()
-                ? 'group_'.$order->discount_code_id
+                ? 'group_'.$order->discount_code_id.'_'.($order->group_pricing_batch_id ?? 'pending')
                 : 'individual_'.$order->id;
         });
 

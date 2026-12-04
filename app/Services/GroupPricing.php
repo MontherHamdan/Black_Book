@@ -10,11 +10,10 @@ use Illuminate\Validation\ValidationException;
 
 class GroupPricing
 {
-    // Ladder-priced groups reprice as members change and must be closed before shipping. Until any
-    // plan has a range, open groups keep their plan's flat discount, as they did before ranges.
+    // A code uses ladder pricing once plans have ranges. Shipment approval belongs to its orders.
     public function managed(?DiscountCode $code): bool
     {
-        return $code && $code->is_group && ($code->group_locked_at || Plan::hasRanges());
+        return $code && $code->is_group && Plan::hasRanges();
     }
 
     /**
@@ -24,36 +23,44 @@ class GroupPricing
     public function changeLadder(callable $change): void
     {
         DB::transaction(function () use ($change) {
-            $codes = DiscountCode::where('is_group', true)->whereNull('group_locked_at')->orderBy('id')->lockForUpdate()->get();
+            $codes = DiscountCode::where('is_group', true)->orderBy('id')->lockForUpdate()->get();
             $change();
             foreach ($codes as $code) $this->reprice($code);
         }, 3);
     }
 
-    public function assertOpen(DiscountCode $code): void
+    public function assertDispatchable(Order $order): void
     {
-        if ($code->group_locked_at) {
-            throw ValidationException::withMessages(['discount_code_id' => 'تم إقفال المجموعة وتثبيت أسعارها. استخدم كود مجموعة جديدة.']);
+        if ($order->group_pricing_batch_id === null && $this->managed($order->discountCode)) {
+            throw ValidationException::withMessages(['status' => 'اعتمد دفعة الطلبات وثبّت أسعارها من صفحة أكواد الخصم قبل الشحن.']);
         }
     }
 
-    public function assertDispatchable(Order $order): void
+    /** Flat-price groups retain automatic dispatch, with their own shipment batch. */
+    public function prepareDispatch(Order $order): void
     {
-        $code = $order->discount_code_id ? DiscountCode::find($order->discount_code_id) : null;
-        if ($this->managed($code) && ! $code->group_locked_at) {
-            throw ValidationException::withMessages(['status' => 'اعتمد المجموعة وثبّت أسعارها من صفحة أكواد الخصم قبل الشحن.']);
-        }
+        if (! $order->isGroupOrder() || $order->group_pricing_batch_id !== null) return;
+
+        $batchId = DB::transaction(function () use ($order) {
+            $code = DiscountCode::lockForUpdate()->findOrFail($order->discount_code_id);
+            $current = Order::lockForUpdate()->findOrFail($order->id);
+            $this->assertDispatchable($current);
+
+            return $current->group_pricing_batch_id ?? $this->approvePending($code);
+        }, 3);
+        $order->forceFill(['group_pricing_batch_id' => $batchId])->syncOriginalAttribute('group_pricing_batch_id');
     }
 
     // Caller holds the code row lock; all members are updated in the same transaction.
     public function reprice(DiscountCode $code): void
     {
-        if (! $this->managed($code) || $code->group_locked_at) return;
+        if (! $this->managed($code)) return;
         // Locking reads avoid using an older MySQL repeatable-read snapshot.
         $orders = $code->orders()->notCanceled()->orderBy('id')->lockForUpdate()->get();
         $discount = Plan::groupDiscountFor($orders->count(), $code->plan);
         $changes = [];
         foreach ($orders as $order) {
+            if ($order->group_pricing_batch_id !== null || $order->hasEnteredShipping()) continue;
             $total = round(max(0, (float) $order->final_price - $discount), 2);
             if (abs($total - (float) $order->final_price_with_discount) < 0.001) continue;
             $changes[$order->id] = ['before' => (float) $order->final_price_with_discount, 'after' => $total];
@@ -69,30 +76,60 @@ class GroupPricing
         DB::transaction(function () use ($code, $revision) {
             $code = DiscountCode::lockForUpdate()->findOrFail($code->id);
             abort_unless($code->is_group, 422, 'هذا الكود ليس جماعياً.');
-            if ($code->group_locked_at) return;
             if ($revision !== null && ! hash_equals($this->revision($code), $revision)) {
                 throw ValidationException::withMessages(['revision' => 'تغيّرت المجموعة منذ المراجعة. حدّث الصفحة وراجع الأسعار قبل الاعتماد.']);
             }
+            $this->approvePending($code);
+        }, 3);
+    }
+
+    public function adoptLegacyOrders(DiscountCode $code): void
+    {
+        DB::transaction(function () use ($code) {
+            $code = DiscountCode::lockForUpdate()->findOrFail($code->id);
+            $shipped = $code->orders()->withTrashed()->whereNull('group_pricing_batch_id')
+                ->whereNot(fn ($orders) => $orders->notDispatched())->lockForUpdate()->get(['id', 'logestechs_order_id']);
+            $count = $code->locked_order_count ?? $code->activeOrderCount();
+            foreach ($shipped->groupBy('logestechs_order_id') as $shipment) {
+                $batchId = $this->record($code, 'preserved', $count, (float) $code->locked_discount, []);
+                Order::withTrashed()->whereKey($shipment->modelKeys())->update([
+                    'group_pricing_batch_id' => $batchId,
+                    'customer_edit_enabled' => false,
+                    'customer_edit_version' => DB::raw('customer_edit_version + 1'),
+                ]);
+            }
             $this->reprice($code);
-            $count = $code->orders()->notCanceled()->count();
-            abort_unless($count > 0, 422, 'لا يمكن اعتماد مجموعة فارغة.');
-            $discount = $code->effectiveDiscount()['value'];
-            $code->forceFill(['group_locked_at' => now(), 'locked_order_count' => $count, 'locked_discount' => $discount])->save();
-            $code->orders()->update(['customer_edit_enabled' => false,
-                'customer_edit_version' => DB::raw('customer_edit_version + 1')]);
-            $this->record($code, 'locked', $count, $discount, []);
         }, 3);
     }
 
     public function revision(DiscountCode $code): string
     {
-        return hash('sha256', json_encode([Plan::ladderTiers(), $code->plan?->discount_price, $code->group_locked_at,
-            $code->orders()->notCanceled()->orderBy('id')->get(['id', 'final_price', 'final_price_with_discount', 'status'])->toArray()]));
+        return hash('sha256', json_encode([Plan::ladderTiers(), $code->plan?->discount_price,
+            $code->orders()->notCanceled()->orderBy('id')->get([
+                'id', 'final_price', 'final_price_with_discount', 'status', 'group_pricing_batch_id', 'logestechs_order_id', 'dispatched_at',
+            ])->toArray()]));
     }
 
-    private function record(DiscountCode $code, string $action, int $count, float $discount, array $changes): void
+    private function approvePending(DiscountCode $code): int
     {
-        DB::table('group_pricing_events')->insert(['discount_code_id' => $code->id,
+        $this->reprice($code);
+        $pending = $code->orders()->notCanceled()->notDispatched()->whereNull('group_pricing_batch_id');
+        $ids = $pending->lockForUpdate()->get(['id'])->modelKeys();
+        abort_if($ids === [], 422, 'لا توجد طلبات تنتظر تثبيت الأسعار.');
+        $count = $code->activeOrderCount();
+        $batchId = $this->record($code, 'locked', $count, $code->effectiveDiscount($count)['value'], []);
+        Order::whereKey($ids)->update([
+            'group_pricing_batch_id' => $batchId,
+            'customer_edit_enabled' => false,
+            'customer_edit_version' => DB::raw('customer_edit_version + 1'),
+        ]);
+
+        return $batchId;
+    }
+
+    private function record(DiscountCode $code, string $action, int $count, float $discount, array $changes): int
+    {
+        return DB::table('group_pricing_events')->insertGetId(['discount_code_id' => $code->id,
             'user_id' => auth()->user() instanceof \App\Models\User ? auth()->id() : null, 'action' => $action, 'order_count' => $count,
             'discount' => $discount, 'changes' => json_encode($changes), 'created_at' => now()]);
     }

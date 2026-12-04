@@ -26,6 +26,7 @@ class DiscountCodeController extends Controller
             ->withCount([
                 'orders' => fn ($query) => $query->notCanceled(),
                 'orders as canceled_orders_count' => fn ($query) => $query->whereIn('status', ['Canceled', 'canceled', 'Cancelled', 'cancelled']),
+                'orders as pending_group_orders_count' => fn ($query) => $query->notCanceled()->notDispatched()->whereNull('group_pricing_batch_id'),
             ])
             ->orderByDesc('id')
             ->get();
@@ -206,7 +207,7 @@ class DiscountCodeController extends Controller
     {
         \Illuminate\Support\Facades\DB::transaction(function () use ($discountCode) {
             $locked = DiscountCode::lockForUpdate()->findOrFail($discountCode->id);
-            abort_if($locked->is_group && $locked->orders()->withTrashed()->exists(), 422, 'لا يمكن حذف كود جماعي مرتبط بطلبات. يمكنك إقفاله.');
+            abort_if($locked->is_group && $locked->orders()->withTrashed()->exists(), 422, 'لا يمكن حذف كود جماعي مرتبط بطلبات.');
             $locked->delete();
         });
 
@@ -225,6 +226,6 @@ class DiscountCodeController extends Controller
     {
         $request->validate(['revision' => 'required|string|size:64']);
         app(\App\Services\GroupPricing::class)->close($discountCode, $request->revision);
-        return redirect()->route('discount-codes.group', $discountCode)->with('success', 'تم إقفال المجموعة وتثبيت الأسعار وإيقاف تعديل طلباتها.');
+        return redirect()->route('discount-codes.group', $discountCode)->with('success', 'تم تثبيت أسعار الدفعة وتجهيزها للشحن. الكود متاح للطلبات الجديدة.');
     }
 }

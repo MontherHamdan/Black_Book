@@ -65,14 +65,15 @@
                                         <a href="{{ route('all-orders.index', ['discount_code_id' => $code->id]) }}">{{ $code->orders_count }} طلب فعّال</a>
                                         @if($code->canceled_orders_count)<div>{{ $code->canceled_orders_count }} ملغي</div>@endif
                                         @if($code->is_group)
-                                            <div class="badge {{ $code->group_locked_at ? 'bg-success' : 'bg-warning text-dark' }}">{{ $code->group_locked_at ? 'أسعار مثبتة' : 'مفتوحة — سعر مبدئي' }}</div>
-                                            <a class="btn btn-sm btn-outline-primary mt-2" href="{{ route('discount-codes.group', $code) }}">مراجعة المجموعة {{ $code->group_locked_at ? '' : 'وتثبيت الأسعار' }}</a>
+                                            <div class="badge bg-success">الكود متاح</div>
+                                            @if($code->pending_group_orders_count)<div>{{ $code->pending_group_orders_count }} بانتظار تثبيت السعر</div>@endif
+                                            <a class="btn btn-sm btn-outline-primary mt-2" href="{{ route('discount-codes.group', $code) }}">مراجعة الطلبات وتثبيت الأسعار</a>
                                         @endif
                                     </td>
 
                                     <td class="text-center fw-bold">
                                         @if($code->is_group)
-                                            <span class="text-success">{{ $code->group_locked_at && $code->locked_discount === null ? 'حسب الفواتير المحفوظة' : $code->effectiveDiscount()['value'].' JOD' }}</span>
+                                            <span class="text-success">{{ $code->effectiveDiscount($code->orders_count)['value'] }} JOD</span>
                                         @else
                                             {{ $code->discount_value }} {{ $code->discount_type === 'percentage' ? '%' : 'JOD' }}
                                         @endif

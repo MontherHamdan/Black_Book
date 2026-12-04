@@ -52,10 +52,6 @@ class OrderController extends Controller
                 : null;
             abort_if($order?->trashed(), 409, 'تم حذف هذا الطلب. ابدأ طلباً جديداً.');
             if (! $order) {
-                if (! empty($data['discount_code_id'])) {
-                    $code = \App\Models\DiscountCode::find($data['discount_code_id']);
-                    if ($code?->is_group) app(\App\Services\GroupPricing::class)->assertOpen($code);
-                }
                 $validation = $this->pricingService->validateFrontendPrices(
                     $data, $data['final_price'] ?? null, $data['final_price_with_discount'] ?? null, true
                 );

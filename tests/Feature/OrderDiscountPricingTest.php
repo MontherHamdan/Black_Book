@@ -57,6 +57,7 @@ class OrderDiscountPricingTest extends TestCase
         // cases cover the transition rule: group codes keep their own plan's flat discount.
         (require database_path('migrations/2026_12_04_180000_add_group_pricing_tiers.php'))->up();
         (require database_path('migrations/2026_12_05_090000_give_each_group_plan_its_own_range.php'))->up();
+        (require database_path('migrations/2026_12_05_100000_allow_reusing_group_discount_codes.php'))->up();
         foreach (['governorates', 'cities', 'areas'] as $name) {
             Schema::create($name, function (Blueprint $table) {
                 $table->id();
@@ -281,6 +282,30 @@ class OrderDiscountPricingTest extends TestCase
     }
 
     #[DataProvider('dispatchRoutes')]
+    public function test_reusing_a_group_code_creates_a_separate_shipment(string $route): void
+    {
+        $this->admin();
+        Http::fakeSequence('apisv2.logestechs.com/*')->push(['id' => 1234])->push(['id' => 2345]);
+        $code = $this->groupCode();
+        $first = $this->shipmentOrder($code, ['final_price_with_discount' => 25]);
+        $send = fn (Order $order) => $this->postJson(route($route), [
+            'id' => $order->id, 'order_ids' => [$order->id], 'status' => 'out_for_delivery',
+        ]);
+        $send($first)->assertOk();
+
+        $new = $this->shipmentOrder($code, ['final_price_with_discount' => 20]);
+        $send($new)->assertOk();
+
+        Http::assertSentCount(2);
+        Http::assertSent(fn ($request) => $request['pkg']['invoiceNumber'] === 'ORD-'.$new->id
+            && $request['pkg']['quantity'] === 1 && (float) $request['pkg']['cod'] === 20.0);
+        $this->assertSame('1234', $first->fresh()->logestechs_order_id);
+        $this->assertEquals(25, $first->fresh()->final_price_with_discount);
+        $this->assertSame('2345', $new->fresh()->logestechs_order_id);
+        $this->assertNotSame($first->fresh()->group_pricing_batch_id, $new->fresh()->group_pricing_batch_id);
+    }
+
+    #[DataProvider('dispatchRoutes')]
     public function test_individual_coupon_does_not_combine_shipments_or_reuse_another_customers_shipment(string $route): void
     {
         $code = $this->ordinaryCode();
@@ -362,7 +387,7 @@ class OrderDiscountPricingTest extends TestCase
         $groups = $viewData['deliveryGroups'];
         $stats = $viewData['deliveryStats'];
 
-        $this->assertEqualsCanonicalizing([$first->id, $second->id], $groups['group_'.$groupCode->id]->pluck('id')->all());
+        $this->assertEqualsCanonicalizing([$first->id, $second->id], $groups['group_'.$groupCode->id.'_pending']->pluck('id')->all());
         foreach ([$canceled, $individual, $other] as $solo) {
             $this->assertSame([$solo->id], $groups['individual_'.$solo->id]->pluck('id')->all());
         }

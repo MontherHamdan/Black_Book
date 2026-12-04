@@ -253,7 +253,7 @@ class OrderWebController extends Controller
         if ($order->discountCode && $order->discountCode->is_group) {
             // Group progress must never recalculate the saved order price.
             $group = $this->groupStats($order->discountCode);
-            if ($group['incomplete']) {
+            if ($group['incomplete'] && $order->group_pricing_batch_id === null) {
                 $groupWarning = array_merge($order->pricingSummary(), [
                     'applied_plan' => $order->discountCode->plan?->title ?? ($order->discountCode->code_name ?: $order->discountCode->discount_code),
                     'current_count' => $group['count'],
@@ -384,15 +384,13 @@ class OrderWebController extends Controller
     private function groupStats(DiscountCode $code): array
     {
         $count = $code->orders()->notCanceled()->count();
-        $locked = (bool) $code->group_locked_at;
         $required = \App\Models\Plan::firstDiscountThreshold($code->plan);
 
         return [
             'count' => $count,
             'required' => $required,
-            'locked' => $locked,
             'discount' => $code->effectiveDiscount($count)['value'],
-            'incomplete' => ! $locked && $required !== null && $count < $required,
+            'incomplete' => $required !== null && $count < $required,
         ];
     }
 
@@ -629,15 +627,17 @@ class OrderWebController extends Controller
                 // One count per code per page, not one per row.
                 $group = $isGroup ? ($groupStats[$dc->id] ??= $this->groupStats($dc)) : null;
 
-                $discountInfo = array_merge($order->pricingSummary(), [
+                $locked = $order->group_pricing_batch_id !== null;
+                $prices = $order->pricingSummary();
+                $discountInfo = array_merge($prices, [
                     'code' => $dc->discount_code,
                     'name' => $dc->code_name,
                     'is_group' => $isGroup,
                     'group_count' => $group['count'] ?? null,
                     'required_count' => $group['required'] ?? null,
-                    'incomplete' => $group['incomplete'] ?? false,
-                    'group_discount' => $group['discount'] ?? null,
-                    'locked' => $group['locked'] ?? false,
+                    'incomplete' => ! $locked && ($group['incomplete'] ?? false),
+                    'group_discount' => $locked ? $prices['discount_amount'] : ($group['discount'] ?? null),
+                    'locked' => $locked,
                 ]);
             }
 
@@ -807,8 +807,8 @@ class OrderWebController extends Controller
                 // 🛡️ فحص المجموعات: هل أحد أفراد المجموعة تم ترحيله مسبقاً؟
                 $alreadyDispatched = false;
                 if ($isGroupOrder) {
-                    $sibling = Order::where('discount_code_id', $order->discount_code_id)
-                        ->notCanceled()
+                    app(\App\Services\GroupPricing::class)->prepareDispatch($order);
+                    $sibling = $order->shipmentGroup()
                         ->whereNotNull('logestechs_order_id')
                         ->first();
 
@@ -834,8 +834,7 @@ class OrderWebController extends Controller
 
                     // 🪄 سحر إضافي: تحديث جميع أفراد المجموعة ليصبحوا Out For Delivery برقم بوليصة واحد!
                     if ($isGroupOrder && $order->logestechs_order_id) {
-                        Order::where('discount_code_id', $order->discount_code_id)
-                            ->notCanceled()
+                        $order->shipmentGroup()
                             ->where('id', '!=', $order->id)
                             ->update([
                                 'logestechs_order_id' => $order->logestechs_order_id,
@@ -1176,8 +1175,8 @@ class OrderWebController extends Controller
                 $isGroupOrder = $order->isGroupOrder();
 
                 if ($isGroupOrder) {
-                    $sibling = Order::where('discount_code_id', $order->discount_code_id)
-                        ->notCanceled()
+                    app(\App\Services\GroupPricing::class)->prepareDispatch($order);
+                    $sibling = $order->shipmentGroup()
                         ->whereNotNull('logestechs_order_id')
                         ->first();
 
@@ -1209,8 +1208,7 @@ class OrderWebController extends Controller
                 $order->save();
 
                 if ($isGroupOrder && $order->logestechs_order_id) {
-                    Order::where('discount_code_id', $order->discount_code_id)
-                        ->notCanceled()
+                    $order->shipmentGroup()
                         ->where('id', '!=', $order->id)
                         ->update([
                             'logestechs_order_id' => $order->logestechs_order_id,

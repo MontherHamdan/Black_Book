@@ -37,6 +37,7 @@ class Order extends Model
 
     protected $fillable = [
         'customer_id',
+        'customer_edit_enabled',
         'submission_key',
         'user_gender',
         'discount_code_id',
@@ -111,6 +112,8 @@ class Order extends Model
     ];
 
     protected $casts = [
+        'customer_edit_enabled' => 'boolean',
+        'customer_edited_at' => 'datetime',
         'back_image_ids' => 'array',
         'additional_image_id' => 'array',
         'transparent_printing_ids' => 'array',
@@ -151,6 +154,11 @@ class Order extends Model
     public function customer()
     {
         return $this->belongsTo(Customer::class);
+    }
+
+    public function editEvents()
+    {
+        return $this->hasMany(OrderEditEvent::class)->latest('id');
     }
 
     public function discountCode()

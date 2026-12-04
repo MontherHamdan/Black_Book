@@ -51,6 +51,7 @@ Route::middleware(['auth'])->group(function () {
     Route::get('/orders/{order}/customer-design/{purpose}', [\App\Http\Controllers\Api\CustomDesignUploadController::class, 'orderFile'])
         ->whereIn('purpose', ['decoration', 'gift'])->name('orders.customerDesign');
     Route::get('/orders', [OrderWebController::class, 'index'])->name('orders.index');
+    Route::patch('/orders/{id}/customer-editing', [\App\Http\Controllers\OrderCustomerEditingController::class, 'update'])->whereNumber('id')->name('orders.customerEditing');
     Route::get('/orders/fetch', [OrderWebController::class, 'fetchOrders'])->name('orders.fetch');
     Route::post('/orders/update-status', [OrderWebController::class, 'updateStatus'])->name('orders.updateStatus');
     Route::post('/orders/bulk-update-status', [OrderWebController::class, 'bulkUpdateStatus'])->name('orders.bulkUpdateStatus');

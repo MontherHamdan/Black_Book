@@ -551,6 +551,7 @@
         @endphp
 
         {{-- 🔹 Header --}}
+        @include('admin.order.customer-editing')
         <div class="order-page-header" style="direction: rtl; text-align: right;">
             {{-- 🌟 الشريط العلوي للهيدر: العنوان + إجراءات الفاتورة والطباعة --}}
             <div class="order-page-header-top-bar">

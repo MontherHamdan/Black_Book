@@ -85,6 +85,10 @@ class CustomerController extends Controller
         return [
             'id' => $order->id, 'status' => $order->status,
             'created_at' => $order->created_at?->toIso8601String(),
+            'updated_at' => $order->updated_at?->toIso8601String(),
+            'customer_edit_enabled' => (bool) $order->customer_edit_enabled,
+            'customer_edited_at' => $order->customer_edited_at?->toIso8601String(),
+            'edit_version' => app(\App\Services\CustomerOrderEditing::class)->version($order),
             'name' => $order->username_ar, 'product' => $order->bookType?->name_ar,
             'total' => $order->final_price_with_discount ?? $order->final_price,
         ];
@@ -136,7 +140,7 @@ class CustomerController extends Controller
             if (preg_match('#^https?://#', $path)) {
                 $storedPath = parse_url($path, PHP_URL_PATH);
                 if (! is_string($storedPath) || ! str_starts_with($storedPath, '/storage/user_images/')) {
-                    return ['url' => $path, 'name' => 'صورة الطلب'];
+                    return ['id' => $image->id, 'url' => $path, 'name' => 'صورة الطلب'];
                 }
                 $path = $storedPath;
             }
@@ -146,15 +150,16 @@ class CustomerController extends Controller
             }
 
             // Customer uploads live on the API host, independently of the storefront asset URL.
-            return ['url' => $request->getSchemeAndHttpHost().'/'.$path, 'name' => 'صورة الطلب'];
+            return ['id' => $image->id, 'url' => $request->getSchemeAndHttpHost().'/'.$path, 'name' => 'صورة الطلب'];
         })->filter()->values()->all();
         foreach (['customDecorationUpload', 'customGiftUpload'] as $relation) {
             if ($upload = $order->$relation) {
-                $images[] = ['url' => URL::temporarySignedRoute('api.custom-designs.preview', now()->addMinutes(10), ['upload' => $upload->id]), 'name' => $upload->original_name];
+                $images[] = ['id' => $upload->id, 'url' => URL::temporarySignedRoute('api.custom-designs.preview', now()->addMinutes(10), ['upload' => $upload->id]), 'name' => $upload->original_name];
             }
         }
 
-        return response()->json(['order' => array_merge($this->summary($order), ['details' => $details, 'images' => $images])]);
+        return response()->json(['order' => array_merge($this->summary($order), ['details' => $details, 'images' => $images,
+            'edit_data' => $order->customer_edit_enabled ? app(\App\Services\CustomerOrderEditing::class)->data($order) : null])]);
     }
 
     public function invoice(Request $request, $id)

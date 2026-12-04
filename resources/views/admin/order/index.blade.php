@@ -1117,7 +1117,12 @@
                         data: 'username',
                         name: 'username',
                         orderable: false,
-                        responsivePriority: 4
+                        responsivePriority: 4,
+                        render: function(data, type, row) {
+                            if (type !== 'display') return data;
+                            const name = $('<span>').text(data || '').html();
+                            return name + (row.customer_edited_at ? '<div class="badge badge-warning mt-1">عدّله العميل — راجع سجل التعديلات</div>' : '');
+                        }
                     },
                     {
                         data: 'order',

@@ -23,7 +23,6 @@ class OriginalImageUploadTest extends TestCase
     {
         parent::setUp();
         $this->createDesignTestSchema();
-        (require database_path('migrations/2024_12_05_091918_create_user_images_table.php'))->up();
         Storage::fake('public');
         Storage::fake('local');
     }

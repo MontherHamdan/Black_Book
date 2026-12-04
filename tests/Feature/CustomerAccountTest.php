@@ -45,11 +45,6 @@ class CustomerAccountTest extends TestCase
 
     public function test_order_images_use_the_api_host_instead_of_the_storefront_asset_host(): void
     {
-        Schema::create('user_images', function ($table) {
-            $table->id();
-            $table->string('image_path');
-            $table->timestamps();
-        });
         config(['app.asset_url' => 'https://blackbook-forgraduation.com']);
         (new \ReflectionProperty(app('url'), 'assetRoot'))->setValue(app('url'), 'https://blackbook-forgraduation.com');
         $created = $this->postJson('/api/v1/orders', $this->payload())->assertCreated();

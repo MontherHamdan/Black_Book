@@ -112,10 +112,6 @@ class OrderInternalNotesHighlightTest extends TestCase
             $table->unsignedBigInteger('plan_id')->nullable();
             $table->timestamps();
         });
-        Schema::create('user_images', function (Blueprint $table) {
-            $table->id();
-            $table->string('image_path')->nullable();
-        });
         Schema::create('users', function (Blueprint $table) {
             $table->id();
             $table->string('name');

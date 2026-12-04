@@ -665,6 +665,7 @@ class OrderWebController extends Controller
                 'status_created_diff' => $statusDiff,
 
                 'username' => $order->username_ar,
+                'customer_edited_at' => $order->customer_edited_at?->toIso8601String(),
                 'order' => $order->bookType?->name_ar ?? '',
                 'governorate' => $order->governorate,
                 'city' => $order->city?->name_ar ?? '',

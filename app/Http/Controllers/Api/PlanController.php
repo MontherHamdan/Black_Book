@@ -11,7 +11,8 @@ class PlanController extends Controller
 {
     public function index()
     {
-        $plans = Plan::all();
+        // Ladder order (2, 3–10, 11+ ...) so the storefront shows plans in the order they apply.
+        $plans = Plan::orderByRaw('min_orders is null')->orderBy('min_orders')->orderBy('id')->get();
         return response()->json(['success' => true, 'data' => $plans], 200);
     }
 

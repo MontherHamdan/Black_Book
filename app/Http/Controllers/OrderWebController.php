@@ -250,23 +250,15 @@ class OrderWebController extends Controller
         // =========================
         $groupWarning = null;
 
-        if ($order->discountCode && $order->discountCode->is_group && $order->discountCode->plan_id) {
-
-            // 1. كم عدد الطلبات الفعلي اللي استخدموا هاد الكود؟
-            $groupOrdersCount = $order->discountCode->orders()->notCanceled()->count();
-
-            // 2. شو الخطة المربوطة بكود الخصم؟
-            $appliedPlan = \App\Models\Plan::find($order->discountCode->plan_id);
-
-            if ($appliedPlan) {
-                // Group progress must never recalculate the saved order price.
-                if ($groupOrdersCount < (int) $appliedPlan->person_number) {
-                    $groupWarning = array_merge($order->pricingSummary(), [
-                        'applied_plan' => $appliedPlan->title ?? ('Plan ' . $appliedPlan->id),
-                        'current_count' => $groupOrdersCount,
-                        'required_count' => (int) $appliedPlan->person_number,
-                    ]);
-                }
+        if ($order->discountCode && $order->discountCode->is_group) {
+            // Group progress must never recalculate the saved order price.
+            $group = $this->groupStats($order->discountCode);
+            if ($group['incomplete']) {
+                $groupWarning = array_merge($order->pricingSummary(), [
+                    'applied_plan' => $order->discountCode->plan?->title ?? ($order->discountCode->code_name ?: $order->discountCode->discount_code),
+                    'current_count' => $group['count'],
+                    'required_count' => $group['required'],
+                ]);
             }
         }
         // =========================
@@ -385,6 +377,25 @@ class OrderWebController extends Controller
     /**
      * إعداد كونفيغ حالات الطلب (class + label) للاستخدام في جميع التبويبات.
      */
+    /**
+     * Where a group code stands: active orders, the current per-order discount, and whether it is
+     * still short of the first plan range that gives a discount. Never changes saved order prices.
+     */
+    private function groupStats(DiscountCode $code): array
+    {
+        $count = $code->orders()->notCanceled()->count();
+        $locked = (bool) $code->group_locked_at;
+        $required = \App\Models\Plan::firstDiscountThreshold($code->plan);
+
+        return [
+            'count' => $count,
+            'required' => $required,
+            'locked' => $locked,
+            'discount' => $code->effectiveDiscount($count)['value'],
+            'incomplete' => ! $locked && $required !== null && $count < $required,
+        ];
+    }
+
     private function statusConfig(): array
     {
         return [
@@ -589,7 +600,8 @@ class OrderWebController extends Controller
             ->orderBy($sortColumn, $sortDirection)
             ->paginate($perPage, ['*'], 'page', $page);
 
-        $formattedOrders = $orders->getCollection()->map(function ($order) use ($duplicatePhones, $duplicateNames) {
+        $groupStats = [];
+        $formattedOrders = $orders->getCollection()->map(function ($order) use ($duplicatePhones, $duplicateNames, &$groupStats) {
             // ⏱️ معالجة التاريخ بأمان
             try {
                 $createdAt = $order->created_at
@@ -614,26 +626,18 @@ class OrderWebController extends Controller
             if ($order->discountCode) {
                 $dc = $order->discountCode;
                 $isGroup = (bool) $dc->is_group;
-                $groupCount = null;
-                $requiredCount = null;
-                $incomplete = false;
-
-                if ($isGroup && $dc->plan_id) {
-                    $groupCount = $dc->orders()->notCanceled()->count();
-                    $plan = \App\Models\Plan::find($dc->plan_id);
-                    if ($plan) {
-                        $requiredCount = (int) $plan->person_number;
-                        $incomplete = $groupCount < $requiredCount;
-                    }
-                }
+                // One count per code per page, not one per row.
+                $group = $isGroup ? ($groupStats[$dc->id] ??= $this->groupStats($dc)) : null;
 
                 $discountInfo = array_merge($order->pricingSummary(), [
                     'code' => $dc->discount_code,
                     'name' => $dc->code_name,
                     'is_group' => $isGroup,
-                    'group_count' => $groupCount,
-                    'required_count' => $requiredCount,
-                    'incomplete' => $incomplete,
+                    'group_count' => $group['count'] ?? null,
+                    'required_count' => $group['required'] ?? null,
+                    'incomplete' => $group['incomplete'] ?? false,
+                    'group_discount' => $group['discount'] ?? null,
+                    'locked' => $group['locked'] ?? false,
                 ]);
             }
 

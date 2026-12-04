@@ -1259,10 +1259,14 @@
                                                                                                                                                                 <i class="fas fa-exclamation-triangle" style="font-size:0.6rem;"></i>
                                                                                                                                                             </span>`;
                             }
-                            return `<span class="badge-discount badge-group-ok" title="${label}">
-                                                                                                                                                                <i class="fas fa-users"></i> مجموعة
-                                                                                                                                                                <i class="fas fa-check" style="font-size:0.6rem;"></i>
-                                                                                                                                                            </span>`;
+                            // Always show how many orders the code has and the discount each one gets now.
+                            const groupDiscount = Number(data.group_discount ?? 0);
+                            const groupState = data.locked ? 'مثبتة' : 'مفتوحة';
+                            return `<span class="badge-discount badge-group-ok" title="${label} — ${groupState}">
+                                <i class="fas fa-users"></i> مجموعة
+                                <span style="font-size:0.65rem;opacity:0.85;">(${data.group_count ?? 0} طلب · خصم ${groupDiscount % 1 ? groupDiscount.toFixed(2) : groupDiscount} د)</span>
+                                <i class="fas ${data.locked ? 'fa-lock' : 'fa-check'}" style="font-size:0.6rem;"></i>
+                            </span>`;
                         }
                     },
                     {

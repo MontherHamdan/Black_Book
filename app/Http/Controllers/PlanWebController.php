@@ -2,7 +2,10 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\DiscountCode;
 use App\Models\Plan;
+use App\Services\GroupPricing;
+use App\Services\PlanRanges;
 use Illuminate\Http\Request;
 
 class PlanWebController extends Controller
@@ -17,7 +20,8 @@ class PlanWebController extends Controller
 
     public function index()
     {
-        $plans = Plan::orderByDesc('id')->get();
+        // Ladder order first; plans still without a range last.
+        $plans = Plan::orderByRaw('min_orders is null')->orderBy('min_orders')->orderByDesc('id')->get();
         return view('admin.plans.index', compact('plans'));
     }
 
@@ -26,9 +30,10 @@ class PlanWebController extends Controller
         return view('admin.plans.create');
     }
 
-    public function store(Request $request)
+    public function store(Request $request, GroupPricing $pricing)
     {
-        Plan::create($this->validated($request));
+        $fields = $this->fields($request);
+        $pricing->changeLadder(fn () => Plan::create($this->withRange($fields, $request)));
 
         return redirect()->route('plans.index')->with('success', 'Plan created successfully.');
     }
@@ -38,36 +43,43 @@ class PlanWebController extends Controller
         return view('admin.plans.edit', compact('plan'));
     }
 
-    public function update(Request $request, Plan $plan)
+    public function update(Request $request, Plan $plan, GroupPricing $pricing)
     {
-        $data = $this->validated($request);
-        \Illuminate\Support\Facades\DB::transaction(function () use ($plan, $data) {
-            $codes = \App\Models\DiscountCode::where('plan_id', $plan->id)->orderBy('id')->lockForUpdate()->get();
-            $plan->update($data);
-            foreach ($codes as $code) app(\App\Services\GroupPricing::class)->reprice($code);
-        }, 3);
+        $fields = $this->fields($request);
+        $pricing->changeLadder(fn () => $plan->update($this->withRange($fields, $request, $plan)));
 
         return redirect()->route('plans.index')->with('success', 'Plan updated successfully.');
     }
 
-    public function destroy(Plan $plan)
+    public function destroy(Plan $plan, GroupPricing $pricing)
     {
-        abort_if(\App\Models\DiscountCode::where('plan_id', $plan->id)->exists(), 422, 'الخطة مستخدمة بأكواد خصم ولا يمكن حذفها.');
-        $plan->delete();
+        abort_if(DiscountCode::where('plan_id', $plan->id)->exists(), 422, 'الخطة مستخدمة بأكواد خصم ولا يمكن حذفها.');
+        $pricing->changeLadder(fn () => $plan->delete());
+
         return redirect()->route('plans.index')->with('success', 'Plan deleted successfully.');
     }
-    private function validated(Request $request): array
+
+    private function fields(Request $request): array
     {
         $data = $request->validate([
             'title' => 'required|string|max:255', 'book_price' => 'required|numeric|min:0',
             'features' => 'nullable|array', 'features.*' => 'nullable|string|max:255',
-            'tiers' => 'required|array|min:1|max:50',
         ]);
-        $data['tiers'] = \App\Services\PlanTiers::validate($data['tiers']);
         $data['features'] = array_values(array_filter($data['features'] ?? []));
-        // Keep legacy API consumers compatible; tier-aware clients show the complete table.
-        $data['discount_price'] = max(array_column($data['tiers'], 'discount'));
-        $data['person_number'] = (string) $data['tiers'][0]['min_orders'];
+
         return $data;
+    }
+
+    // Runs inside GroupPricing::changeLadder so the overlap check sees the locked, current ladder.
+    private function withRange(array $fields, Request $request, ?Plan $plan = null): array
+    {
+        $range = PlanRanges::validate($request->only(['min_orders', 'max_orders', 'discount_price']), $plan?->id);
+
+        return $fields + $range + [
+            // Kept for older API consumers that read person_number.
+            'person_number' => (string) $range['min_orders'],
+            // The old list of ranges inside one plan is replaced by the plan's own range.
+            'tiers' => null,
+        ];
     }
 }

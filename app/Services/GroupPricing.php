@@ -4,14 +4,30 @@ namespace App\Services;
 
 use App\Models\DiscountCode;
 use App\Models\Order;
+use App\Models\Plan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class GroupPricing
 {
+    // Ladder-priced groups reprice as members change and must be closed before shipping. Until any
+    // plan has a range, open groups keep their plan's flat discount, as they did before ranges.
     public function managed(?DiscountCode $code): bool
     {
-        return $code && $code->is_group && ($code->group_locked_at || $code->plan?->tiers);
+        return $code && $code->is_group && ($code->group_locked_at || Plan::hasRanges());
+    }
+
+    /**
+     * Applies a plan change and reprices every open group in one transaction. Locks group codes
+     * before plans: the same order checkout uses, so the two cannot deadlock.
+     */
+    public function changeLadder(callable $change): void
+    {
+        DB::transaction(function () use ($change) {
+            $codes = DiscountCode::where('is_group', true)->whereNull('group_locked_at')->orderBy('id')->lockForUpdate()->get();
+            $change();
+            foreach ($codes as $code) $this->reprice($code);
+        }, 3);
     }
 
     public function assertOpen(DiscountCode $code): void
@@ -33,10 +49,9 @@ class GroupPricing
     public function reprice(DiscountCode $code): void
     {
         if (! $this->managed($code) || $code->group_locked_at) return;
-        // A locking read avoids using an older MySQL repeatable-read snapshot.
-        $code->setRelation('plan', \App\Models\Plan::whereKey($code->plan_id)->lockForUpdate()->firstOrFail());
+        // Locking reads avoid using an older MySQL repeatable-read snapshot.
         $orders = $code->orders()->notCanceled()->orderBy('id')->lockForUpdate()->get();
-        $discount = $code->plan->discountForCount($orders->count());
+        $discount = Plan::groupDiscountFor($orders->count(), $code->plan);
         $changes = [];
         foreach ($orders as $order) {
             $total = round(max(0, (float) $order->final_price - $discount), 2);
@@ -71,7 +86,7 @@ class GroupPricing
 
     public function revision(DiscountCode $code): string
     {
-        return hash('sha256', json_encode([$code->plan?->tiers, $code->group_locked_at,
+        return hash('sha256', json_encode([Plan::ladderTiers(), $code->plan?->discount_price, $code->group_locked_at,
             $code->orders()->notCanceled()->orderBy('id')->get(['id', 'final_price', 'final_price_with_discount', 'status'])->toArray()]));
     }
 

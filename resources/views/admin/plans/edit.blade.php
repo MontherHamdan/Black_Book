@@ -31,7 +31,7 @@
                                 value="{{ old('book_price', $plan->book_price) }}" step="0.01" min="0" required>
                         </div>
                     </div>
-                    @include('admin.plans.tiers')
+                    @include('admin.plans.range')
 
                     <!-- Dynamic Features -->
                     <div class="mb-3">

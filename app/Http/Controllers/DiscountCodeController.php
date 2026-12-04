@@ -188,8 +188,12 @@ class DiscountCodeController extends Controller
         \Illuminate\Support\Facades\DB::transaction(function () use ($discountCode, $data) {
             $locked = DiscountCode::lockForUpdate()->findOrFail($discountCode->id);
             if ($locked->orders()->withTrashed()->exists() && ($locked->is_group || $data['is_group'])) {
-                abort_if((bool) $data['is_group'] !== $locked->is_group || (int) ($data['plan_id'] ?? 0) !== (int) $locked->plan_id,
-                    422, 'لا يمكن تغيير خطة أو نوع كود له طلبات. عدّل شرائح الخطة أو أنشئ كوداً جديداً.');
+                $switchesType = (bool) $data['is_group'] !== $locked->is_group;
+                // Once plans have ranges, a group code's plan is only shown to customers, so it may change.
+                // Before that, the code's plan still sets its flat discount.
+                $changesPricingPlan = (int) ($data['plan_id'] ?? 0) !== (int) $locked->plan_id && ! \App\Models\Plan::hasRanges();
+                abort_if($switchesType || $changesPricingPlan, 422,
+                    'لا يمكن تحويل كود له طلبات بين فردي وجماعي، ولا تغيير خطته قبل تحديد مدى الخطط. أنشئ كوداً جديداً.');
             }
             $locked->update($data);
             app(\App\Services\GroupPricing::class)->reprice($locked);

@@ -73,12 +73,12 @@
                                     @if(isset($plans))
                                         @foreach($plans as $plan)
                                             <option value="{{ $plan->id }}" {{ old('plan_id') == $plan->id ? 'selected' : '' }}>
-                                                {{ $plan->title }} (Target: {{ $plan->person_number }} | Discount:
-                                                {{ $plan->discount_price }} JOD)
+                                                {{ $plan->title }} ({{ $plan->rangeLabel() }} — {{ $plan->discount_price }} JOD)
                                             </option>
                                         @endforeach
                                     @endif
                                 </select>
+                                <div class="form-text">الخطة تظهر للعميل فقط. الخصم الفعلي يتغير تلقائياً حسب عدد طلبات الكود ومدى كل خطة في صفحة الخطط.</div>
                             </div>
                         </div>
 

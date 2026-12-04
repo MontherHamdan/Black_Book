@@ -33,6 +33,8 @@ class DiscountCodeController extends Controller
         if ($discount->is_group) app(\App\Services\GroupPricing::class)->assertOpen($discount);
         $count = $discount->is_group ? $discount->orders()->notCanceled()->count() : null;
         $effectiveDiscount = $discount->effectiveDiscount($count === null ? null : $count + 1);
+        // Open ladder-priced groups change price as members join; the code's own plan is only shown to the customer.
+        $provisional = app(\App\Services\GroupPricing::class)->managed($discount);
 
         return response()->json([
             'success' => true,
@@ -43,8 +45,11 @@ class DiscountCodeController extends Controller
             'discount_type' => $effectiveDiscount['type'],
             'code_name' => $discount->code_name,
             'group_order_count' => $count,
-            'group_price_provisional' => $discount->is_group && (bool) $discount->plan?->tiers,
-            'tiers' => $discount->is_group ? $discount->plan?->tiers : null,
+            'group_price_provisional' => $provisional,
+            'tiers' => $provisional ? \App\Models\Plan::ladderTiers() : null,
+            'plan' => $discount->is_group && $discount->plan ? $discount->plan->only([
+                'id', 'title', 'features', 'book_price', 'min_orders', 'max_orders', 'discount_price',
+            ]) : null,
             'is_group' => (bool) $discount->is_group,
             'user_phone_number' => $discount->user_phone_number,
             'delivery_number_two' => $discount->delivery_number_two,

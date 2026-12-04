@@ -7,7 +7,7 @@ use App\Models\Order;
 use App\Models\Plan;
 use App\Models\User;
 use App\Services\GroupPricing;
-use App\Services\PlanTiers;
+use App\Services\PlanRanges;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -19,6 +19,9 @@ use Tests\TestCase;
 class GroupPricingTiersTest extends TestCase
 {
     use CustomDesignTestSchema;
+
+    private Plan $small;
+    private Plan $large;
 
     protected function setUp(): void
     {
@@ -34,6 +37,8 @@ class GroupPricingTiersTest extends TestCase
             $table->decimal('discount_value', 10, 2)->nullable();
             $table->string('discount_type')->nullable();
             $table->string('code_name')->nullable();
+            $table->string('user_phone_number')->nullable();
+            $table->string('delivery_number_two')->nullable();
             foreach (['university_id', 'governorate_id', 'city_id', 'area_id'] as $field) $table->unsignedBigInteger($field)->nullable();
             $table->timestamps();
         });
@@ -42,18 +47,15 @@ class GroupPricingTiersTest extends TestCase
             $table->string('logestechs_order_id')->nullable();
         });
         (require database_path('migrations/2026_12_04_180000_add_group_pricing_tiers.php'))->up();
-    }
-
-    private function tiers(): array
-    {
-        return [['min_orders' => 5, 'max_orders' => 10, 'discount' => 2],
-            ['min_orders' => 11, 'max_orders' => null, 'discount' => 3]];
+        (require database_path('migrations/2026_12_05_090000_give_each_group_plan_its_own_range.php'))->up();
+        // The ladder: each range is its own plan. Fewer than 5 orders = no discount.
+        $this->small = Plan::create(['title' => 'Five to ten', 'discount_price' => 2, 'book_price' => 20, 'min_orders' => 5, 'max_orders' => 10]);
+        $this->large = Plan::create(['title' => 'Eleven plus', 'discount_price' => 3, 'book_price' => 20, 'min_orders' => 11]);
     }
 
     private function code(string $name = 'GROUP', ?Plan $plan = null): DiscountCode
     {
-        $plan ??= Plan::create(['title' => 'Graduates', 'discount_price' => 3, 'book_price' => 20, 'tiers' => $this->tiers()]);
-        return DiscountCode::create(['discount_code' => $name, 'is_group' => true, 'plan_id' => $plan->id]);
+        return DiscountCode::create(['discount_code' => $name, 'is_group' => true, 'plan_id' => ($plan ?? $this->small)->id]);
     }
 
     private function order(DiscountCode $code, array $data = []): Order
@@ -62,25 +64,63 @@ class GroupPricingTiersTest extends TestCase
             'final_price' => 20, 'final_price_with_discount' => 20, 'customer_edit_enabled' => true], $data));
     }
 
+    private function prices(DiscountCode $code): array
+    {
+        return $code->orders()->notCanceled()->pluck('final_price_with_discount')->map(fn ($p) => (float) $p)->unique()->values()->all();
+    }
+
+    private function actAsAdmin(): void
+    {
+        $this->actingAs((new User)->forceFill(['id' => 1, 'role' => 'admin', 'is_admin' => true]));
+    }
+
     public function test_crossing_ten_reprices_every_member_and_each_code_has_its_own_count(): void
     {
         $a = $this->code();
-        $b = $this->code('OTHER', $a->plan);
+        $b = $this->code('OTHER');
         $other = $this->order($b);
         for ($i = 0; $i < 10; $i++) $this->order($a);
-        $this->assertEquals([18], $a->orders()->pluck('final_price_with_discount')->unique()->values()->all());
+        $this->assertEquals([18], $this->prices($a));
         $last = $this->order($a);
-        $this->assertEquals([17], $a->orders()->pluck('final_price_with_discount')->unique()->values()->all());
+        $this->assertEquals([17], $this->prices($a));
         $this->assertEquals(20, $other->fresh()->final_price_with_discount);
         $last->update(['status' => 'Canceled']);
-        $this->assertEquals([18], $a->orders()->notCanceled()->pluck('final_price_with_discount')->unique()->values()->all());
+        $this->assertEquals([18], $this->prices($a));
         $last->update(['status' => 'new_order']);
-        $this->assertEquals([17], $a->orders()->pluck('final_price_with_discount')->unique()->values()->all());
+        $this->assertEquals([17], $this->prices($a));
         $last->delete();
-        $this->assertEquals([18], $a->orders()->notCanceled()->pluck('final_price_with_discount')->unique()->values()->all());
+        $this->assertEquals([18], $this->prices($a));
         $last->restore();
-        $this->assertEquals([17], $a->orders()->pluck('final_price_with_discount')->unique()->values()->all());
+        $this->assertEquals([17], $this->prices($a));
         $this->assertGreaterThan(0, DB::table('group_pricing_events')->where('discount_code_id', $a->id)->count());
+    }
+
+    public function test_the_plan_picked_on_a_code_is_display_only_and_does_not_change_prices(): void
+    {
+        foreach (['governorates', 'cities', 'areas'] as $table) Schema::create($table, fn (Blueprint $t) => $t->id());
+        $shownSmall = $this->code('SMALL', $this->small);
+        $shownLarge = $this->code('LARGE', $this->large);
+        foreach ([$shownSmall, $shownLarge] as $code) for ($i = 0; $i < 5; $i++) $this->order($code);
+        $this->assertEquals([18], $this->prices($shownSmall));
+        $this->assertEquals([18], $this->prices($shownLarge));
+        $this->getJson('/api/v1/discount_codes/check?code=LARGE')->assertOk()
+            ->assertJsonPath('plan.title', 'Eleven plus')->assertJsonPath('discount_value', 2)
+            ->assertJsonPath('tiers.0.min_orders', 5)->assertJsonPath('tiers.1.max_orders', null);
+    }
+
+    public function test_admin_can_change_the_display_plan_of_a_group_code_with_orders_without_repricing(): void
+    {
+        $code = $this->code();
+        for ($i = 0; $i < 5; $i++) $this->order($code);
+        $this->actAsAdmin();
+        $form = ['code_name' => 'Group', 'discount_code' => 'GROUP', 'is_group' => '1', 'plan_id' => $this->large->id,
+            'user_phone_number' => '0790000000', 'delivery_target' => 'university', 'university_id' => 1];
+        $this->put(route('discount-codes.update', $code), $form)->assertRedirect(route('discount-codes.index'));
+        $this->assertSame($this->large->id, (int) $code->fresh()->plan_id);
+        $this->assertEquals([18], $this->prices($code));
+        $this->put(route('discount-codes.update', $code), ['is_group' => '0', 'discount_value' => 5, 'discount_type' => 'byJd'] + $form)
+            ->assertStatus(422);
+        $this->assertTrue((bool) $code->fresh()->is_group);
     }
 
     public function test_discounts_use_saved_bases_include_edits_and_never_make_prices_negative(): void
@@ -105,11 +145,11 @@ class GroupPricingTiersTest extends TestCase
         $this->assertNotNull($code->fresh()->group_locked_at);
         $this->assertFalse($code->orders()->first()->customer_edit_enabled);
         $code->orders()->first()->update(['status' => 'Canceled']);
-        $this->assertEquals([18], $code->orders()->pluck('final_price_with_discount')->unique()->values()->all());
-        $code->plan->update(['tiers' => [['min_orders' => 1, 'max_orders' => null, 'discount' => 10]]]);
+        $this->assertEquals([18], $this->prices($code));
+        $this->small->update(['discount_price' => 10]);
         $pricing->reprice($code->fresh());
         $this->assertEquals(2, $code->fresh()->effectiveDiscount()['value']);
-        $this->assertEquals([18], $code->orders()->pluck('final_price_with_discount')->unique()->values()->all());
+        $this->assertEquals([18], $this->prices($code));
         $this->expectException(ValidationException::class);
         $this->order($code);
     }
@@ -160,32 +200,51 @@ class GroupPricingTiersTest extends TestCase
         $this->getJson('/api/v1/discount_codes/check?code=GROUP')->assertUnprocessable();
     }
 
-    public function test_tiers_reject_overlaps_gaps_descending_discounts_and_finite_last_range(): void
+    public function test_plan_ranges_reject_overlaps_and_inverted_ranges_but_allow_gaps(): void
     {
-        $this->assertEquals($this->tiers(), PlanTiers::validate($this->tiers()));
+        $this->assertEquals(['min_orders' => 1, 'max_orders' => 3, 'discount_price' => 0.5],
+            PlanRanges::validate(['min_orders' => 1, 'max_orders' => 3, 'discount_price' => 0.5]));
+        $this->assertSame(5, PlanRanges::validate(['min_orders' => 5, 'max_orders' => 10, 'discount_price' => 4], $this->small->id)['min_orders']);
         foreach ([
-            [['min_orders' => 5, 'max_orders' => 10, 'discount' => 2], ['min_orders' => 10, 'max_orders' => null, 'discount' => 3]],
-            [['min_orders' => 5, 'max_orders' => 10, 'discount' => 2], ['min_orders' => 12, 'max_orders' => null, 'discount' => 3]],
-            [['min_orders' => 5, 'max_orders' => 10, 'discount' => 3], ['min_orders' => 11, 'max_orders' => null, 'discount' => 2]],
-            [['min_orders' => 5, 'max_orders' => 10, 'discount' => 2]],
-        ] as $tiers) {
-            try { PlanTiers::validate($tiers); $this->fail('Expected invalid tiers'); }
-            catch (ValidationException $e) { $this->assertArrayHasKey('tiers', $e->errors()); }
+            ['min_orders' => 4, 'max_orders' => 5, 'discount_price' => 1],
+            ['min_orders' => 12, 'max_orders' => null, 'discount_price' => 1],
+            ['min_orders' => 1, 'max_orders' => null, 'discount_price' => 1],
+            ['min_orders' => 3, 'max_orders' => 2, 'discount_price' => 1],
+            ['min_orders' => null, 'max_orders' => 2, 'discount_price' => 1],
+        ] as $range) {
+            try { PlanRanges::validate($range); $this->fail('Expected invalid range '.json_encode($range)); }
+            catch (ValidationException $e) { $this->assertNotEmpty($e->errors()); }
         }
     }
 
     public function test_admin_plan_changes_reprice_only_open_codes_and_designer_cannot_close(): void
     {
-        $a = $this->code(); $b = $this->code('LOCKED', $a->plan);
+        $a = $this->code(); $b = $this->code('LOCKED');
         $open = $this->order($a); $frozen = $this->order($b);
         app(GroupPricing::class)->close($b);
-        $admin = (new User)->forceFill(['id' => 1, 'role' => 'admin', 'is_admin' => true]);
-        $this->actingAs($admin)->put(route('plans.update', $a->plan), ['title' => 'Updated', 'book_price' => 20,
-            'tiers' => [['min_orders' => 1, 'max_orders' => null, 'discount' => 4]]])->assertRedirect();
+        $this->actAsAdmin();
+        $this->put(route('plans.update', $this->small), ['title' => 'Updated', 'book_price' => 20,
+            'min_orders' => 1, 'max_orders' => 10, 'discount_price' => 4])->assertRedirect(route('plans.index'));
         $this->assertEquals(16, $open->fresh()->final_price_with_discount);
         $this->assertEquals(20, $frozen->fresh()->final_price_with_discount);
+        $this->assertSame('1', $this->small->fresh()->person_number);
         $designer = (new User)->forceFill(['id' => 2, 'role' => 'designer', 'is_admin' => false]);
         $this->actingAs($designer)->post(route('discount-codes.close-group', $a), ['revision' => app(GroupPricing::class)->revision($a->fresh())])->assertForbidden();
+    }
+
+    public function test_creating_or_deleting_a_plan_reprices_open_groups_and_overlaps_are_refused(): void
+    {
+        $code = $this->code();
+        $order = $this->order($code);
+        $this->actAsAdmin();
+        $this->post(route('plans.store'), ['title' => 'Pair', 'book_price' => 20, 'min_orders' => 1, 'max_orders' => 4, 'discount_price' => 1])
+            ->assertRedirect(route('plans.index'));
+        $this->assertEquals(19, $order->fresh()->final_price_with_discount);
+        $this->post(route('plans.store'), ['title' => 'Clash', 'book_price' => 20, 'min_orders' => 4, 'discount_price' => 9])
+            ->assertSessionHasErrors('min_orders');
+        $this->assertSame(3, Plan::count());
+        $this->delete(route('plans.destroy', Plan::where('title', 'Pair')->first()))->assertRedirect(route('plans.index'));
+        $this->assertEquals(20, $order->fresh()->final_price_with_discount);
     }
 
     public function test_checkout_at_boundary_uses_projected_price_and_retries_do_not_add_members(): void
@@ -206,17 +265,19 @@ class GroupPricingTiersTest extends TestCase
         $payload['final_price_with_discount'] = 17;
         $created = $this->postJson('/api/v1/orders', $payload)->assertCreated()
             ->assertJsonPath('pricing.final_price_with_discount', 17)
-            ->assertJsonPath('group_pricing.locked', false)->assertJsonPath('group_pricing.order_count', 11);
-        $this->assertEquals([17], $code->orders()->pluck('final_price_with_discount')->unique()->values()->all());
+            ->assertJsonPath('group_pricing.locked', false)->assertJsonPath('group_pricing.order_count', 11)
+            ->assertJsonPath('group_pricing.plan_title', 'Five to ten')->assertJsonPath('group_pricing.tiers.1.min_orders', 11);
+        $this->assertEquals([17], $this->prices($code));
         app(GroupPricing::class)->close($code);
         $this->postJson('/api/v1/orders', $payload)->assertCreated()->assertJsonPath('order.id', $created->json('order.id'));
         $this->assertSame(11, $code->orders()->count());
     }
 
-    public function test_migration_preserves_old_prices_and_locks_existing_groups(): void
+    public function test_previous_migration_preserves_old_prices_and_locks_existing_groups(): void
     {
         $migration = require database_path('migrations/2026_12_04_180000_add_group_pricing_tiers.php');
         $migration->down();
+        Plan::query()->delete(); // Before ranges existed.
         $plan = Plan::create(['title' => 'Legacy', 'discount_price' => 7, 'book_price' => 20]);
         $code = DiscountCode::create(['discount_code' => 'OLD', 'is_group' => true, 'plan_id' => $plan->id]);
         $order = $this->order($code, ['final_price_with_discount' => 18]);
@@ -228,12 +289,30 @@ class GroupPricingTiersTest extends TestCase
         $this->assertEquals([['min_orders' => 1, 'max_orders' => null, 'discount' => 7]], $plan->fresh()->tiers);
     }
 
+    public function test_range_migration_freezes_closed_groups_at_their_current_discount_and_leaves_plans_unranged(): void
+    {
+        $migration = require database_path('migrations/2026_12_05_090000_give_each_group_plan_its_own_range.php');
+        $migration->down();
+        $flat = DB::table('plans')->insertGetId(['title' => 'Flat', 'discount_price' => 3, 'book_price' => 20]);
+        $tiered = DB::table('plans')->insertGetId(['title' => 'Tiered', 'discount_price' => 5, 'book_price' => 20,
+            'tiers' => json_encode([['min_orders' => 2, 'max_orders' => 3, 'discount' => 1], ['min_orders' => 4, 'max_orders' => null, 'discount' => 5]])]);
+        $closed = fn (string $name, int $plan, int $count) => DB::table('discount_codes')->insertGetId(['discount_code' => $name, 'is_group' => true,
+            'plan_id' => $plan, 'group_locked_at' => now(), 'locked_order_count' => $count]);
+        $a = $closed('A', $flat, 7); $b = $closed('B', $tiered, 3); $c = $closed('C', $tiered, 1);
+        $open = DB::table('discount_codes')->insertGetId(['discount_code' => 'OPEN', 'is_group' => true, 'plan_id' => $flat]);
+        $migration->up();
+        $this->assertEquals([3.0, 1.0, 0.0], DB::table('discount_codes')->whereIn('id', [$a, $b, $c])->orderBy('id')->pluck('locked_discount')->map(fn ($v) => (float) $v)->all());
+        $this->assertNull(DB::table('discount_codes')->find($open)->locked_discount);
+        $this->assertNull(Plan::find($flat)->min_orders);
+        $this->assertEquals(3, DiscountCode::find($a)->effectiveDiscount()['value']);
+    }
+
     public function test_admin_review_renders_and_freezes_group_using_its_review_revision(): void
     {
         $code = $this->code(); $this->order($code);
-        $this->actingAs((new User)->forceFill(['id' => 1, 'role' => 'admin', 'is_admin' => true]));
+        $this->actAsAdmin();
         $this->get(route('discount-codes.group', $code))->assertOk()->assertSee('اعتماد المجموعة وتثبيت الأسعار');
-        $this->get(route('plans.edit', $code->plan))->assertOk()->assertSee('tiers[0][min_orders]', false);
+        $this->get(route('plans.edit', $this->small))->assertOk()->assertSee('name="min_orders"', false)->assertSee('name="discount_price"', false);
         $this->post(route('discount-codes.close-group', $code), ['revision' => app(GroupPricing::class)->revision($code)])->assertRedirect();
         $this->assertNotNull($code->fresh()->group_locked_at);
     }
@@ -242,13 +321,13 @@ class GroupPricingTiersTest extends TestCase
     {
         $code = $this->code();
         for ($i = 0; $i < 5; $i++) $last = $this->order($code);
-        $this->actingAs((new User)->forceFill(['id' => 1, 'role' => 'admin', 'is_admin' => true]));
+        $this->actAsAdmin();
         $this->postJson(route('orders.bulkUpdateStatus'), ['order_ids' => [$last->id], 'status' => 'Canceled'])->assertOk();
-        $this->assertEquals([20], $code->orders()->notCanceled()->pluck('final_price_with_discount')->unique()->values()->all());
+        $this->assertEquals([20], $this->prices($code));
         $last->refresh()->update(['status' => 'new_order']);
         $last->delete();
         $this->postJson(route('orders.bulkRestore'), ['order_ids' => [$last->id]])->assertOk();
-        $this->assertEquals([18], $code->orders()->pluck('final_price_with_discount')->unique()->values()->all());
+        $this->assertEquals([18], $this->prices($code));
         $last->refresh()->delete();
         app(GroupPricing::class)->close($code);
         $this->postJson(route('orders.bulkRestore'), ['order_ids' => [$last->id]])->assertUnprocessable();

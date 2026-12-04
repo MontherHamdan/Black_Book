@@ -53,6 +53,10 @@ class OrderDiscountPricingTest extends TestCase
             $table->timestamp('designer_done_at')->nullable();
             $table->decimal('designer_commission', 10, 2)->nullable();
         });
+        // Real schema: group locking columns and per-plan ranges. No plan below has a range, so these
+        // cases cover the transition rule: group codes keep their own plan's flat discount.
+        (require database_path('migrations/2026_12_04_180000_add_group_pricing_tiers.php'))->up();
+        (require database_path('migrations/2026_12_05_090000_give_each_group_plan_its_own_range.php'))->up();
         foreach (['governorates', 'cities', 'areas'] as $name) {
             Schema::create($name, function (Blueprint $table) {
                 $table->id();

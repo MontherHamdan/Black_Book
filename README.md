@@ -100,14 +100,16 @@ Validation: `php artisan test --filter=CustomerAccountTest` and
 `node --test tests/JavaScript/invoice-download.test.cjs`. The React project also
 supports `node --test src/lib/*.test.js` and `npm run build`.
 
-## Group discount tiers
+## Group discount plans
 
-Each plan has contiguous `tiers` with `min_orders`, inclusive `max_orders` (null for the last range), and a fixed JOD `discount` per order. Below the first range the discount is zero. Each group code counts its own non-deleted, non-canceled orders, including repeat orders by the same customer.
+Each plan in **Plans** covers one range of active orders on a group code: `min_orders`, inclusive `max_orders` (empty = "and more") and `discount_price`, a fixed JOD discount per order. Ranges of different plans must not overlap; a count outside every range gets no discount. Example ladder: 2 → 1 JD, 3–10 → 3 JD, 11+ → 5 JD.
 
-Open group orders are repriced transactionally from their saved `final_price`, never from current catalog prices. Joining, cancellation, deletion, restoration, order edits, and admin plan edits update applicable open orders. Coupon checking quotes the prospective count including the joining order; checkout revalidates it under the code lock. Stale quotes and stale admin reviews must be reviewed again.
+A group code still selects a plan, but only to show it to the customer. Its discount always comes from the plan whose range contains the code's current count of non-deleted, non-canceled orders (repeat orders by the same customer count). Until at least one plan has a range, group codes keep their own plan's flat discount and do not reprice (the behaviour before ranges).
+
+Open group orders are repriced transactionally from their saved `final_price`, never from current catalog prices. Joining, cancellation, deletion, restoration, order edits, and creating, editing or deleting a plan update every open group. Coupon checking quotes the prospective count including the joining order; checkout revalidates it under the code lock. Stale quotes and stale admin reviews must be reviewed again.
 
 In **Discount Codes → Review group**, an admin or supervisor reviews member totals and permanently closes the code. Closing snapshots the count and discount, disables customer edits, and prevents new orders using that code. Shipments require a closed group. Subsequent cancellations do not reprice remaining orders. There is no reopening or automatic payment refund/collection; close the group before collecting payment. A new group requires a new code.
 
-Deploy backend first and run `php artisan migrate --force`, then `php artisan view:cache` and `php artisan queue:restart`. The existing main deployment workflow already runs these commands. Migration `2026_12_04_180000_add_group_pricing_tiers.php` preserves historical order prices, closes existing group codes, and converts existing plans to a single unbounded tier preserving their previous fixed discount. Configure additional tiers in **Plans → Edit** before issuing new group codes. Deploy the frontend after backend migration.
+Deploy backend first and run `php artisan migrate --force`, then `php artisan view:cache` and `php artisan queue:restart` (the main deployment workflow runs these). Migration `2026_12_05_090000_give_each_group_plan_its_own_range.php` adds the range columns without giving existing plans a range, and stores the current discount of every closed group in `locked_discount` so closed groups never change. Right after deploying, edit each plan in **Plans → Edit** to set its range and discount, before issuing new group codes; while you add them one by one, open groups reprice at each save. Then deploy the frontend; it also reads the older per-plan `tiers` responses, so either order works.
 
 Focused validation: `php artisan test --compact --filter='GroupPricingTiersTest|OrderDiscountPricingTest|CustomerOrderEditingTest|CustomerAccountTest'`.

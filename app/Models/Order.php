@@ -190,10 +190,11 @@ class Order extends Model
         $code = $this->discountCode;
         if (! app(\App\Services\GroupPricing::class)->managed($code)) return null;
         return ['code_name' => $code->code_name ?: $code->discount_code,
+            'plan_title' => $code->plan?->title,
             'locked' => (bool) $code->group_locked_at,
             'order_count' => $code->locked_order_count ?? $code->orders()->notCanceled()->count(),
             'discount' => $this->pricingSummary()['discount_amount'],
-            'tiers' => $code->group_locked_at ? null : $code->plan?->tiers];
+            'tiers' => $code->group_locked_at ? null : Plan::ladderTiers()];
     }
 
     public function pricingSummary(): array

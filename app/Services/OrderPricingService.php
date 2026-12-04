@@ -122,10 +122,8 @@ class OrderPricingService
 
         $query = DiscountCode::query();
         $locking = \Illuminate\Support\Facades\DB::transactionLevel() > 0;
+        // Lock the code first; Plan::ladder() then share-locks the plans (same order as plan edits).
         $discountCode = ($locking ? $query->lockForUpdate() : $query)->find($discountCodeId);
-        if ($discountCode?->plan_id && $locking) {
-            $discountCode->setRelation('plan', \App\Models\Plan::whereKey($discountCode->plan_id)->lockForUpdate()->first());
-        }
 
         if (! $discountCode) {
             Log::warning('[Pricing] Discount code not found', ['discount_code_id' => $discountCodeId]);

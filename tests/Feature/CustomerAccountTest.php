@@ -43,6 +43,30 @@ class CustomerAccountTest extends TestCase
         $this->withHeader('Authorization', $token ? 'Bearer '.$token : '');
     }
 
+    public function test_order_images_use_the_api_host_instead_of_the_storefront_asset_host(): void
+    {
+        Schema::create('user_images', function ($table) {
+            $table->id();
+            $table->string('image_path');
+            $table->timestamps();
+        });
+        config(['app.asset_url' => 'https://blackbook-forgraduation.com']);
+        (new \ReflectionProperty(app('url'), 'assetRoot'))->setValue(app('url'), 'https://blackbook-forgraduation.com');
+        $created = $this->postJson('/api/v1/orders', $this->payload())->assertCreated();
+        $paths = ['one.png', 'user_images/two.png', '/storage/user_images/three.png',
+            'https://blackbook-forgraduation.com/storage/user_images/four.png',
+            'https://admin.blackbook-forgraduation.com/storage/user_images/five.png'];
+        $imageIds = array_map(fn ($path) => \App\Models\UserImage::create(['image_path' => $path])->id, $paths);
+        $order = Order::findOrFail($created->json('order.id'));
+        $order->update(['back_image_ids' => $imageIds]);
+        $this->token($created->json('customer_token'));
+        $result = $this->getJson('https://admin.blackbook-forgraduation.com/api/v1/customer/orders/'.$order->id)
+            ->assertOk()->assertJsonCount(5, 'order.images');
+        foreach (['one', 'two', 'three', 'four', 'five'] as $index => $name) {
+            $result->assertJsonPath('order.images.'.$index.'.url', 'https://admin.blackbook-forgraduation.com/storage/user_images/'.$name.'.png');
+        }
+    }
+
     public function test_first_checkout_creates_customer_and_logs_in_without_duplicate_orders(): void
     {
         $response = $this->postJson('/api/v1/orders', $this->payload())->assertCreated();

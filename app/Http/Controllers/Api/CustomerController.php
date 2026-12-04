@@ -98,7 +98,7 @@ class CustomerController extends Controller
         return response()->json($orders);
     }
 
-    public function show($id)
+    public function show(Request $request, $id)
     {
         $order = $this->customer()->orders()->with([
             'bookType', 'bookColor', 'bookDesign', 'bookDecoration', 'discountCode',
@@ -128,20 +128,25 @@ class CustomerController extends Controller
             [$order->front_image_id, $order->transparent_printing_id],
             $ids($order->back_image_ids), $ids($order->additional_image_id), $ids($order->custom_design_image_id)
         ));
-        $images = empty($imageIds) ? [] : UserImage::whereIn('id', $imageIds)->get()->map(function ($image) {
+        $images = empty($imageIds) ? [] : UserImage::whereIn('id', $imageIds)->get()->map(function ($image) use ($request) {
             $path = $image->image_path;
             if (! $path) {
                 return null;
             }
             if (preg_match('#^https?://#', $path)) {
-                return ['url' => $path, 'name' => 'صورة الطلب'];
+                $storedPath = parse_url($path, PHP_URL_PATH);
+                if (! is_string($storedPath) || ! str_starts_with($storedPath, '/storage/user_images/')) {
+                    return ['url' => $path, 'name' => 'صورة الطلب'];
+                }
+                $path = $storedPath;
             }
             $path = ltrim($path, '/');
             if (! str_starts_with($path, 'storage/')) {
                 $path = 'storage/'.(str_starts_with($path, 'user_images/') ? '' : 'user_images/').$path;
             }
 
-            return ['url' => asset($path), 'name' => 'صورة الطلب'];
+            // Customer uploads live on the API host, independently of the storefront asset URL.
+            return ['url' => $request->getSchemeAndHttpHost().'/'.$path, 'name' => 'صورة الطلب'];
         })->filter()->values()->all();
         foreach (['customDecorationUpload', 'customGiftUpload'] as $relation) {
             if ($upload = $order->$relation) {

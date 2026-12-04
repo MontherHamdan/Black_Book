@@ -66,7 +66,7 @@ class CustomerOrderEditController extends Controller
         return response()->json(['message' => 'تم حفظ تعديلات الطلب وتحديث الفاتورة بنجاح.']);
     }
 
-    public function options($id)
+    public function options(Request $request, $id)
     {
         $order = app(CustomerAccountService::class)->current()->orders()->findOrFail($id);
         abort_unless($order->customer_edit_enabled, 409, 'تعديل الطلب مقفل.');
@@ -76,12 +76,33 @@ class CustomerOrderEditController extends Controller
             'universities' => \App\Models\University::class, 'majors' => \App\Models\Major::class,
             'diplomas' => \App\Models\Diploma::class, 'diplomaMajors' => \App\Models\DiplomaMajor::class,
             'governorates' => \App\Models\Governorate::class, 'cities' => \App\Models\City::class,
-            'areas' => \App\Models\Area::class, 'pages' => \App\Models\PageOption::class] as $key => $model) {
-            $options[$key] = $model::all()->map(fn ($item) => array_merge($item->only([
+            'areas' => \App\Models\Area::class, 'pages' => \App\Models\PageOption::class,
+            'quotes' => \App\Models\Svg::class] as $key => $model) {
+            $query = $model::query();
+            if ($key === 'designs') {
+                $query->where(fn ($query) => $query->where('is_uploaded_by_user', false)->orWhere('id', $order->book_design_id));
+            }
+            $options[$key] = $query->get()->map(fn ($item) => array_merge($item->only([
                 'id', 'book_type_id', 'university_id', 'diploma_id', 'governorate_id', 'city_id', 'pages',
-                'question_enabled', 'question_text', 'question_required', 'is_image_required',
-            ]), ['label' => $item->name_ar ?? $item->name ?? $item->design_name ?? $item->label ?? (string) $item->pages]))->values();
+                'question_enabled', 'question_text', 'question_required', 'is_image_required', 'color_code',
+            ]), [
+                'label' => $item->name_ar ?? $item->name ?? $item->design_name ?? $item->title ?? $item->label ?? ($item->pages ? $item->pages.' صفحة' : 'خيار #'.$item->id),
+                'image_url' => $this->catalogImageUrl($item->image, $request),
+            ]))->values();
         }
         return response()->json($options);
+    }
+
+    private function catalogImageUrl(?string $path, Request $request): ?string
+    {
+        if (! $path || $path === 'N/A') return null;
+        if (preg_match('#^https?://#i', $path)) {
+            $localPath = parse_url($path, PHP_URL_PATH);
+            if (! str_starts_with($localPath ?? '', '/storage/')) return $path;
+            $path = $localPath;
+        }
+        $path = ltrim($path, '/');
+        if (! str_starts_with($path, 'storage/')) $path = 'storage/'.$path;
+        return $request->getSchemeAndHttpHost().'/'.$path;
     }
 }

@@ -62,7 +62,7 @@ class CustomerOrderEditing
 
         if (! empty($data['book_design_id'])) {
             $design = \App\Models\BookDesign::find($data['book_design_id']);
-            if (! $design) {
+            if (! $design || ($design->is_uploaded_by_user && $design->id !== (int) $order->book_design_id)) {
                 throw ValidationException::withMessages(['book_design_id' => 'التصميم غير متاح. اختر تصميماً آخر.']);
             }
             if ($design->is_image_required && empty($data['front_image_id']) && empty($data['back_image_ids']) && empty($data['custom_design_image_id'])) {

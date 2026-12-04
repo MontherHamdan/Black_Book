@@ -23,7 +23,11 @@ class CustomerOrderEditingTest extends TestCase
     {
         parent::setUp();
         $this->createDesignTestSchema();
-        Schema::table('book_designs', fn ($table) => $table->softDeletes());
+        Schema::table('book_designs', function ($table) {
+            $table->softDeletes();
+            $table->boolean('is_uploaded_by_user')->default(false);
+            $table->string('image')->nullable();
+        });
         foreach (CustomerOrderEditing::FIELDS as $field) {
             if (! Schema::hasColumn('orders', $field)) Schema::table('orders', fn ($table) => $table->text($field)->nullable());
         }
@@ -34,6 +38,7 @@ class CustomerOrderEditingTest extends TestCase
             });
         }
         DB::table('page_options')->insert([['pages' => 100, 'extra_price' => 0], ['pages' => 200, 'extra_price' => 2]]);
+        Schema::create('svgs', function ($table) { $table->id(); $table->string('title'); });
         Storage::fake('public'); Storage::fake('local');
     }
 
@@ -155,6 +160,21 @@ class CustomerOrderEditingTest extends TestCase
         Schema::table('book_designs', fn ($table) => $table->boolean('is_image_required')->default(false));
         DB::table('book_designs')->where('id', 1)->update(['is_image_required' => true]);
         $this->postJson('/api/v1/customer/orders/'.$order->id.'/quote', $this->payload($order))->assertUnprocessable()->assertJsonValidationErrors('images');
+    }
+
+    public function test_edit_options_show_catalog_previews_and_current_quote_without_exposing_other_private_designs(): void
+    {
+        $order = $this->checkout();
+        DB::table('book_types')->where('id', 1)->update(['image' => 'https://blackbook-forgraduation.com/storage/book_types/book.png']);
+        DB::table('book_designs')->where('id', 1)->update(['image' => 'storage/book_designs/design.png']);
+        DB::table('book_designs')->insert(['id' => 2, 'is_uploaded_by_user' => true, 'image' => 'storage/book_designs/private.png']);
+        DB::table('svgs')->insert(['id' => 1, 'title' => 'الحمد لله']);
+        $this->getJson('https://admin.blackbook-forgraduation.com/api/v1/customer/orders/'.$order->id.'/edit-options')
+            ->assertOk()->assertJsonPath('products.0.image_url', 'https://admin.blackbook-forgraduation.com/storage/book_types/book.png')
+            ->assertJsonPath('designs.0.image_url', 'https://admin.blackbook-forgraduation.com/storage/book_designs/design.png')
+            ->assertJsonCount(1, 'designs')->assertJsonPath('quotes.0.label', 'الحمد لله');
+        $this->postJson('/api/v1/customer/orders/'.$order->id.'/quote', $this->payload($order, ['book_design_id' => 2]))
+            ->assertUnprocessable()->assertJsonValidationErrors('book_design_id');
     }
 
     public function test_locked_and_deleted_orders_reject_quotes_uploads_and_updates(): void

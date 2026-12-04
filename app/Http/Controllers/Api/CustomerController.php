@@ -119,7 +119,7 @@ class CustomerController extends Controller
         ]);
         foreach (['bookColor', 'bookDesign', 'bookDecoration', 'university', 'universityMajor', 'diploma', 'diplomaMajor', 'governorate', 'city', 'area', 'deliveryUniversity'] as $relation) {
             $item = $order->$relation;
-            $details[$relation] = $item?->name_ar ?? $item?->name;
+            $details[$relation] = $item?->name_ar ?? $item?->name ?? $item?->design_name;
         }
         $ids = function ($value): array {
             for ($i = 0; $i < 2 && is_string($value); $i++) {
@@ -154,7 +154,7 @@ class CustomerController extends Controller
         })->filter()->values()->all();
         foreach (['customDecorationUpload', 'customGiftUpload'] as $relation) {
             if ($upload = $order->$relation) {
-                $images[] = ['id' => $upload->id, 'url' => URL::temporarySignedRoute('api.custom-designs.preview', now()->addMinutes(10), ['upload' => $upload->id]), 'name' => $upload->original_name];
+                $images[] = ['id' => $upload->id, 'url' => URL::temporarySignedRoute('api.custom-designs.preview', now()->addMinutes(10), ['upload' => $upload->id]), 'name' => $upload->original_name, 'mime_type' => $upload->mime_type];
             }
         }
 

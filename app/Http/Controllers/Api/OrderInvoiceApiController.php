@@ -142,7 +142,8 @@ class OrderInvoiceApiController extends Controller
         // يتم عرض الفاتورة وتشغيل التنزيل التلقائي لملف الـ PDF مباشرة
         $autoDownload = ($request->input('preview') == '1' || $request->input('action') === 'view') ? null : 'pdf';
 
-        return view('admin.order.invoice', compact('order', 'statusLabel', 'statusClass', 'autoDownload'));
+        return view('admin.order.invoice', compact('order', 'statusLabel', 'statusClass', 'autoDownload'))
+            ->with('showGroupPlanPreview', true);
     }
 
     /**
@@ -197,6 +198,7 @@ class OrderInvoiceApiController extends Controller
         // يتم عرض الفاتورة وتشغيل التنزيل التلقائي للصورة مباشرة
         $autoDownload = ($request->input('preview') == '1' || $request->input('action') === 'view') ? null : 'image';
 
-        return view('admin.order.invoice', compact('order', 'statusLabel', 'statusClass', 'autoDownload'));
+        return view('admin.order.invoice', compact('order', 'statusLabel', 'statusClass', 'autoDownload'))
+            ->with('showGroupPlanPreview', true);
     }
 }

@@ -215,11 +215,16 @@ class Order extends Model
         if ($batchId === null && ! app(\App\Services\GroupPricing::class)->managed($code)) return null;
         $count = $batchId === null ? $code->activeOrderCount()
             : DB::table('group_pricing_events')->where('id', $batchId)->value('order_count');
+        $prices = $this->pricingSummary();
         return ['code_name' => $code->code_name ?: $code->discount_code,
             'plan_title' => $code->plan?->title,
             'locked' => $batchId !== null,
             'order_count' => (int) $count,
-            'discount' => $this->pricingSummary()['discount_amount'],
+            'discount' => $prices['discount_amount'],
+            'original_price' => $prices['original_price'],
+            'payable_total' => $prices['applied_price'],
+            'plan_total' => $code->plan
+                ? round(max(0, $prices['original_price'] - max(0, (float) $code->plan->discount_price)), 2) : null,
             'tiers' => $batchId === null ? Plan::ladderTiers() : null];
     }
 

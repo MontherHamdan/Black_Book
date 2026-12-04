@@ -424,6 +424,7 @@
         .financial-val {
             font-weight: 700;
             color: #0f172a;
+            white-space: nowrap;
         }
 
         .financial-val.discount {
@@ -963,32 +964,43 @@
             <div class="financial-card">
                 @php
                     $groupPricing = $order->groupPricingSummary();
-                    $originalPrice = (float) ($order->final_price ?? 0);
-                    $discountedPrice = $order->final_price_with_discount !== null ? (float) $order->final_price_with_discount : $originalPrice;
-                    $discountAmount = max(0, $originalPrice - $discountedPrice);
+                    $prices = $order->pricingSummary();
+                    $originalPrice = $prices['original_price'];
+                    $payableTotal = $prices['applied_price'];
+                    $planTotal = ($showGroupPlanPreview ?? false) ? ($groupPricing['plan_total'] ?? null) : null;
+                    $discountIncreased = $planTotal !== null && $payableTotal < $planTotal;
+                    $displayedTotal = $discountIncreased ? $payableTotal : ($planTotal ?? $payableTotal);
+                    $discountAmount = $prices['discount_amount'];
                 @endphp
 
                 <div class="financial-row">
-                    <span class="financial-label">السعر الأساسي:</span>
+                    <span class="financial-label">{{ $planTotal !== null ? 'السعر الأصلي' : 'السعر الأساسي' }}:</span>
                     <span class="financial-val">{{ number_format($originalPrice, 2) }} د.أ</span>
                 </div>
 
-                @if($groupPricing)
-                    <div style="padding: 10px; border: 1px solid #ddd; border-radius: 8px; margin-bottom: 10px;">
-                        {{ $groupPricing['locked'] ? 'سعر نهائي — تم اعتماد المجموعة وتثبيت الأسعار' : 'سعر مبدئي — يتغير خصم المجموعة حسب عدد الطلبات حتى اعتمادها من الإدارة' }}
-                    </div>
-                @endif
-                @if($discountAmount > 0)
-                <div class="financial-row">
-                    <span class="financial-label">الخصم ({{ $order->discountCode ? ($order->discountCode->code_name ?: $order->discountCode->discount_code) : 'كوبون' }}):</span>
-                    <span class="financial-val discount">- {{ number_format($discountAmount, 2) }} د.أ</span>
-                </div>
+                @if($planTotal === null)
+                    @if($groupPricing)
+                        <div style="padding: 10px; border: 1px solid #ddd; border-radius: 8px; margin-bottom: 10px;">
+                            {{ $groupPricing['locked'] ? 'سعر نهائي — تم اعتماد المجموعة وتثبيت الأسعار' : 'سعر مبدئي — يتغير خصم المجموعة حسب عدد الطلبات حتى اعتمادها من الإدارة' }}
+                        </div>
+                    @endif
+                    @if($discountAmount > 0)
+                        <div class="financial-row">
+                            <span class="financial-label">الخصم ({{ $order->discountCode ? ($order->discountCode->code_name ?: $order->discountCode->discount_code) : 'كوبون' }}):</span>
+                            <span class="financial-val discount">- {{ number_format($discountAmount, 2) }} د.أ</span>
+                        </div>
+                    @endif
                 @endif
 
                 <div class="financial-row total-row">
-                    <span class="financial-label">المجموع الصافي:</span>
-                    <span class="financial-val">{{ number_format($discountedPrice, 2) }} د.أ</span>
+                    <span class="financial-label">{{ $planTotal !== null ? 'السعر بعد الخصم' : 'المجموع الصافي' }}:</span>
+                    <span class="financial-val">{{ number_format($displayedTotal, 2) }} د.أ</span>
                 </div>
+                @if($discountIncreased)
+                    <div class="financial-row">
+                        <span class="financial-label">زاد خصم طلبك من {{ number_format($originalPrice - $planTotal, 2) }} إلى {{ number_format($discountAmount, 2) }} د.أ لأن عدد طلبات المجموعة وصل إلى {{ $groupPricing['order_count'] }}.</span>
+                    </div>
+                @endif
             </div>
         </div>
 

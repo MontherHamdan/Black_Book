@@ -12,6 +12,7 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Validation\ValidationException;
 use Tests\Support\CustomDesignTestSchema;
 use Tests\TestCase;
@@ -108,6 +109,51 @@ class GroupPricingTiersTest extends TestCase
         $this->getJson('/api/v1/discount_codes/check?code=LARGE')->assertOk()
             ->assertJsonPath('plan.title', 'Eleven plus')->assertJsonPath('discount_value', 2)
             ->assertJsonPath('tiers.0.min_orders', 5)->assertJsonPath('tiers.1.max_orders', null);
+    }
+
+    public function test_customer_invoice_shows_the_original_price_and_plan_total_when_the_actual_discount_is_lower(): void
+    {
+        $code = $this->code('LARGE', $this->large);
+        $order = $this->order($code, ['final_price' => 23]);
+        $embed = URL::temporarySignedRoute('api.orders.invoice.pdf', now()->addMinutes(10), [
+            'id' => $order->id, 'preview' => 1, 'embed' => 1, 'parent_origin' => 'https://shop.example',
+        ]);
+        $pdf = URL::temporarySignedRoute('api.orders.invoice.pdf', now()->addMinutes(10), ['id' => $order->id]);
+        $image = URL::temporarySignedRoute('api.orders.invoice.image', now()->addMinutes(10), ['id' => $order->id]);
+
+        foreach ([$embed, $pdf, $image] as $url) {
+            $this->get($url)->assertOk()
+                ->assertSeeInOrder(['السعر الأصلي', '23.00 د.أ', 'السعر بعد الخصم', '20.00 د.أ'])
+                ->assertDontSee('زاد خصم طلبك');
+        }
+        $this->assertEquals(23, $order->fresh()->final_price_with_discount);
+
+        app(GroupPricing::class)->close($code);
+        $this->get($embed)->assertOk()
+            ->assertSeeInOrder(['السعر الأصلي', '23.00 د.أ', 'السعر بعد الخصم', '20.00 د.أ'])
+            ->assertDontSee('زاد خصم طلبك');
+        $this->assertEquals(23, $order->fresh()->final_price_with_discount);
+
+        $this->actAsAdmin();
+        $this->get(route('orders.invoice', $order->id))->assertOk()
+            ->assertSeeInOrder(['المجموع الصافي', '23.00 د.أ'])
+            ->assertDontSee('السعر بعد الخصم');
+    }
+
+    public function test_customer_invoice_shows_the_higher_applied_discount_after_the_group_reaches_the_next_plan(): void
+    {
+        $code = $this->code();
+        $order = $this->order($code);
+        $pdf = URL::temporarySignedRoute('api.orders.invoice.pdf', now()->addMinutes(10), ['id' => $order->id]);
+        for ($i = 0; $i < 10; $i++) {
+            $this->order($code);
+        }
+
+        $this->get($pdf)->assertOk()->assertSeeInOrder([
+            'السعر الأصلي', '20.00 د.أ', 'السعر بعد الخصم', '17.00 د.أ',
+            'زاد خصم طلبك من 2.00 إلى 3.00 د.أ لأن عدد طلبات المجموعة وصل إلى 11.',
+        ]);
+        $this->assertEquals(17, $order->fresh()->final_price_with_discount);
     }
 
     public function test_admin_can_change_the_display_plan_of_a_group_code_with_orders_without_repricing(): void
@@ -257,8 +303,10 @@ class GroupPricingTiersTest extends TestCase
 
     public function test_checkout_at_boundary_uses_projected_price_and_retries_do_not_add_members(): void
     {
-        $code = $this->code();
-        for ($i = 0; $i < 10; $i++) $this->order($code);
+        $this->small->update(['min_orders' => 2, 'max_orders' => 2, 'discount_price' => 1]);
+        Plan::create(['title' => 'Three to ten', 'book_price' => 20, 'min_orders' => 3, 'max_orders' => 10, 'discount_price' => 3]);
+        $this->large->update(['discount_price' => 5]);
+        $code = $this->code('CHECKOUT', $this->large);
         DB::table('book_types')->where('id', 1)->update(['price' => 20]);
         DB::table('page_options')->insert(['pages' => 150, 'extra_price' => 0]);
         $payload = ['user_gender' => 'female', 'book_type_id' => 1, 'book_design_id' => 1,
@@ -266,16 +314,25 @@ class GroupPricingTiersTest extends TestCase
             'user_phone_number' => '0790000000', 'is_sponge' => false, 'pages_number' => 150,
             'delivery_number_one' => '0790000000', 'delivery_target' => 'university', 'delivery_university_id' => 1,
             'university_id' => 1, 'university_major_id' => 1, 'gift_type' => 'none',
-            'discount_code_id' => $code->id, 'final_price' => 20, 'final_price_with_discount' => 18,
+            'discount_code_id' => $code->id, 'final_price' => 20, 'final_price_with_discount' => 15,
             'submission_key' => 'b087e278-d070-435e-a810-74a354c37f94'];
-        $this->postJson('/api/v1/orders', $payload)->assertUnprocessable()->assertJsonValidationErrors('final_price');
-        $this->assertSame(10, $code->orders()->count());
-        $payload['final_price_with_discount'] = 17;
+        $this->postJson('/api/v1/orders', ['final_price' => 19] + $payload)->assertUnprocessable()->assertJsonValidationErrors('final_price');
+        $this->assertSame(0, $code->orders()->count());
+        foreach ([20, 19, 17] as $price) {
+            $payload['submission_key'] = (string) \Illuminate\Support\Str::uuid();
+            $this->postJson('/api/v1/orders', $payload)->assertCreated()
+                ->assertJsonPath('pricing.final_price_with_discount', $price)
+                ->assertJsonPath('group_pricing.plan_total', 15)
+                ->assertJsonPath('group_pricing.payable_total', $price);
+            $this->assertEquals([$price], $this->prices($code));
+        }
+        for ($i = 3; $i < 10; $i++) $this->order($code);
+        $payload['submission_key'] = (string) \Illuminate\Support\Str::uuid();
         $created = $this->postJson('/api/v1/orders', $payload)->assertCreated()
-            ->assertJsonPath('pricing.final_price_with_discount', 17)
+            ->assertJsonPath('pricing.final_price_with_discount', 15)
             ->assertJsonPath('group_pricing.locked', false)->assertJsonPath('group_pricing.order_count', 11)
-            ->assertJsonPath('group_pricing.plan_title', 'Five to ten')->assertJsonPath('group_pricing.tiers.1.min_orders', 11);
-        $this->assertEquals([17], $this->prices($code));
+            ->assertJsonPath('group_pricing.plan_title', 'Eleven plus')->assertJsonPath('group_pricing.tiers.2.min_orders', 11);
+        $this->assertEquals([15], $this->prices($code));
         app(GroupPricing::class)->close($code);
         $this->postJson('/api/v1/orders', $payload)->assertCreated()->assertJsonPath('order.id', $created->json('order.id'));
         $this->assertSame(11, $code->orders()->count());

@@ -41,9 +41,8 @@ class OrderController extends Controller
 
         $accounts = app(\App\Services\CustomerAccountService::class);
         [$order, $customer, $token] = DB::transaction(function () use ($request, $data, $accounts) {
-            if (! empty($data['discount_code_id'])) {
-                \App\Models\DiscountCode::whereKey($data['discount_code_id'])->lockForUpdate()->first();
-            }
+            $code = empty($data['discount_code_id']) ? null
+                : \App\Models\DiscountCode::lockForUpdate()->find($data['discount_code_id']);
             $customer = $accounts->forCheckout($request, $data);
             unset($data['customer_password']);
             $data['customer_id'] = $customer->id;
@@ -53,7 +52,9 @@ class OrderController extends Controller
             abort_if($order?->trashed(), 409, 'تم حذف هذا الطلب. ابدأ طلباً جديداً.');
             if (! $order) {
                 $validation = $this->pricingService->validateFrontendPrices(
-                    $data, $data['final_price'] ?? null, $data['final_price_with_discount'] ?? null, true
+                    $data, $data['final_price'] ?? null,
+                    $code?->is_group ? null : ($data['final_price_with_discount'] ?? null),
+                    true
                 );
                 if (! $validation['is_valid']) {
                     throw \Illuminate\Validation\ValidationException::withMessages([

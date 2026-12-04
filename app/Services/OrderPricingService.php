@@ -112,7 +112,7 @@ class OrderPricingService
      * (book + decoration + additional images + pages + custom gift).
      * $bookPrice is kept for backward compatibility with existing callers.
      */
-    public function calculatePriceWithDiscount(float $basePrice, ?int $discountCodeId, float $bookPrice = 0): float
+    public function calculatePriceWithDiscount(float $basePrice, ?int $discountCodeId, float $bookPrice = 0, bool $joiningGroup = false): float
     {
         if (! $discountCodeId) {
             Log::info('[Pricing] No discount code — returning base price', ['base_price' => $basePrice]);
@@ -120,7 +120,12 @@ class OrderPricingService
             return $basePrice;
         }
 
-        $discountCode = DiscountCode::with('plan')->find($discountCodeId);
+        $query = DiscountCode::query();
+        $locking = \Illuminate\Support\Facades\DB::transactionLevel() > 0;
+        $discountCode = ($locking ? $query->lockForUpdate() : $query)->find($discountCodeId);
+        if ($discountCode?->plan_id && $locking) {
+            $discountCode->setRelation('plan', \App\Models\Plan::whereKey($discountCode->plan_id)->lockForUpdate()->first());
+        }
 
         if (! $discountCode) {
             Log::warning('[Pricing] Discount code not found', ['discount_code_id' => $discountCodeId]);
@@ -128,7 +133,7 @@ class OrderPricingService
             return $basePrice;
         }
 
-        $discount = $discountCode->effectiveDiscount();
+        $discount = $discountCode->effectiveDiscount($joiningGroup && $discountCode->is_group ? $discountCode->activeOrderCount() + 1 : null);
         $discountValue = $discount['value'];
         $discountType = $discount['type'];
         $source = $discountCode->is_group ? 'plan' : 'discount_code';
@@ -160,11 +165,11 @@ class OrderPricingService
         return $finalPrice;
     }
 
-    public function calculateOrderPrices(array $orderData): array
+    public function calculateOrderPrices(array $orderData, bool $joiningGroup = false): array
     {
         $basePrice = $this->calculateBasePrice($orderData);
         $discountCodeId = $orderData['discount_code_id'] ?? null;
-        $priceWithDiscount = $this->calculatePriceWithDiscount($basePrice, $discountCodeId);
+        $priceWithDiscount = $this->calculatePriceWithDiscount($basePrice, $discountCodeId, 0, $joiningGroup);
 
         return [
             'base_price' => $basePrice,
@@ -175,9 +180,10 @@ class OrderPricingService
     public function validateFrontendPrices(
         array $orderData,
         ?float $frontendBasePrice = null,
-        ?float $frontendDiscountedPrice = null
+        ?float $frontendDiscountedPrice = null,
+        bool $joiningGroup = false
     ): array {
-        $calculatedPrices = $this->calculateOrderPrices($orderData);
+        $calculatedPrices = $this->calculateOrderPrices($orderData, $joiningGroup);
         $errors = [];
         $isValid = true;
         $tolerance = 0.01;

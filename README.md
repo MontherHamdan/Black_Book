@@ -99,3 +99,15 @@ page using bundled libraries; the prepared file has explicit save/share controls
 Validation: `php artisan test --filter=CustomerAccountTest` and
 `node --test tests/JavaScript/invoice-download.test.cjs`. The React project also
 supports `node --test src/lib/*.test.js` and `npm run build`.
+
+## Group discount tiers
+
+Each plan has contiguous `tiers` with `min_orders`, inclusive `max_orders` (null for the last range), and a fixed JOD `discount` per order. Below the first range the discount is zero. Each group code counts its own non-deleted, non-canceled orders, including repeat orders by the same customer.
+
+Open group orders are repriced transactionally from their saved `final_price`, never from current catalog prices. Joining, cancellation, deletion, restoration, order edits, and admin plan edits update applicable open orders. Coupon checking quotes the prospective count including the joining order; checkout revalidates it under the code lock. Stale quotes and stale admin reviews must be reviewed again.
+
+In **Discount Codes → Review group**, an admin or supervisor reviews member totals and permanently closes the code. Closing snapshots the count and discount, disables customer edits, and prevents new orders using that code. Shipments require a closed group. Subsequent cancellations do not reprice remaining orders. There is no reopening or automatic payment refund/collection; close the group before collecting payment. A new group requires a new code.
+
+Deploy backend first and run `php artisan migrate --force`, then `php artisan view:cache` and `php artisan queue:restart`. The existing main deployment workflow already runs these commands. Migration `2026_12_04_180000_add_group_pricing_tiers.php` preserves historical order prices, closes existing group codes, and converts existing plans to a single unbounded tier preserving their previous fixed discount. Configure additional tiers in **Plans → Edit** before issuing new group codes. Deploy the frontend after backend migration.
+
+Focused validation: `php artisan test --compact --filter='GroupPricingTiersTest|OrderDiscountPricingTest|CustomerOrderEditingTest|CustomerAccountTest'`.

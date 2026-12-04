@@ -91,12 +91,13 @@ class CustomerController extends Controller
             'edit_version' => app(\App\Services\CustomerOrderEditing::class)->version($order),
             'name' => $order->username_ar, 'product' => $order->bookType?->name_ar,
             'total' => $order->final_price_with_discount ?? $order->final_price,
+            'group_pricing' => $order->groupPricingSummary(),
         ];
     }
 
     public function orders()
     {
-        $orders = $this->customer()->orders()->with('bookType')->latest('id')->paginate(12);
+        $orders = $this->customer()->orders()->with(['bookType', 'discountCode.plan'])->latest('id')->paginate(12);
         $orders->getCollection()->transform(fn ($order) => $this->summary($order));
 
         return response()->json($orders);

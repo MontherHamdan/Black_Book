@@ -30,7 +30,9 @@ class DiscountCodeController extends Controller
             ], 404);
         }
 
-        $effectiveDiscount = $discount->effectiveDiscount();
+        if ($discount->is_group) app(\App\Services\GroupPricing::class)->assertOpen($discount);
+        $count = $discount->is_group ? $discount->orders()->notCanceled()->count() : null;
+        $effectiveDiscount = $discount->effectiveDiscount($count === null ? null : $count + 1);
 
         return response()->json([
             'success' => true,
@@ -40,6 +42,9 @@ class DiscountCodeController extends Controller
             'discount_value' => $effectiveDiscount['value'],
             'discount_type' => $effectiveDiscount['type'],
             'code_name' => $discount->code_name,
+            'group_order_count' => $count,
+            'group_price_provisional' => $discount->is_group && (bool) $discount->plan?->tiers,
+            'tiers' => $discount->is_group ? $discount->plan?->tiers : null,
             'is_group' => (bool) $discount->is_group,
             'user_phone_number' => $discount->user_phone_number,
             'delivery_number_two' => $discount->delivery_number_two,

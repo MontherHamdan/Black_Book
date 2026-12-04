@@ -962,6 +962,7 @@
 
             <div class="financial-card">
                 @php
+                    $groupPricing = $order->groupPricingSummary();
                     $originalPrice = (float) ($order->final_price ?? 0);
                     $discountedPrice = $order->final_price_with_discount !== null ? (float) $order->final_price_with_discount : $originalPrice;
                     $discountAmount = max(0, $originalPrice - $discountedPrice);
@@ -972,6 +973,11 @@
                     <span class="financial-val">{{ number_format($originalPrice, 2) }} د.أ</span>
                 </div>
 
+                @if($groupPricing)
+                    <div style="padding: 10px; border: 1px solid #ddd; border-radius: 8px; margin-bottom: 10px;">
+                        {{ $groupPricing['locked'] ? 'سعر نهائي — تم اعتماد المجموعة وتثبيت الأسعار' : 'سعر مبدئي — يتغير خصم المجموعة حسب عدد الطلبات حتى اعتمادها من الإدارة' }}
+                    </div>
+                @endif
                 @if($discountAmount > 0)
                 <div class="financial-row">
                     <span class="financial-label">الخصم ({{ $order->discountCode ? ($order->discountCode->code_name ?: $order->discountCode->discount_code) : 'كوبون' }}):</span>

@@ -30,19 +30,8 @@
                             <input type="number" name="book_price" id="book_price" class="form-control"
                                 value="{{ old('book_price', $plan->book_price) }}" step="0.01" min="0" required>
                         </div>
-                        <div class="col-md-4">
-                            <label class="form-label fw-bold" for="discount_price">Discount Price (JOD)</label>
-                            <input type="number" name="discount_price" id="discount_price" class="form-control"
-                                value="{{ old('discount_price', $plan->discount_price) }}" step="0.01" min="0" required>
-                        </div>
                     </div>
-                    <div class="row mb-3">
-                        <div class="col-md-4">
-                            <label class="form-label fw-bold" for="person_number">Person Number</label>
-                            <input type="text" name="person_number" id="person_number" class="form-control"
-                                value="{{ old('person_number', $plan->person_number) }}">
-                        </div>
-                    </div>
+                    @include('admin.plans.tiers')
 
                     <!-- Dynamic Features -->
                     <div class="mb-3">

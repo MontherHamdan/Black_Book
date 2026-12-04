@@ -14,16 +14,24 @@ class DiscountCode extends Model
         'user_phone_number', 'delivery_number_two', 'university_id', 'governorate_id', 'city_id', 'area_id',
     ];
 
-    protected $casts = ['is_group' => 'boolean'];
+    protected $casts = ['is_group' => 'boolean', 'group_locked_at' => 'datetime'];
 
-    public function effectiveDiscount(): array
+    public function effectiveDiscount(?int $count = null): array
     {
         return [
             'type' => $this->is_group ? 'byJd' : $this->discount_type,
             'value' => max(0, (float) ($this->is_group
-                ? $this->plan?->discount_price
+                ? ($this->locked_discount ?? $this->plan?->discountForCount($count ?? $this->activeOrderCount()))
                 : $this->discount_value)),
         ];
+    }
+
+    public function activeOrderCount(): int
+    {
+        $query = $this->orders()->notCanceled();
+        return \Illuminate\Support\Facades\DB::transactionLevel() > 0
+            ? $query->lockForUpdate()->get(['id'])->count()
+            : $query->count();
     }
 
     public function orders()

@@ -726,6 +726,7 @@ class OrderWebController extends Controller
         }
 
         $newStatus = $request->status;
+        if (in_array($newStatus, ['out_for_delivery', 'Received'])) app(\App\Services\GroupPricing::class)->assertDispatchable($order);
 
         if ($newStatus === Order::STATUS_OUT_FOR_DELIVERY && $order->isCanceled()) {
             return response()->json([
@@ -1030,7 +1031,13 @@ class OrderWebController extends Controller
 
         $request->validate(['order_ids' => 'required|array', 'order_ids.*' => 'integer']);
 
-        $count = Order::onlyTrashed()->whereIn('id', $request->order_ids)->restore();
+        $count = \Illuminate\Support\Facades\DB::transaction(function () use ($request) {
+            $codes = Order::onlyTrashed()->whereIn('id', $request->order_ids)->pluck('discount_code_id')->filter()->unique();
+            \App\Models\DiscountCode::whereIn('id', $codes)->orderBy('id')->lockForUpdate()->get();
+            $orders = Order::onlyTrashed()->whereIn('id', $request->order_ids)->get();
+            foreach ($orders as $order) $order->restore();
+            return $orders->count();
+        }, 3);
 
         return response()->json(['success' => true, 'message' => "تم استعادة {$count} طلب بنجاح!"]);
     }
@@ -1108,6 +1115,9 @@ class OrderWebController extends Controller
             }
         }
 
+        if (in_array($status, ['out_for_delivery', 'Received'])) {
+            foreach (Order::whereIn('id', $orderIds)->get() as $candidate) app(\App\Services\GroupPricing::class)->assertDispatchable($candidate);
+        }
         $updateData = ['status' => $status];
         if ($status === Order::STATUS_OUT_FOR_DELIVERY) {
             $orders = Order::whereIn('id', $orderIds)->notCanceled()->get();
@@ -1224,7 +1234,11 @@ class OrderWebController extends Controller
                 $targetOrder->save();
             }
         } else {
-            Order::whereIn('id', $orderIds)->update($updateData);
+            \Illuminate\Support\Facades\DB::transaction(function () use ($orderIds, $updateData) {
+                $codes = Order::whereIn('id', $orderIds)->pluck('discount_code_id')->filter()->unique();
+                \App\Models\DiscountCode::whereIn('id', $codes)->orderBy('id')->lockForUpdate()->get();
+                Order::whereIn('id', $orderIds)->get()->each(fn ($order) => $order->update($updateData));
+            }, 3);
         }
 
         return response()->json([

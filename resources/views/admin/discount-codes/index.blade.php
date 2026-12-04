@@ -61,63 +61,18 @@
                                         @endif
                                     </td>
 
-                                    @php
-                                        $usedCount = (int) ($code->orders_count ?? 0);
-                                        $canceledCount = (int) ($code->canceled_orders_count ?? 0);
-                                        $totalWithCanceled = $usedCount + $canceledCount;
-                                        $targetCount = $code->is_group ? (int) ($code->plan->person_number ?? 0) : 0;
-                                        $isGroupComplete = $code->is_group && $targetCount > 0 && $usedCount >= $targetCount;
-                                    @endphp
-                                    <td class="text-center align-middle" data-order="{{ $usedCount }}">
-                                        @if($totalWithCanceled > 0)
-                                            <a href="{{ route('all-orders.index', ['discount_code_id' => $code->id]) }}"
-                                                class="text-decoration-none d-inline-block"
-                                                title="عرض الطلبات المستخدمة لهذا الكود">
-                                                @if($code->is_group)
-                                                    @if($isGroupComplete)
-                                                        <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill px-3 py-2">
-                                                            <i class="fas fa-check-circle me-1"></i> {{ $usedCount }} / {{ $targetCount }}
-                                                        </span>
-                                                    @else
-                                                        <span class="badge bg-warning-subtle text-dark border border-warning-subtle rounded-pill px-3 py-2">
-                                                            <i class="fas fa-hourglass-half me-1"></i> {{ $usedCount }} / {{ $targetCount ?: '?' }}
-                                                        </span>
-                                                    @endif
-                                                @else
-                                                    @if($usedCount > 0)
-                                                        <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill px-3 py-2">
-                                                            <i class="fas fa-shopping-bag me-1"></i>
-                                                            {{ $usedCount }} {{ $usedCount >= 3 && $usedCount <= 10 ? 'طلبات' : 'طلب' }}
-                                                        </span>
-                                                    @else
-                                                        <span class="badge bg-light text-muted border rounded-pill px-3 py-2">
-                                                            0 طلب
-                                                        </span>
-                                                    @endif
-                                                @endif
-                                            </a>
-                                        @else
-                                            @if($code->is_group)
-                                                <span class="badge bg-light text-secondary border rounded-pill px-3 py-2">
-                                                    0 / {{ $targetCount ?: '?' }}
-                                                </span>
-                                            @else
-                                                <span class="badge bg-light text-muted border rounded-pill px-3 py-2">
-                                                    0
-                                                </span>
-                                            @endif
-                                        @endif
-
-                                        @if($canceledCount > 0)
-                                            <div class="small text-danger mt-1 fw-semibold">
-                                                <i class="fas fa-ban me-1"></i>+{{ $canceledCount }} ملغي
-                                            </div>
+                                    <td class="text-center">
+                                        <a href="{{ route('all-orders.index', ['discount_code_id' => $code->id]) }}">{{ $code->orders_count }} طلب فعّال</a>
+                                        @if($code->canceled_orders_count)<div>{{ $code->canceled_orders_count }} ملغي</div>@endif
+                                        @if($code->is_group)
+                                            <div class="badge {{ $code->group_locked_at ? 'bg-success' : 'bg-warning text-dark' }}">{{ $code->group_locked_at ? 'أسعار مثبتة' : 'مفتوحة — سعر مبدئي' }}</div>
+                                            <a class="btn btn-sm btn-outline-primary mt-2" href="{{ route('discount-codes.group', $code) }}">مراجعة المجموعة {{ $code->group_locked_at ? '' : 'وتثبيت الأسعار' }}</a>
                                         @endif
                                     </td>
 
                                     <td class="text-center fw-bold">
                                         @if($code->is_group)
-                                            <span class="text-success">{{ $code->plan->discount_price ?? 0 }} JOD</span>
+                                            <span class="text-success">{{ $code->group_locked_at && $code->locked_discount === null ? 'حسب الفواتير المحفوظة' : $code->effectiveDiscount()['value'].' JOD' }}</span>
                                         @else
                                             {{ $code->discount_value }} {{ $code->discount_type === 'percentage' ? '%' : 'JOD' }}
                                         @endif

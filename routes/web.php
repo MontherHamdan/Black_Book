@@ -168,6 +168,8 @@ Route::middleware(['auth', 'admin'])->group(function () {
     Route::get('/governorates/{id}/addresses', [GovernorateController::class, 'getAddresses'])->name('governorates.addresses');
     Route::post('/governorates/{governorate}/toggle-active', [GovernorateController::class, 'toggleActive'])->name('governorates.toggleActive');
     // Discount Code
+    Route::get('discount-codes/{discountCode}/group', [DiscountCodeController::class, 'reviewGroup'])->name('discount-codes.group');
+    Route::post('discount-codes/{discountCode}/close-group', [DiscountCodeController::class, 'closeGroup'])->name('discount-codes.close-group');
     Route::resource('discount-codes', DiscountCodeController::class);
 
     // Svg

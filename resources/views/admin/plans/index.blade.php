@@ -20,8 +20,8 @@
                             <th class="text-center">ID</th>
                             <th class="text-center">Title</th>
                             <th class="text-center">Book Price</th>
-                            <th class="text-center">Discount Price</th>
-                            <th class="text-center">Person Number</th>
+                            <th class="text-center">شرائح الخصم</th>
+                            <th class="text-center">بداية الشرائح</th>
                             <th class="text-center">Features</th>
                             <th class="text-center">Actions</th>
                         </tr>
@@ -32,7 +32,11 @@
                             <td class="text-center">{{ $plan->id }}</td>
                             <td class="text-center">{{ $plan->title }}</td>
                             <td class="text-center">{{ $plan->book_price }} JOD</td>
-                            <td class="text-center">{{ $plan->discount_price }} JOD</td>
+                            <td class="text-center">
+                                @forelse($plan->tiers ?? [] as $tier)
+                                    <div>{{ $tier['min_orders'] }}–{{ $tier['max_orders'] ?? '∞' }} طلب: {{ $tier['discount'] }} د.أ</div>
+                                @empty {{ $plan->discount_price }} JOD @endforelse
+                            </td>
                             <td class="text-center">{{ $plan->person_number ?? '-' }}</td>
                             <td class="text-center">
                                 @if($plan->features && count($plan->features) > 0)

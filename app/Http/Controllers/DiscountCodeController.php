@@ -12,6 +12,14 @@ use Illuminate\Http\Request;
 
 class DiscountCodeController extends Controller
 {
+    public function __construct()
+    {
+        $this->middleware(function ($request, $next) {
+            abort_unless($request->user()?->isAdmin() || $request->user()?->isSupervisor(), 403);
+            return $next($request);
+        });
+    }
+
     public function index()
     {
         $discountCodes = DiscountCode::with(['plan', 'university', 'governorate', 'city', 'area'])
@@ -177,15 +185,42 @@ class DiscountCodeController extends Controller
             $data['area_id'] = null;
         }
 
-        $discountCode->update($data);
+        \Illuminate\Support\Facades\DB::transaction(function () use ($discountCode, $data) {
+            $locked = DiscountCode::lockForUpdate()->findOrFail($discountCode->id);
+            if ($locked->orders()->withTrashed()->exists() && ($locked->is_group || $data['is_group'])) {
+                abort_if((bool) $data['is_group'] !== $locked->is_group || (int) ($data['plan_id'] ?? 0) !== (int) $locked->plan_id,
+                    422, 'لا يمكن تغيير خطة أو نوع كود له طلبات. عدّل شرائح الخطة أو أنشئ كوداً جديداً.');
+            }
+            $locked->update($data);
+            app(\App\Services\GroupPricing::class)->reprice($locked);
+        }, 3);
 
         return redirect()->route('discount-codes.index')->with('success', 'Discount code updated successfully.');
     }
 
     public function destroy(DiscountCode $discountCode)
     {
-        $discountCode->delete();
+        \Illuminate\Support\Facades\DB::transaction(function () use ($discountCode) {
+            $locked = DiscountCode::lockForUpdate()->findOrFail($discountCode->id);
+            abort_if($locked->is_group && $locked->orders()->withTrashed()->exists(), 422, 'لا يمكن حذف كود جماعي مرتبط بطلبات. يمكنك إقفاله.');
+            $locked->delete();
+        });
 
         return redirect()->route('discount-codes.index')->with('success', 'Discount code deleted successfully.');
+    }
+    public function reviewGroup(DiscountCode $discountCode)
+    {
+        abort_unless($discountCode->is_group, 404);
+        $orders = $discountCode->orders()->notCanceled()->orderBy('id')->get();
+        $revision = app(\App\Services\GroupPricing::class)->revision($discountCode);
+        $events = \Illuminate\Support\Facades\DB::table('group_pricing_events')->where('discount_code_id', $discountCode->id)->latest('id')->limit(30)->get();
+        return view('admin.discount-codes.group', compact('discountCode', 'orders', 'revision', 'events'));
+    }
+
+    public function closeGroup(Request $request, DiscountCode $discountCode)
+    {
+        $request->validate(['revision' => 'required|string|size:64']);
+        app(\App\Services\GroupPricing::class)->close($discountCode, $request->revision);
+        return redirect()->route('discount-codes.group', $discountCode)->with('success', 'تم إقفال المجموعة وتثبيت الأسعار وإيقاف تعديل طلباتها.');
     }
 }

@@ -32,40 +32,6 @@ class OrderController extends Controller
         // default متوافق مع الداتا الحالية
         $data['status'] = $data['status'] ?? Order::STATUS_NEW_ORDER;
 
-        // ========================================
-        // SERVER-SIDE PRICE CALCULATION & VALIDATION
-        // ========================================
-
-        // Store frontend prices if provided (for validation)
-        $frontendBasePrice = $data['final_price'] ?? null;
-        $frontendDiscountedPrice = $data['final_price_with_discount'] ?? null;
-
-        // If frontend provided prices, validate them
-        if ($frontendBasePrice !== null || $frontendDiscountedPrice !== null) {
-            $validation = $this->pricingService->validateFrontendPrices(
-                $data,
-                $frontendBasePrice,
-                $frontendDiscountedPrice
-            );
-
-            if (! $validation['is_valid']) {
-                return response()->json([
-                    'message' => 'Price validation failed. Please refresh and try again.',
-                    'errors' => [
-                        'final_price' => ['The calculated price does not match the server configuration.'],
-                    ],
-                ], 422);
-            }
-
-            $calculatedPrices = $validation['calculated_prices'];
-        } else {
-            $calculatedPrices = $this->pricingService->calculateOrderPrices($data);
-        }
-
-        // ALWAYS use server-calculated prices (ignore frontend values)
-        $data['final_price'] = $calculatedPrices['base_price'];
-        $data['final_price_with_discount'] = $calculatedPrices['price_with_discount'];
-
         $data['back_image_ids'] = json_encode($data['back_image_ids'] ?? []);
         $data['transparent_printing_ids'] = json_encode($data['transparent_printing_ids'] ?? []);
 
@@ -75,6 +41,9 @@ class OrderController extends Controller
 
         $accounts = app(\App\Services\CustomerAccountService::class);
         [$order, $customer, $token] = DB::transaction(function () use ($request, $data, $accounts) {
+            if (! empty($data['discount_code_id'])) {
+                \App\Models\DiscountCode::whereKey($data['discount_code_id'])->lockForUpdate()->first();
+            }
             $customer = $accounts->forCheckout($request, $data);
             unset($data['customer_password']);
             $data['customer_id'] = $customer->id;
@@ -82,10 +51,26 @@ class OrderController extends Controller
                 ? $customer->orders()->withTrashed()->where('submission_key', $data['submission_key'])->first()
                 : null;
             abort_if($order?->trashed(), 409, 'تم حذف هذا الطلب. ابدأ طلباً جديداً.');
+            if (! $order) {
+                if (! empty($data['discount_code_id'])) {
+                    $code = \App\Models\DiscountCode::find($data['discount_code_id']);
+                    if ($code?->is_group) app(\App\Services\GroupPricing::class)->assertOpen($code);
+                }
+                $validation = $this->pricingService->validateFrontendPrices(
+                    $data, $data['final_price'] ?? null, $data['final_price_with_discount'] ?? null, true
+                );
+                if (! $validation['is_valid']) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'final_price' => 'تغيّر السعر أو خصم المجموعة. راجع السعر وأعد التحقق من الكود قبل تأكيد الطلب.',
+                    ]);
+                }
+                $data['final_price'] = $validation['calculated_prices']['base_price'];
+                $data['final_price_with_discount'] = $validation['calculated_prices']['price_with_discount'];
+            }
             $data['customer_edit_enabled'] = true;
             $order ??= app(CustomDesignOrderService::class)->create($data);
             return [$order, $customer, $accounts->current() ? null : $accounts->token($customer)];
-        });
+        }, 3);
 
         $firstArabicName = ArabicNameNormalizer::firstArabicName($order->username_ar ?? '');
 
@@ -107,6 +92,7 @@ class OrderController extends Controller
             'customer_token' => $token,
             'order' => $order->fresh(['customDecorationUpload', 'customGiftUpload']),
 
+            'group_pricing' => $order->groupPricingSummary(),
             'pricing' => [
                 'final_price' => $order->final_price,
                 'final_price_with_discount' => $order->final_price_with_discount,

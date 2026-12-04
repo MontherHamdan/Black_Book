@@ -42,6 +42,8 @@ class CustomerOrderEditController extends Controller
         $customer = app(CustomerAccountService::class)->current();
         $request->validate(['expected_total' => 'required|numeric|min:0', 'expected_base_price' => 'required|numeric|min:0']);
         DB::transaction(function () use ($request, $id, $editing, $customer) {
+            $candidate = $customer->orders()->findOrFail($id);
+            if ($candidate->discount_code_id) \App\Models\DiscountCode::whereKey($candidate->discount_code_id)->lockForUpdate()->first();
             $order = $customer->orders()->lockForUpdate()->findOrFail($id);
             $data = $editing->prepare($order, $request);
             if (abs($data['final_price_with_discount'] - $request->input('expected_total')) > 0.001
@@ -62,7 +64,7 @@ class CustomerOrderEditController extends Controller
             $order->save();
             OrderEditEvent::create(['order_id' => $order->id, 'customer_id' => $customer->id,
                 'actor_name' => $customer->name, 'action' => 'customer_updated', 'changes' => $changes]);
-        });
+        }, 3);
         return response()->json(['message' => 'تم حفظ تعديلات الطلب وتحديث الفاتورة بنجاح.']);
     }
 

@@ -10,7 +10,7 @@ use App\Models\UserImage;
 
 class Order extends Model
 {
-    use HasFactory, SoftDeletes;
+    use HasFactory, SoftDeletes, \App\Traits\GroupPricedOrder;
 
     protected $table = "orders";
 
@@ -182,6 +182,18 @@ class Order extends Model
             $query->whereNull('status')
                 ->orWhereNotIn('status', ['Canceled', 'canceled', 'Cancelled', 'cancelled']);
         });
+    }
+
+    public function groupPricingSummary(): ?array
+    {
+        if (! $this->discount_code_id || ! $this->discountCode?->is_group) return null;
+        $code = $this->discountCode;
+        if (! app(\App\Services\GroupPricing::class)->managed($code)) return null;
+        return ['code_name' => $code->code_name ?: $code->discount_code,
+            'locked' => (bool) $code->group_locked_at,
+            'order_count' => $code->locked_order_count ?? $code->orders()->notCanceled()->count(),
+            'discount' => $this->pricingSummary()['discount_amount'],
+            'tiers' => $code->group_locked_at ? null : $code->plan?->tiers];
     }
 
     public function pricingSummary(): array

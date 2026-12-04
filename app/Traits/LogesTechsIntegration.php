@@ -13,6 +13,7 @@ trait LogesTechsIntegration
      */
     public function dispatchOrderToLogesTechs(Order $order)
     {
+        app(\App\Services\GroupPricing::class)->assertDispatchable($order);
         if ($order->isCanceled()) {
             return ['success' => false, 'message' => 'لا يمكن ترحيل طلب ملغى إلى شركة التوصيل.'];
         }

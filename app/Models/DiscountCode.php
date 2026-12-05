@@ -12,9 +12,34 @@ class DiscountCode extends Model
     protected $fillable = [
         'discount_code', 'discount_value', 'discount_type', 'code_name', 'is_group', 'plan_id',
         'user_phone_number', 'delivery_number_two', 'university_id', 'governorate_id', 'city_id', 'area_id',
+        'is_active', 'starts_on', 'ends_on',
     ];
 
-    protected $casts = ['is_group' => 'boolean', 'group_locked_at' => 'datetime'];
+    protected $casts = [
+        'is_group' => 'boolean', 'group_locked_at' => 'datetime',
+        'is_active' => 'boolean', 'starts_on' => 'date', 'ends_on' => 'date',
+    ];
+
+    public function availabilityStatus(): string
+    {
+        if ($this->is_active === false) return 'inactive';
+
+        $today = now()->toDateString();
+        if ($this->starts_on && $today < $this->starts_on->toDateString()) return 'scheduled';
+        if ($this->ends_on && $today > $this->ends_on->toDateString()) return 'expired';
+
+        return 'active';
+    }
+
+    public function availabilityError(): ?string
+    {
+        return match ($this->availabilityStatus()) {
+            'inactive' => 'كود الخصم غير فعّال.',
+            'scheduled' => 'كود الخصم لم يبدأ بعد.',
+            'expired' => 'انتهت صلاحية كود الخصم.',
+            default => null,
+        };
+    }
 
     public function effectiveDiscount(?int $count = null): array
     {

@@ -51,6 +51,7 @@ class GroupPricingTiersTest extends TestCase
         (require database_path('migrations/2026_12_04_180000_add_group_pricing_tiers.php'))->up();
         (require database_path('migrations/2026_12_05_090000_give_each_group_plan_its_own_range.php'))->up();
         (require database_path('migrations/2026_12_05_100000_allow_reusing_group_discount_codes.php'))->up();
+        (require database_path('migrations/2026_12_05_110000_add_availability_to_discount_codes.php'))->up();
         // The ladder: each range is its own plan. Fewer than 5 orders = no discount.
         $this->small = Plan::create(['title' => 'Five to ten', 'discount_price' => 2, 'book_price' => 20, 'min_orders' => 5, 'max_orders' => 10]);
         $this->large = Plan::create(['title' => 'Eleven plus', 'discount_price' => 3, 'book_price' => 20, 'min_orders' => 11]);
@@ -154,6 +155,35 @@ class GroupPricingTiersTest extends TestCase
             'زاد خصم طلبك من 2.00 إلى 3.00 د.أ لأن عدد طلبات المجموعة وصل إلى 11.',
         ]);
         $this->assertEquals(17, $order->fresh()->final_price_with_discount);
+    }
+
+    public function test_disabling_a_group_code_keeps_saved_prices_and_rejects_new_orders(): void
+    {
+        $code = $this->code('GROUP', $this->large);
+        $order = $this->order($code);
+        DB::table('orders')->where('id', $order->id)->update(['final_price_with_discount' => 17]);
+        $order->refresh();
+        $events = DB::table('group_pricing_events')->count();
+
+        $this->actAsAdmin();
+        $this->put(route('discount-codes.update', $code), [
+            'discount_code' => 'GROUP', 'is_group' => '1', 'is_active' => '0', 'plan_id' => $this->large->id,
+            'user_phone_number' => '0790000000', 'delivery_target' => 'university', 'university_id' => 1,
+        ])->assertRedirect(route('discount-codes.index'));
+
+        $this->assertFalse($code->fresh()->is_active);
+        $this->assertSame($order->getAttributes(), $order->fresh()->getAttributes());
+        $this->assertSame($events, DB::table('group_pricing_events')->count());
+        $this->getJson('/api/v1/discount_codes/check?code=GROUP')
+            ->assertUnprocessable()->assertJsonPath('message', 'كود الخصم غير فعّال.');
+
+        try {
+            $this->order($code);
+            $this->fail('A new order should not be added to a disabled code.');
+        } catch (ValidationException $exception) {
+            $this->assertSame(['كود الخصم غير فعّال.'], $exception->errors()['discount_code_id']);
+        }
+        $this->assertSame(1, $code->orders()->count());
     }
 
     public function test_admin_can_change_the_display_plan_of_a_group_code_with_orders_without_repricing(): void

@@ -77,12 +77,22 @@ class User extends Authenticatable
         return $this->role === self::ROLE_SUPERVISOR;
     }
 
+    public function canManageOrders(): bool
+    {
+        return $this->isAdmin() || $this->isSupervisor();
+    }
+
+    public function canEditOrderDetails(): bool
+    {
+        return $this->canManageOrders() || $this->isDesigner();
+    }
+
     /**
      * Whether the user can move orders to the trash.
      */
     public function canDeleteOrders(): bool
     {
-        return $this->isAdmin() || $this->isSupervisor();
+        return $this->canManageOrders();
     }
 
     public function isPrinter(): bool

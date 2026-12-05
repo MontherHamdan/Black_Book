@@ -19,6 +19,8 @@
                         @csrf
                         <h4 class="mb-4 text-primary"><i class="fas fa-tag me-2"></i>Add New Discount Code</h4>
 
+                        @include('admin.discount-codes.availability')
+
                         <div class="mb-4 p-3 bg-light rounded border border-light-subtle">
                             <label class="form-label fw-bold d-block mb-3 text-dark">Code Type (نوع الكود)</label>
                             <div class="form-check form-check-inline">

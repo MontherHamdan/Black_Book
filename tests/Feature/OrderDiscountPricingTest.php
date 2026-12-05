@@ -58,6 +58,7 @@ class OrderDiscountPricingTest extends TestCase
         (require database_path('migrations/2026_12_04_180000_add_group_pricing_tiers.php'))->up();
         (require database_path('migrations/2026_12_05_090000_give_each_group_plan_its_own_range.php'))->up();
         (require database_path('migrations/2026_12_05_100000_allow_reusing_group_discount_codes.php'))->up();
+        (require database_path('migrations/2026_12_05_110000_add_availability_to_discount_codes.php'))->up();
         foreach (['governorates', 'cities', 'areas'] as $name) {
             Schema::create($name, function (Blueprint $table) {
                 $table->id();
@@ -149,6 +150,41 @@ class OrderDiscountPricingTest extends TestCase
             'fixed discount may include extras' => ['byJd', 28, 2.0],
             'fixed discount cannot go negative' => ['byJd', 40, 0.0],
         ];
+    }
+
+    public function test_admin_controls_code_availability_and_dates_block_new_checkout(): void
+    {
+        $this->travelTo(now()->setDate(2026, 12, 5)->startOfDay());
+        $this->admin();
+        $form = [
+            'discount_code' => 'DATED', 'is_group' => '0', 'discount_value' => 5, 'discount_type' => 'byJd',
+            'is_active' => '1', 'starts_on' => '2026-12-06', 'ends_on' => '2026-12-07',
+        ];
+        $this->post(route('discount-codes.store'), $form)->assertRedirect(route('discount-codes.index'));
+        $code = DiscountCode::where('discount_code', 'DATED')->firstOrFail();
+        $this->get(route('discount-codes.edit', $code))->assertOk()
+            ->assertSee('تاريخ البدء')->assertSee('2026-12-06')->assertSee('2026-12-07');
+        $this->get(route('discount-codes.index'))->assertOk()->assertSee('لم يبدأ بعد');
+        $this->putJson(route('discount-codes.update', $code), ['ends_on' => '2026-12-05'] + $form)
+            ->assertUnprocessable()->assertJsonValidationErrors('ends_on');
+        $check = '/api/v1/discount_codes/check?code=DATED';
+        $this->getJson($check)->assertUnprocessable()->assertJsonPath('message', 'كود الخصم لم يبدأ بعد.');
+        $this->travelTo(now()->setDate(2026, 12, 6)->startOfDay());
+        $this->getJson($check)->assertOk();
+        $this->travelTo(now()->setDate(2026, 12, 7)->endOfDay());
+        $this->getJson($check)->assertOk();
+        $this->put(route('discount-codes.update', $code), ['is_active' => '0'] + $form)
+            ->assertRedirect(route('discount-codes.index'));
+        $this->getJson($check)->assertUnprocessable()->assertJsonPath('message', 'كود الخصم غير فعّال.');
+        $checkout = $this->payload(['discount_code_id' => $code->id, 'final_price' => 30, 'final_price_with_discount' => 25]);
+        $this->postJson('/api/v1/orders', $checkout)->assertUnprocessable()->assertJsonValidationErrors('discount_code_id');
+        $this->assertDatabaseCount('orders', 0);
+        $this->put(route('discount-codes.update', $code), $form)->assertRedirect(route('discount-codes.index'));
+        $this->postJson('/api/v1/orders', $checkout)->assertCreated();
+        $this->travelTo(now()->setDate(2026, 12, 8)->startOfDay());
+        $this->getJson($check)->assertUnprocessable()->assertJsonPath('message', 'انتهت صلاحية كود الخصم.');
+        $this->postJson('/api/v1/orders', $checkout)->assertUnprocessable()->assertJsonValidationErrors('discount_code_id');
+        $this->assertDatabaseCount('orders', 1);
     }
 
     #[DataProvider('individualDiscounts')]

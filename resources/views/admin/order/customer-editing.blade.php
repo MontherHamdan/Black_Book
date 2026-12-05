@@ -10,7 +10,7 @@
                     <div class="text-danger mt-2"><strong>عدّل العميل هذا الطلب</strong> — {{ $order->customer_edited_at->format('Y-m-d H:i') }}. راجع التغييرات قبل متابعة التجهيز.</div>
                 @endif
             </div>
-            @if(auth()->user()->isAdmin() || auth()->user()->isSupervisor())
+            @if(auth()->user()->canManageOrders())
                 <form method="POST" action="{{ route('orders.customerEditing', $order->id) }}">
                     @csrf
                     @method('PATCH')

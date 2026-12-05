@@ -837,8 +837,7 @@
             // مصفوفة المصممين + صلاحيات المستخدم الحالي
             const DESIGNERS = @json($designers);
             const DISCOUNT_CODES = @json($discountCodes);
-            const IS_ADMIN = @json(auth()->user()->isAdmin());
-            const IS_SUPERVISOR = @json(method_exists(auth()->user(), 'isSupervisor') ? auth()->user()->isSupervisor() : false);
+            const CAN_MANAGE_ORDERS = @json(auth()->user()->canManageOrders());
             const IS_PRINTER = @json(method_exists(auth()->user(), 'isPrinter') ? auth()->user()->isPrinter() : false);
             const CURRENT_USER_ID = @json(auth()->id());
 
@@ -1094,13 +1093,8 @@
 
                             const notAssignedOption = '<option value="">غير معيّن</option>';
 
-                            let disabledAttr = '';
-
-                            if (!IS_ADMIN && !IS_SUPERVISOR) {
-                                if (currentDesignerId && currentDesignerId !== CURRENT_USER_ID) {
-                                    disabledAttr = 'disabled';
-                                }
-                            }
+                            const disabledAttr = !CAN_MANAGE_ORDERS && currentDesignerId && currentDesignerId !== CURRENT_USER_ID
+                                ? 'disabled' : '';
 
                             return `
                                                                                                                                                             <select class="form-select form-select-sm order-designer-select"

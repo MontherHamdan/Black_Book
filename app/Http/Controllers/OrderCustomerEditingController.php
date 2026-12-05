@@ -12,7 +12,7 @@ class OrderCustomerEditingController extends Controller
 {
     public function update(Request $request, $id, CustomerOrderEditing $editing)
     {
-        abort_unless($request->user()->isAdmin() || $request->user()->isSupervisor(), 403);
+        abort_unless($request->user()->canManageOrders(), 403);
         $data = $request->validate(['enabled' => 'required|boolean', 'version' => 'required|string|size:64']);
         DB::transaction(function () use ($id, $request, $data, $editing) {
             $candidate = Order::findOrFail($id);

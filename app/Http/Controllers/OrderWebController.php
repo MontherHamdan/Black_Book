@@ -94,10 +94,6 @@ class OrderWebController extends Controller
             ? \App\Models\Area::where('city_id', $order->city_id)->get(['id', 'name_ar', 'name_en'])
             : collect();
 
-        // 🔹 فلاغات عامة عن المستخدم
-        $isAdmin = $authUser->isAdmin();
-        $isDesigner = $authUser->isDesigner();
-
         $designerIsAssigned = ! is_null($order->designer_id);
         $designerIsCurrentUser = $designerIsAssigned && (int) $order->designer_id === (int) $authUser->id;
         $customDesignImages = $order->customDesignImagesFromIds();
@@ -126,15 +122,8 @@ class OrderWebController extends Controller
 
         $canChangeStatusHeader = true;
 
-        $canChangeDesignerHeader =
-            $isAdmin ||
-            (method_exists($authUser, 'isSupervisor') && $authUser->isSupervisor()) ||
-            (
-                $isDesigner
-                && (
-                    ! $order->designer_id || (int) $order->designer_id === (int) $authUser->id
-                )
-            );
+        $canChangeDesignerHeader = $authUser->canManageOrders()
+            || ($authUser->isDesigner() && (! $order->designer_id || $designerIsCurrentUser));
 
         $designerNameHeader = $order->designer->name ?? 'غير معيّن';
 
@@ -176,7 +165,6 @@ class OrderWebController extends Controller
         $hasSvg = (bool) ($svgRecord && $svgRecord->svg_code);
         $svgTitle = $svgRecord->title ?? $order->svg_title ?? null;
 
-        $canEditDesignFollowup = $isAdmin || $isDesigner;
         $designFollowupText = $order->design_followup_note;
 
         // صور الخريج (تصميم آخر + أمامية + خلفيات)
@@ -220,11 +208,6 @@ class OrderWebController extends Controller
         // 🔹 5) تبويب "تجليد الدفتر"
         // =========================
 
-        $isSupervisorAssigned = (method_exists($authUser, 'isSupervisor') && $authUser->isSupervisor() && (int) $order->designer_id === (int) $authUser->id);
-        $canEditBinding = $isAdmin || $isDesigner || $isSupervisorAssigned;
-        $canAddNote = $canEditBinding;
-        $canManageBindingFiles = $canEditBinding;
-
         $bindingInternalImages = $internalImages;
         $internalImagesCountBinding = $internalImagesCount;
 
@@ -239,7 +222,6 @@ class OrderWebController extends Controller
         // 🔹 6) تبويب "معلومات التوصيل"
         // =========================
 
-        $canEditDeliveryFollowup = $isAdmin || $isDesigner;
         $deliveryFollowupText = $order->delivery_followup_note;
 
         // نص الإهداء الموحّد
@@ -274,8 +256,7 @@ class OrderWebController extends Controller
             'decorations' => $decorations,
             'designers' => $designers,
 
-            'isAdmin' => $isAdmin,
-            'isDesigner' => $isDesigner,
+            'canEditOrderDetails' => $authUser->canEditOrderDetails(),
             'designerIsAssigned' => $designerIsAssigned,
             'designerIsCurrentUser' => $designerIsCurrentUser,
 
@@ -302,7 +283,6 @@ class OrderWebController extends Controller
             'hasSvg' => $hasSvg,
             'svgTitle' => $svgTitle,
             'svgRecord' => $svgRecord ?? null,
-            'canEditDesignFollowup' => $canEditDesignFollowup,
             'designFollowupText' => $designFollowupText,
             'frontSrc' => $frontSrc,
             'anotherSrc' => $anotherSrc,
@@ -323,13 +303,9 @@ class OrderWebController extends Controller
             'giftTitleBinding' => $giftTitleBinding,
             'giftTypeBinding' => $giftTypeBinding,
             'transparentImagePath' => $transparentImagePath,
-            'canEditBinding' => $canEditBinding,
-            'canManageBindingFiles' => $canManageBindingFiles,
-            'canAddNote' => $canAddNote,
             'bindingFollowupText' => $bindingFollowupText,
 
             // تبويب "معلومات التوصيل"
-            'canEditDeliveryFollowup' => $canEditDeliveryFollowup,
             'deliveryFollowupText' => $deliveryFollowupText,
 
             // نص الإهداء الموحّد
@@ -502,7 +478,7 @@ class OrderWebController extends Controller
 
         // 🚫 إخفاء طلبات "قيد التجهيز" و "خرج مع التوصيل" عن المصممين
         $authUser = auth()->user();
-        if ($authUser->isDesigner() && ! $authUser->isAdmin() && ! $authUser->isSupervisor()) {
+        if ($authUser->isDesigner() && ! $authUser->canManageOrders()) {
             $query->whereNotIn('status', ['preparing', 'out_for_delivery']);
             if ($authUser->isPenalized()) {
                 $query->where(function ($q) {
@@ -941,6 +917,8 @@ class OrderWebController extends Controller
      */
     public function trashedOrders()
     {
+        abort_unless(auth()->user()->isAdmin(), 403);
+
         return view('admin.order.trashed');
     }
 
@@ -1074,7 +1052,7 @@ class OrderWebController extends Controller
         $user = auth()->user();
 
         // Only admins, supervisors, and printers can do this.
-        if (! $user->isAdmin() && ! $user->isSupervisor() && ! $user->isPrinter()) {
+        if (! $user->canManageOrders() && ! $user->isPrinter()) {
             return response()->json(['success' => false, 'message' => 'غير مصرح لك بتغيير الحالة.'], 403);
         }
 
@@ -1637,7 +1615,7 @@ class OrderWebController extends Controller
         $order = Order::findOrFail($request->order_id);
         $user = $request->user();
 
-        if ($user->isDesigner() && $user->isPenalized() && ! $user->isAdmin() && ! $user->isSupervisor()) {
+        if ($user->isDesigner() && ! $user->canManageOrders() && $user->isPenalized()) {
             // Prevent them from taking new orders
             if ($request->designer_id == $user->id && $order->designer_id != $user->id) {
                 return response()->json([
@@ -1647,8 +1625,7 @@ class OrderWebController extends Controller
             }
         }
 
-        // ✅ لو مو Admin ومو Supervisor
-        if (! $user->isAdmin() && ! $user->isSupervisor()) {
+        if (! $user->canManageOrders()) {
 
             // لازم يكون Designer أصلاً
             if (! $user->isDesigner()) {
@@ -1702,12 +1679,7 @@ class OrderWebController extends Controller
         $user = $request->user();
         $order = Order::with('bookDecoration')->findOrFail($id);
 
-        $canUpdate = $user->isAdmin()
-            || $user->isDesigner()
-            || (method_exists($user, 'isSupervisor') && $user->isSupervisor() && (int) $order->designer_id === (int) $user->id);
-
-        // 🛡️ فقط أدمن أو ديزاينر أو مشرف مسند له الطلب
-        if (! $canUpdate) {
+        if (! $user->canEditOrderDetails()) {
             if ($request->ajax() || $request->wantsJson()) {
                 return response()->json([
                     'success' => false,
@@ -1821,8 +1793,7 @@ class OrderWebController extends Controller
         /** @var \App\Models\User $user */
         $user = $request->user();
 
-        // 🛡️ فقط أدمن أو ديزاينر
-        if (! $user->isAdmin() && ! $user->isDesigner()) {
+        if (! $user->canEditOrderDetails()) {
             if ($request->expectsJson()) {
                 return response()->json([
                     'success' => false,
@@ -1875,8 +1846,7 @@ class OrderWebController extends Controller
         /** @var \App\Models\User $user */
         $user = $request->user();
 
-        // 🛡️ فقط أدمن أو ديزاينر
-        if (! $user->isAdmin() && ! $user->isDesigner()) {
+        if (! $user->canEditOrderDetails()) {
             if ($request->expectsJson()) {
                 return response()->json([
                     'success' => false,
@@ -2046,7 +2016,7 @@ class OrderWebController extends Controller
     {
         $user = $request->user();
 
-        if (! $user->isAdmin() && ! $user->isDesigner()) {
+        if (! $user->canEditOrderDetails()) {
             if ($request->expectsJson()) {
                 return response()->json([
                     'success' => false,
@@ -2096,7 +2066,7 @@ class OrderWebController extends Controller
     public function updateOrderCoreData(Request $request, Order $order)
     {
         $user = $request->user();
-        if (! $user->isAdmin() && ! $user->isDesigner()) {
+        if (! $user->canEditOrderDetails()) {
             abort(403, 'غير مصرح لك بتعديل بيانات الطلب.');
         }
 
@@ -2121,7 +2091,7 @@ class OrderWebController extends Controller
     public function updateGraduateInfo(Request $request, Order $order)
     {
         $user = $request->user();
-        if (! $user->isAdmin() && ! $user->isDesigner()) {
+        if (! $user->canEditOrderDetails()) {
             abort(403, 'غير مصرح لك بتعديل بيانات الخريج.');
         }
 
@@ -2249,7 +2219,7 @@ class OrderWebController extends Controller
     public function updateInternalBook(Request $request, Order $order)
     {
         $user = $request->user();
-        if (! $user->isAdmin() && ! $user->isDesigner()) {
+        if (! $user->canEditOrderDetails()) {
             abort(403, 'غير مصرح لك بتعديل الدفتر من الداخل.');
         }
 
@@ -2311,11 +2281,7 @@ class OrderWebController extends Controller
     public function updateBindingTab(Request $request, Order $order)
     {
         $user = $request->user();
-        $canUpdate = $user->isAdmin()
-            || $user->isDesigner()
-            || (method_exists($user, 'isSupervisor') && $user->isSupervisor() && (int) $order->designer_id === (int) $user->id);
-
-        if (! $canUpdate) {
+        if (! $user->canEditOrderDetails()) {
             abort(403, 'غير مصرح لك بتعديل التجليد.');
         }
 
@@ -2431,11 +2397,7 @@ class OrderWebController extends Controller
         $user = $request->user();
         $order = Order::findOrFail($id);
 
-        $canDelete = $user->isAdmin()
-            || $user->isDesigner()
-            || (method_exists($user, 'isSupervisor') && $user->isSupervisor() && (int) $order->designer_id === (int) $user->id);
-
-        if (! $canDelete) {
+        if (! $user->canEditOrderDetails()) {
             return response()->json(['success' => false, 'message' => 'غير مصرح لك بحذف الصور.'], 403);
         }
 
@@ -2549,7 +2511,7 @@ class OrderWebController extends Controller
     public function updateDesignImage(Request $request, Order $order)
     {
         $user = $request->user();
-        if (! $user->isAdmin() && ! $user->isDesigner()) {
+        if (! $user->canEditOrderDetails()) {
             abort(403, 'غير مصرح لك بتعديل التصميم.');
         }
 
@@ -2576,7 +2538,7 @@ class OrderWebController extends Controller
     public function updateCustomDesignImage(Request $request, Order $order)
     {
         $user = $request->user();
-        if (! $user->isAdmin() && ! $user->isDesigner()) {
+        if (! $user->canEditOrderDetails()) {
             abort(403, 'غير مصرح لك بتعديل صور تصميم آخر.');
         }
 

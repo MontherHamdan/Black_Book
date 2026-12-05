@@ -151,18 +151,34 @@ class OrderDeletionPermissionsTest extends TestCase
             ->assertSee('btn-add-note', false);
     }
 
-    public function test_supervisor_cannot_permanently_delete_or_restore_orders(): void
+    public function test_supervisor_cannot_open_trash_permanently_delete_or_restore_orders(): void
     {
         $this->signIn(User::ROLE_SUPERVISOR);
         $order = $this->createOrder();
         $order->delete();
 
+        $this->get(route('orders.index'))->assertDontSee(route('orders.trashed'), false);
+        $this->get(route('orders.trashed'))->assertForbidden();
+        $this->getJson(route('orders.trashed.fetch'))->assertForbidden();
         $this->deleteJson(route('orders.forceDestroy', $order->id))->assertForbidden();
         $this->postJson(route('orders.bulkForceDelete'), ['order_ids' => [$order->id]])->assertForbidden();
         $this->postJson(route('orders.restore', $order->id))->assertForbidden();
         $this->postJson(route('orders.bulkRestore'), ['order_ids' => [$order->id]])->assertForbidden();
 
         $this->assertSoftDeleted('orders', ['id' => $order->id]);
+    }
+
+    public function test_admin_can_open_trash_and_restore_an_order(): void
+    {
+        $this->signIn(User::ROLE_ADMIN);
+        $order = $this->createOrder();
+        $order->delete();
+
+        $this->get(route('orders.trashed'))->assertOk();
+        $this->getJson(route('orders.trashed.fetch'))->assertOk()->assertJsonPath('data.0.id', $order->id);
+        $this->postJson(route('orders.restore', $order->id))->assertOk();
+
+        $this->assertNotSoftDeleted('orders', ['id' => $order->id]);
     }
 
     public function test_guests_cannot_delete_orders(): void

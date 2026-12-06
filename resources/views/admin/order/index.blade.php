@@ -17,6 +17,17 @@
             overflow: hidden;
         }
 
+        .orders-table-scroll {
+            overflow-x: auto;
+        }
+
+        #orders-table thead {
+            position: sticky;
+            top: var(--orders-header-offset, 0px);
+            z-index: 5;
+            background-color: var(--ct-secondary-bg, #fff);
+        }
+
         /* Header Style */
         .header-icon-box {
             width: 60px;
@@ -97,43 +108,6 @@
             margin-bottom: 0;
             border: none;
             width: 100% !important;
-        }
-
-        /* صف الـ child الخاص بالـ Responsive */
-        #orders-table tbody tr.child {
-            box-shadow: none;
-        }
-
-        #orders-table tbody tr.child td {
-            background-color: #f8fafc !important;
-            border-radius: 0 !important;
-            border: none !important;
-            padding: 0.75rem 1.5rem !important;
-            white-space: normal !important;
-        }
-
-        #orders-table tbody tr.child ul.dtr-details {
-            width: 100%;
-        }
-
-        #orders-table tbody tr.child ul.dtr-details li {
-            border-bottom: 1px solid #f1f5f9;
-            padding: 0.5rem 0;
-            font-size: 0.82rem;
-        }
-
-        /* زر الـ "+" */
-        table.dataTable.dtr-column>tbody>tr>td.dtr-control::before {
-            background-color: #6366f1;
-            border-color: #6366f1;
-            box-shadow: 0 2px 6px rgba(99, 102, 241, 0.35);
-            top: 50%;
-            transform: translateY(-50%);
-        }
-
-        table.dataTable.dtr-column>tbody>tr.parent>td.dtr-control::before {
-            background-color: #10b981;
-            border-color: #10b981;
         }
 
         #orders-table thead th {
@@ -482,7 +456,6 @@
                                 <th>السعر</th>
                                 <th class="text-center">حالة الخصم</th>
                                 <th class="text-center">الإجراءات</th>
-                                <th width="30"></th>
                             </tr>
                         </thead>
                     </table>
@@ -612,9 +585,6 @@
     <script src="https://code.jquery.com/jquery-3.7.0.min.js"></script>
     <script src="https://cdn.datatables.net/1.13.5/js/jquery.dataTables.min.js"></script>
     <script src="https://cdn.datatables.net/1.13.5/js/dataTables.bootstrap5.min.js"></script>
-    <link href="https://cdn.datatables.net/responsive/2.5.0/css/responsive.bootstrap5.min.css" rel="stylesheet">
-    <script src="https://cdn.datatables.net/responsive/2.5.0/js/dataTables.responsive.min.js"></script>
-    <script src="https://cdn.datatables.net/responsive/2.5.0/js/responsive.bootstrap5.min.js"></script>
 
     <style>
         /* === Group Search Autocomplete Widget === */
@@ -653,13 +623,6 @@
             font-size: 0.78rem;
             padding: 0.25rem 0.5rem;
             height: auto;
-        }
-
-        table.dataTable.dtr-inline.collapsed>tbody>tr>td.dtr-control::before,
-        table.dataTable.dtr-inline.collapsed>tbody>tr>th.dtr-control::before {
-            background-color: #6366f1;
-            border-color: #6366f1;
-            box-shadow: 0 2px 6px rgba(99, 102, 241, 0.4);
         }
 
         #groupSearchInput {
@@ -839,14 +802,9 @@
                 processing: true,
                 serverSide: true,
                 autoWidth: false,
-                responsive: {
-                    details: {
-                        type: 'column',
-                        target: -1
-                    }
-                },
+                responsive: false,
                 order: [
-                    [0, 'desc']
+                    [{{ auth()->user()->canDeleteOrders() ? 1 : 0 }}, 'desc']
                 ],
                 ajax: {
                     url: '{{ route('orders.fetch') }}',
@@ -881,7 +839,6 @@
                             name: 'checkbox',
                             orderable: false,
                             searchable: false,
-                            responsivePriority: 1,
                             width: '40px',
                             render: function(data, type, row) {
                                 return `<input type="checkbox" class="order-checkbox" value="${row.id}" data-order-id="${row.id}">`;
@@ -890,7 +847,6 @@
                     @endif {
                         data: 'id',
                         name: 'id',
-                        responsivePriority: 1,
                         width: '70px',
                         render: function(data, type, row) {
                             return `<a href="/orders/${data}" class="btn btn-primary btn-sm px-2 py-1" style="font-size:0.78rem;">${data}</a>`;
@@ -902,7 +858,6 @@
                         data: 'data',
                         name: 'data',
                         orderable: false,
-                        responsivePriority: 8,
                         className: 'text-nowrap',
                         width: '130px'
                     },
@@ -910,7 +865,6 @@
                         data: 'status',
                         name: 'status',
                         orderable: false,
-                        responsivePriority: 2,
                         render: function(data, type, row) {
                             if (type !== 'display') return data;
                             const label = $('<span>').text(STATUS_FILTERS[data]?.label || data || '—').html();
@@ -929,7 +883,6 @@
                         data: 'designer',
                         name: 'designer',
                         orderable: false,
-                        responsivePriority: 3,
                         className: 'text-nowrap',
                         width: '150px',
                         searchable: false,
@@ -966,18 +919,16 @@
                         data: 'username',
                         name: 'username',
                         orderable: false,
-                        responsivePriority: 4,
                         render: function(data, type, row) {
                             if (type !== 'display') return data;
                             const name = $('<span>').text(data || '').html();
-                            return name + (row.customer_edited_at ? '<div class="badge badge-warning mt-1">عدّله العميل — راجع سجل التعديلات</div>' : '');
+                            return name + (row.customer_edited_at ? '<div class=" mt-1">عدّله العميل — راجع سجل التعديلات</div>' : '');
                         }
                     },
                     {
                         data: 'order',
                         name: 'order',
                         orderable: false,
-                        responsivePriority: 9,
                         className: 'text-nowrap'
                     },
                     {
@@ -986,7 +937,6 @@
                         name: 'governorate',
                         title: 'المنطقة',
                         orderable: false,
-                        responsivePriority: 6,
                         render: function(data, type, row) {
                             const gov = (data && data.name_ar) ? data.name_ar :
                                 (typeof data === 'string' ? data :
@@ -1002,7 +952,6 @@
                         name: 'school_name',
                         title: 'الجامعة او الديبلوم',
                         orderable: false,
-                        responsivePriority: 10,
                         render: function(data, type, row) {
                             if (data && data.name) {
                                 if (data.type === 'diploma') {
@@ -1037,7 +986,6 @@
                         name: 'phone',
                         title: 'الهاتف',
                         orderable: false,
-                        responsivePriority: 5,
                         render: function(data, type, row) {
                             let phone1Html = '';
                             if (data) {
@@ -1060,7 +1008,6 @@
                         data: 'price',
                         name: 'price',
                         orderable: false,
-                        responsivePriority: 7,
                         render: function(data, type, row) {
                             // لو طلب مجموعة وعنده سعر مطبق محسوب → اعرضه
                             if (row.discount_info && row.discount_info.is_group && row.discount_info
@@ -1081,7 +1028,6 @@
                         className: 'text-center',
                         orderable: false,
                         searchable: false,
-                        responsivePriority: 7,
                         render: function(data) {
                             return window.orderDiscountDetails.renderBadge(data).outerHTML;
                         }
@@ -1091,18 +1037,7 @@
                         name: 'actions',
                         className: 'text-center',
                         orderable: false,
-                        searchable: false,
-                        responsivePriority: 1
-                    },
-                    {
-                        // عمود التحكم الخاص بالـ Responsive - يُضاف تلقائياً
-                        data: null,
-                        defaultContent: '',
-                        className: 'dtr-control text-center',
-                        orderable: false,
-                        searchable: false,
-                        responsivePriority: 1,
-                        width: '30px'
+                        searchable: false
                     }
                 ],
                 language: {
@@ -1279,7 +1214,25 @@
 
                 }
             }); // ← نهاية DataTable config
-            // Fix: dropdown clipped by overflow:auto in .table-responsive on mobile
+
+            const tableNode = table.table().node();
+            $(tableNode).wrap('<div class="orders-table-scroll" tabindex="0" role="region" aria-label="جدول الطلبات"></div>');
+            const tableScroll = tableNode.parentElement;
+            const topbar = document.querySelector('.navbar-custom');
+            const updateHeaderOffset = () => {
+                const topbarBottom = getComputedStyle(topbar).position === 'fixed'
+                    ? topbar.getBoundingClientRect().bottom
+                    : 0;
+                // Sticky offsets are relative to the table's horizontal scroll container.
+                const offset = Math.max(0, topbarBottom - tableScroll.getBoundingClientRect().top);
+                tableScroll.style.setProperty('--orders-header-offset', `${offset}px`);
+            };
+            window.addEventListener('scroll', updateHeaderOffset, { passive: true });
+            const tableLayoutObserver = new ResizeObserver(updateHeaderOffset);
+            tableLayoutObserver.observe(topbar);
+            tableLayoutObserver.observe(tableScroll);
+
+            // Keep row menus visible over the horizontal scroll container.
             $(document).on('show.bs.dropdown', '#orders-table .dropdown', function() {
                 $(this).find('.dropdown-menu').css({
                     position: 'fixed',

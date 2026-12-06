@@ -1061,7 +1061,7 @@
                         name: 'price',
                         orderable: false,
                         responsivePriority: 7,
-                        render: function(data) {
+                        render: function(data, type, row) {
                             // لو طلب مجموعة وعنده سعر مطبق محسوب → اعرضه
                             if (row.discount_info && row.discount_info.is_group && row.discount_info
                                 .applied_price !== null) {
@@ -1082,7 +1082,7 @@
                         orderable: false,
                         searchable: false,
                         responsivePriority: 7,
-                        render: function(data, type, row) {
+                        render: function(data) {
                             return window.orderDiscountDetails.renderBadge(data).outerHTML;
                         }
                     },

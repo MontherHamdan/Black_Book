@@ -10,17 +10,16 @@ use App\Models\DiscountCode;
 use App\Models\Governorate;
 use App\Models\Note;
 use App\Models\Order;
-use App\Models\Plan;
 use App\Models\SvgName;
 use App\Models\University;
 use App\Models\User;
 use App\Models\UserImage;
 use App\Services\CustomerOrderEditing;
 use App\Services\GroupDispatch;
+use App\Services\OrderDiscountDetails;
 use App\Support\ArabicNameNormalizer;
 use App\Traits\LogesTechsIntegration;
 use ArPHP\I18N\Arabic;
-use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -33,6 +32,8 @@ use Maatwebsite\Excel\Facades\Excel;
 class OrderWebController extends Controller
 {
     use LogesTechsIntegration;
+
+    public function __construct(private readonly OrderDiscountDetails $discountDetails) {}
 
     public function index(Request $request)
     {
@@ -247,7 +248,7 @@ class OrderWebController extends Controller
 
         if ($order->discountCode && $order->discountCode->is_group) {
             // Group progress must never recalculate the saved order price.
-            $group = $this->groupStats($order->discountCode);
+            $group = $this->discountDetails->groupStats($order->discountCode);
             if ($group['incomplete'] && $order->group_pricing_batch_id === null) {
                 $groupWarning = array_merge($order->pricingSummary(), [
                     'applied_plan' => $order->discountCode->plan?->title ?? ($order->discountCode->code_name ?: $order->discountCode->discount_code),
@@ -361,46 +362,6 @@ class OrderWebController extends Controller
         $statusClass = $statusConfig[$order->status]['class'] ?? 'badge-secondary';
 
         return view('admin.order.invoice', compact('order', 'statusLabel', 'statusClass'));
-    }
-
-    private function groupStats(DiscountCode $code, ?Collection $ladder = null): array
-    {
-        $ladder ??= Plan::ladder();
-        $count = $code->activeOrderCount();
-        $linkedPlan = $code->plan;
-        $required = Plan::firstDiscountThreshold($linkedPlan, $ladder);
-        $currentPlan = Plan::groupPlanFor($count, $linkedPlan, $ladder);
-        $nextPlan = $ladder->firstWhere('min_orders', '>', $count);
-        $planDetails = static fn (Plan $plan): array => [
-            'title' => $plan->title,
-            'range' => $plan->min_orders === null ? null : $plan->rangeLabel(),
-        ];
-        $linkedStatus = match (true) {
-            $linkedPlan === null => null,
-            $ladder->isEmpty() || $linkedPlan->covers($count) => 'applied',
-            $linkedPlan->min_orders === null => 'no_range',
-            $count < $linkedPlan->min_orders => 'pending',
-            default => 'passed',
-        };
-
-        return [
-            'count' => $count,
-            'required' => $required,
-            'discount' => max(0, (float) ($currentPlan?->discount_price ?? 0)),
-            'incomplete' => $required !== null && $count < $required,
-            'plans' => [
-                'current' => $currentPlan ? $planDetails($currentPlan) : null,
-                'next' => $nextPlan ? $planDetails($nextPlan) + ['remaining' => $nextPlan->min_orders - $count] : null,
-                'linked' => $linkedPlan ? $planDetails($linkedPlan) + [
-                    'status' => $linkedStatus,
-                    'remaining' => match ($linkedStatus) {
-                        'pending' => $linkedPlan->min_orders - $count,
-                        'applied', 'passed' => 0,
-                        default => null,
-                    },
-                ] : null,
-            ],
-        ];
     }
 
     private function statusConfig(): array
@@ -615,9 +576,8 @@ class OrderWebController extends Controller
             ->orderBy($sortColumn, $sortDirection)
             ->paginate($perPage, ['*'], 'page', $page);
 
-        $groupStats = [];
-        $ladder = null;
-        $formattedOrders = $orders->getCollection()->map(function ($order) use ($duplicatePhones, $duplicateNames, &$groupStats, &$ladder) {
+        $discountsByOrder = $this->discountDetails->forOrders($orders->getCollection());
+        $formattedOrders = $orders->getCollection()->map(function ($order) use ($duplicatePhones, $duplicateNames, $discountsByOrder) {
             // ⏱️ معالجة التاريخ بأمان
             try {
                 $createdAt = $order->created_at
@@ -636,29 +596,6 @@ class OrderWebController extends Controller
             $statusDiff = $createdAt
                 ? $createdAt->diffForHumans()
                 : '';
-
-            // 🔸 بيانات الخصم
-            $discountInfo = null;
-            if ($order->discountCode) {
-                $dc = $order->discountCode;
-                $isGroup = (bool) $dc->is_group;
-                // One count per code per page, not one per row.
-                $group = $isGroup ? ($groupStats[$dc->id] ??= $this->groupStats($dc, $ladder ??= Plan::ladder())) : null;
-
-                $locked = $order->group_pricing_batch_id !== null;
-                $prices = $order->pricingSummary();
-                $discountInfo = array_merge($prices, [
-                    'code' => $dc->discount_code,
-                    'name' => $dc->code_name,
-                    'is_group' => $isGroup,
-                    'group_count' => $group['count'] ?? null,
-                    'required_count' => $group['required'] ?? null,
-                    'incomplete' => ! $locked && ($group['incomplete'] ?? false),
-                    'group_discount' => $locked ? $prices['discount_amount'] : ($group['discount'] ?? null),
-                    'locked' => $locked,
-                    'group_plans' => $group['plans'] ?? null,
-                ]);
-            }
 
             // 🎓 الجامعة أو الدبلوم / الكلية (مع دعم جامعة التوصيل)
             $institution = null;
@@ -714,7 +651,7 @@ class OrderWebController extends Controller
                     'name' => $order->designer->name,
                 ] : null,
 
-                'discount_info' => $discountInfo,
+                'discount_info' => $discountsByOrder[$order->id] ?? null,
 
                 'actions' => view('admin.order.partials.actions', compact('order'))->render(),
             ];

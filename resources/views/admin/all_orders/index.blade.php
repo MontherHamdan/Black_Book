@@ -139,6 +139,7 @@
                             <th>المحافظة</th>
                             <th>الجامعة / الكلية</th>
                             <th>السعر</th>
+                            <th class="text-center">حالة الخصم</th>
                             <th>التاريخ</th>
                             <th></th>
                         </tr>
@@ -148,6 +149,7 @@
                             @php
                                 $stClass = 'ao-st-' . str_replace(' ', '_', $order->status);
                                 $stLabel = $statusLabels[$order->status] ?? $order->status;
+                                $discount = $discountsByOrder[$order->id] ?? null;
                             @endphp
                             <tr>
                                 <td><span class="ao-order-id">{{ $order->id }}</span></td>
@@ -177,6 +179,15 @@
                                     @endif
                                 </td>
                                 <td class="fw-bold text-success">{{ $order->final_price_with_discount ?? $order->final_price ?? 0 }} د.أ</td>
+                                <td class="text-center">
+                                    @if ($discount)
+                                        <span data-order-discount-cell="{{ \Illuminate\Support\Js::encode($discount) }}">
+                                            <bdi>{{ $discount['is_group'] ? ($discount['name'] ?: $discount['code']) : $discount['code'] }}</bdi>
+                                        </span>
+                                    @else
+                                        <span class="no-discount">—</span>
+                                    @endif
+                                </td>
                                 <td class="text-muted small">{{ $order->created_at ? $order->created_at->format('Y-m-d') : '' }}</td>
                                 <td>
                                     <a href="{{ route('orders.show', $order->id) }}" class="btn btn-outline-primary btn-sm ao-btn">
@@ -193,5 +204,7 @@
         <div class="d-flex justify-content-end mt-3">
             {{ $orders->links() }}
         </div>
+
+        @include('admin.order.partials.discount-details')
     @endif
 @endsection

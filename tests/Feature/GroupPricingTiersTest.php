@@ -90,6 +90,45 @@ class GroupPricingTiersTest extends TestCase
         return collect($rows)->firstWhere('id', $order->id)['discount_info'];
     }
 
+    public function test_order_lists_show_the_applied_code_and_share_discount_details(): void
+    {
+        $this->actAsAdmin();
+        Schema::create('users', function (Blueprint $table) {
+            $table->id();
+            $table->string('name');
+            $table->string('role');
+        });
+        $groupCode = $this->code('GROUP-15');
+        $groupCode->update(['code_name' => 'دفعة الجامعة']);
+        $groupOrder = $this->order($groupCode);
+        $individualCode = DiscountCode::create([
+            'discount_code' => 'SAVE-15',
+            'code_name' => 'خصم التخرج',
+            'is_group' => false,
+        ]);
+        $individualOrder = $this->order($individualCode, ['final_price_with_discount' => 17]);
+        $noDiscountOrder = Order::create(['status' => 'new_order', 'final_price' => 20]);
+
+        $this->get(route('orders.index'))->assertOk()
+            ->assertSee('كود الخصم المستخدم')
+            ->assertSee('id="orderDiscountModal"', false);
+
+        $allOrders = $this->get(route('all-orders.index'))->assertOk()
+            ->assertSee('حالة الخصم')
+            ->assertSee('كود الخصم المستخدم')
+            ->assertSee('id="orderDiscountModal"', false)
+            ->assertSee('دفعة الجامعة')
+            ->assertSee('SAVE-15');
+
+        $discounts = $allOrders->viewData('discountsByOrder');
+        $this->assertArrayNotHasKey($noDiscountOrder->id, $discounts);
+        $this->assertSame('GROUP-15', $discounts[$groupOrder->id]['code']);
+        $this->assertSame('SAVE-15', $discounts[$individualOrder->id]['code']);
+        $this->assertSame(3.0, $discounts[$individualOrder->id]['discount_amount']);
+        $this->assertEquals($this->discountOnOrdersPage($groupOrder), $discounts[$groupOrder->id]);
+        $this->assertEquals($this->discountOnOrdersPage($individualOrder), $discounts[$individualOrder->id]);
+    }
+
     public function test_orders_page_tracks_next_and_linked_plans_separately_from_a_locked_order_price(): void
     {
         $this->actAsAdmin();

@@ -426,63 +426,6 @@
             border-color: #6366f1;
             box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.1);
         }
-
-        /* Discount badges */
-        .badge-discount {
-            font-size: 0.7rem;
-            padding: 0.3rem 0.65rem;
-            border-radius: 50rem;
-            font-weight: 700;
-            display: inline-flex;
-            align-items: center;
-            gap: 0.3rem;
-            white-space: nowrap;
-        }
-
-        .badge-individual {
-            background: rgba(16, 185, 129, 0.1);
-            color: #059669;
-            border: 1px solid rgba(16, 185, 129, 0.25);
-        }
-
-        .badge-group-ok {
-            background: rgba(99, 102, 241, 0.1);
-            color: #4f46e5;
-            border: 1px solid rgba(99, 102, 241, 0.25);
-        }
-
-        .badge-group-warn {
-            background: rgba(245, 158, 11, 0.12);
-            color: #b45309;
-            border: 1px solid rgba(245, 158, 11, 0.3);
-            animation: pulse-warn 1.8s ease-in-out infinite;
-        }
-
-        .js-group-discount-details:hover {
-            filter: brightness(0.9);
-        }
-
-        .js-group-discount-details:focus-visible {
-            outline: 2px solid currentColor;
-            outline-offset: 2px;
-        }
-
-        @keyframes pulse-warn {
-
-            0%,
-            100% {
-                box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.3);
-            }
-
-            50% {
-                box-shadow: 0 0 0 5px rgba(245, 158, 11, 0);
-            }
-        }
-
-        .no-discount {
-            font-size: 0.72rem;
-            color: #94a3b8;
-        }
     </style>
 
 
@@ -664,71 +607,7 @@
         </div>
     </div>
 
-    <div class="modal fade premium-modal" id="groupDiscountModal" tabindex="-1" dir="rtl"
-        aria-labelledby="groupDiscountTitle" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
-            <div class="modal-content">
-                <div class="modal-header align-items-start gap-3">
-                    <div>
-                        <h5 class="modal-title" id="groupDiscountTitle">
-                            <i class="fas fa-users text-primary ms-1" aria-hidden="true"></i> تفاصيل خصم المجموعة
-                        </h5>
-                        <p id="groupDiscountName" class="text-muted small mb-0 mt-1"></p>
-                    </div>
-                    <button type="button" class="btn-close m-0" data-bs-dismiss="modal" aria-label="إغلاق"></button>
-                </div>
-
-                <div class="modal-body text-end">
-                    <dl class="row g-3 rounded-3 bg-light px-3 pb-3 mt-0 mb-3">
-                        <div class="col-5">
-                            <dt class="small text-muted">الطلبات الفعّالة</dt>
-                            <dd class="fs-3 fw-bold text-primary mb-0" id="groupDiscountCount"></dd>
-                        </div>
-                        <div class="col-7">
-                            <dt class="small text-muted">الخطة الحالية للمجموعة</dt>
-                            <dd class="fw-bold mb-0 mt-1" id="groupDiscountCurrentPlan"></dd>
-                        </div>
-                    </dl>
-
-                    <dl class="mb-3">
-                        <div class="border-bottom py-2">
-                            <dt>الخطة التالية</dt>
-                            <dd class="mb-0 mt-1" id="groupDiscountNextPlan"></dd>
-                            <dd class="small fw-bold text-primary mb-0" id="groupDiscountNextRemaining"></dd>
-                        </div>
-                        <div class="py-2">
-                            <dt>الخطة المرتبطة بالكود</dt>
-                            <dd class="mb-0 mt-1" id="groupDiscountLinkedPlan"></dd>
-                            <dd class="small fw-bold text-primary mb-0" id="groupDiscountLinkedRemaining"></dd>
-                        </div>
-                    </dl>
-
-                    <section class="border-top pt-3" aria-labelledby="groupDiscountOrderPriceLabel">
-                        <div class="d-flex align-items-center gap-2 mb-2">
-                            <h6 class="mb-0" id="groupDiscountOrderPriceLabel">سعر هذا الطلب</h6>
-                            <span id="groupDiscountLocked" class="badge badge-group-ok d-none">
-                                <i class="fas fa-lock ms-1" aria-hidden="true"></i> السعر مثبّت
-                            </span>
-                        </div>
-                        <dl class="row g-2 small mb-0">
-                            <div class="col-4">
-                                <dt class="text-muted">السعر الأصلي</dt>
-                                <dd class="mb-0" id="groupDiscountOriginalPrice"></dd>
-                            </div>
-                            <div class="col-4">
-                                <dt class="text-muted">خصم الطلب</dt>
-                                <dd class="mb-0" id="groupDiscountAmount"></dd>
-                            </div>
-                            <div class="col-4">
-                                <dt class="text-muted">السعر بعد الخصم</dt>
-                                <dd class="fw-bold mb-0" id="groupDiscountAppliedPrice"></dd>
-                            </div>
-                        </dl>
-                    </section>
-                </div>
-            </div>
-        </div>
-    </div>
+    @include('admin.order.partials.discount-details')
     <link href="https://cdn.datatables.net/1.13.5/css/dataTables.bootstrap5.min.css" rel="stylesheet">
     <script src="https://code.jquery.com/jquery-3.7.0.min.js"></script>
     <script src="https://cdn.datatables.net/1.13.5/js/jquery.dataTables.min.js"></script>
@@ -1182,7 +1061,7 @@
                         name: 'price',
                         orderable: false,
                         responsivePriority: 7,
-                        render: function(data, type, row) {
+                        render: function(data) {
                             // لو طلب مجموعة وعنده سعر مطبق محسوب → اعرضه
                             if (row.discount_info && row.discount_info.is_group && row.discount_info
                                 .applied_price !== null) {
@@ -1204,32 +1083,7 @@
                         searchable: false,
                         responsivePriority: 7,
                         render: function(data, type, row) {
-                            if (!data) {
-                                return '<span class="no-discount">—</span>';
-                            }
-                            if (!data.is_group) {
-                                return $('<span>', {
-                                    class: 'badge-discount badge-individual',
-                                    title: data.name || data.code,
-                                }).html('<i class="fas fa-user" aria-hidden="true"></i> فردي')[0].outerHTML;
-                            }
-
-                            const count = Number(data.group_count ?? 0);
-                            const groupDiscount = Number(data.group_discount ?? 0);
-                            const amount = groupDiscount % 1 ? groupDiscount.toFixed(2) : groupDiscount;
-                            const summary = data.incomplete
-                                ? `${count}/${Number(data.required_count)}`
-                                : `${count} طلب · خصم ${amount} د`;
-                            const stateClass = data.incomplete ? 'badge-group-warn' : 'badge-group-ok';
-                            const icon = data.incomplete ? 'fa-exclamation-triangle' : 'fa-info-circle';
-                            return `<button type="button" class="badge-discount ${stateClass} js-group-discount-details"
-                                data-order-id="${Number(row.id)}" aria-haspopup="dialog" aria-controls="groupDiscountModal"
-                                title="عرض تفاصيل خصم المجموعة">
-                                <i class="fas fa-users" aria-hidden="true"></i> مجموعة
-                                <span>(${summary})</span>
-                                ${data.locked ? '<i class="fas fa-lock" aria-hidden="true"></i>' : ''}
-                                <i class="fas ${icon}" aria-hidden="true"></i>
-                            </button>`;
+                            return window.orderDiscountDetails.renderBadge(data).outerHTML;
                         }
                     },
                     {
@@ -1895,45 +1749,6 @@
                     $('#selectAllOrders').prop('checked', false);
                 });
             @endif
-            $(document).on('click', '.js-group-discount-details', function() {
-                const trigger = this;
-                const order = table.rows({ page: 'current' }).data().toArray()
-                    .find(row => String(row.id) === trigger.dataset.orderId);
-                const info = order?.discount_info;
-                if (!info?.is_group) return;
-
-                const { current, next, linked } = info.group_plans ?? {};
-                const planLabel = (plan, fallback) => plan
-                    ? [plan.title, plan.range].filter(Boolean).join(' · ')
-                    : fallback;
-                const remainingLabel = count => `متبقي ${count} طلب`;
-                const linkedProgress = {
-                    applied: 'الخطة مطبّقة حاليًا',
-                    passed: 'المجموعة تجاوزت مدى الخطة',
-                    no_range: 'الخطة بدون مدى طلبات',
-                };
-                const money = value => `${Number(value ?? 0).toFixed(2)} د.أ`;
-
-                $('#groupDiscountName').text([...new Set([info.name, info.code].filter(Boolean))].join(' · '));
-                $('#groupDiscountCount').text(info.group_count);
-                $('#groupDiscountCurrentPlan').text(planLabel(current, 'لا توجد خطة مطبّقة عند العدد الحالي'));
-                $('#groupDiscountNextPlan').text(planLabel(next, 'لا توجد خطة تالية'));
-                $('#groupDiscountNextRemaining').text(next ? remainingLabel(next.remaining) : '');
-                $('#groupDiscountLinkedPlan').text(planLabel(linked, 'لا توجد خطة مرتبطة بهذا الكود'));
-                $('#groupDiscountLinkedRemaining').text(linked?.status === 'pending'
-                    ? remainingLabel(linked.remaining)
-                    : (linkedProgress[linked?.status] ?? ''));
-                $('#groupDiscountLocked').toggleClass('d-none', !info.locked);
-                $('#groupDiscountOriginalPrice').text(money(info.original_price));
-                $('#groupDiscountAmount').text(money(info.discount_amount));
-                $('#groupDiscountAppliedPrice').text(money(info.applied_price));
-
-                const modal = $('#groupDiscountModal');
-                modal.one('hidden.bs.modal', () => {
-                    if (trigger.isConnected) trigger.focus();
-                });
-                modal.modal('show');
-            });
         }); // ← نهاية $(document).ready()
     </script>
 @endsection

@@ -21,12 +21,27 @@ class CustomerAccountService
     // Called inside the order transaction; the customer lock serializes retries.
     public function forCheckout(Request $request, array $data): Customer
     {
-        if ($customer = $this->current()) {
-            return Customer::whereKey($customer->id)->lockForUpdate()->firstOrFail();
+        $identity = $request->hasAny(['customer_name', 'customer_phone'])
+            ? $request->validate([
+                'customer_name' => 'required|string|max:255',
+                'customer_phone' => 'required|string|max:30',
+            ], [
+                'customer_name.required' => 'أدخل اسم العميل.',
+                'customer_name.max' => 'اسم العميل يجب ألا يزيد عن 255 حرفاً.',
+                'customer_phone.required' => 'أدخل رقم هاتف العميل.',
+                'customer_phone.max' => 'أدخل رقم هاتف أردني صحيح.',
+            ])
+            : [];
+        $signedIn = $this->current();
+        $phone = isset($identity['customer_phone'])
+            ? CustomerPhone::normalize($identity['customer_phone'], 'customer_phone')
+            : ($signedIn?->phone ?? CustomerPhone::normalize($data['user_phone_number']));
+        if ($signedIn && $signedIn->phone === $phone) {
+            return Customer::whereKey($signedIn->id)->lockForUpdate()->firstOrFail();
         }
-        $phone = CustomerPhone::normalize($data['user_phone_number']);
+
         $customer = Customer::firstOrCreate(['phone' => $phone], [
-            'name' => $data['username_ar'], 'password' => Hash::make($phone),
+            'name' => $identity['customer_name'] ?? $data['username_ar'], 'password' => Hash::make($phone),
         ]);
         $customer = Customer::whereKey($customer->id)->lockForUpdate()->firstOrFail();
         $password = $request->input('customer_password');

@@ -771,7 +771,6 @@
             <div class="brand-section">
                 <div class="brand-info">
                     <img src="{{ asset('assets/images/logo/logo.png') }}" onerror="this.src='{{ asset('assets/images/logo/logo.svg') }}';" alt="Black Book" class="brand-logo" height="42">
-                    <p>المتجر المتخصص في دفاتر التخرج والذكريات الفاخرة</p>
                 </div>
             </div>
 
@@ -930,13 +929,7 @@
                         <td class="item-spec-val">{{ $order->svg_title }}</td>
                     </tr>
                     @endif
-                    @if($order->gift_type && $order->gift_type !== 'none')
-                    <tr>
-                        <td>7</td>
-                        <td class="item-spec-name">الهدية المرفقة</td>
-                        <td class="item-spec-val">{{ $order->gift_title ?: $order->gift_type }}</td>
-                    </tr>
-                    @endif
+                   f
                     @if($order->note)
                     <tr>
                         <td>8</td>

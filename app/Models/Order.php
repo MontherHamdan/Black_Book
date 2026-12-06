@@ -17,10 +17,12 @@ class Order extends Model
 
     // Status constants
     public const STATUS_NEW_ORDER = 'new_order'; // طلب جديد
+    public const STATUS_POSTPONED = 'postponed';
     public const STATUS_NEEDS_MODIFICATION = 'needs_modification'; // يوجد تعديل
     public const STATUS_PENDING = 'Pending';
     public const STATUS_PREPARING = 'preparing';
     public const STATUS_COMPLETED = 'Completed';
+    public const STATUS_PRINTED = 'Printed';
     public const STATUS_SHIPPING = 'shipping'; // ضفتها لأنها بالكونترولر
     public const STATUS_OUT_FOR_DELIVERY = 'out_for_delivery';
     public const STATUS_RETURNED = 'returned';
@@ -186,6 +188,20 @@ class Order extends Model
             $query->whereNull('status')
                 ->orWhereNotIn('status', ['Canceled', 'canceled', 'Cancelled', 'cancelled']);
         });
+    }
+
+    public function scopeVisibleOnDashboard(Builder $query, User $user): Builder
+    {
+        if ($user->isDesigner() && ! $user->isAdmin()) {
+            $query->where(function (Builder $orders) use ($user) {
+                $orders->where('designer_id', $user->id)
+                    ->orWhere(fn (Builder $unassigned) => $unassigned
+                        ->where('status', self::STATUS_NEW_ORDER)
+                        ->whereNull('designer_id'));
+            });
+        }
+
+        return $query;
     }
 
     public function scopeNotDispatched(Builder $query): Builder

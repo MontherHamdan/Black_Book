@@ -624,6 +624,13 @@ textarea.form-control:focus {
 
 /* 🎨 ألوان حسب حالة الطلب داخل الكبسولة الجديدة */
 
+.badge-status.status-postponed,
+.status-badge-soft.status-postponed {
+  color: #475569;
+  background-color: #f1f5f9;
+  border-color: #cbd5e1;
+}
+
 .badge-status.status-pending {
   color: #92400e;
   background: #fffbeb;

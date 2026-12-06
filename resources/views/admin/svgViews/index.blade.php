@@ -1,6 +1,7 @@
 @extends('admin.layout')
 
 @section('content')
+    @php($itemCount = $svgs->count())
     <style>
         /* ستايلات الـ Modal الفخم */
         .modal-creative .modal-content {
@@ -149,28 +150,48 @@
             @endif
 
             <div class="card shadow-sm border-0">
-                <div class="d-flex justify-content-between align-items-center p-3">
+                <div class="d-flex flex-wrap gap-3 justify-content-between align-items-center p-3">
                     <h1 class="mb-0 text-primary">SVGs</h1>
-                    <a href="{{ route('svgs.create') }}" class="btn btn-success">
-                        <i class="fas fa-plus me-1"></i> Add New SVG
-                    </a>
+                    <div class="d-flex flex-wrap gap-2">
+                        @include('admin.display-order.controls', [
+                            'indexUrl' => route('svgs.index'),
+                            'reorderUrl' => route('svgs.index', ['reorder' => 1]),
+                            'updateUrl' => route('svgs.update-order'),
+                        ])
+                        @unless ($reordering)
+                            <a href="{{ route('svgs.create') }}" class="btn btn-success">
+                                <i class="fas fa-plus me-1"></i> Add New SVG
+                            </a>
+                        @endunless
+                    </div>
                 </div>
 
-                <div class="card-body">
-                    <table id="responsive-datatable" class="table table-striped table-bordered dt-responsive ">
+                <div class="card-body {{ $reordering ? 'table-responsive' : '' }}">
+                    @if ($reordering)
+                        @include('admin.display-order.instructions')
+                    @endif
+                    <table id="{{ $reordering ? 'display-order-table' : 'responsive-datatable' }}"
+                        class="table table-striped table-bordered {{ $reordering ? '' : 'dt-responsive' }}">
                         <thead>
                             <tr>
+                                <th scope="col" class="text-center text-nowrap">ترتيب العرض</th>
                                 <th class="text-center">ID</th>
                                 <th class="text-center">Title</th>
                                 <th class="text-center">Category</th>
                                 <th class="text-center">Preview</th>
-                                <th class="text-center">Copy Code</th>
-                                <th class="text-center">Actions</th>
+                                @unless ($reordering)
+                                    <th class="text-center">Copy Code</th>
+                                    <th class="text-center">Actions</th>
+                                @endunless
                             </tr>
                         </thead>
                         <tbody>
                             @forelse ($svgs as $svg)
-                                <tr>
+                                <tr data-id="{{ $svg->id }}">
+                                    @include('admin.display-order.cell', [
+                                        'itemLabel' => 'العبارة ' . ($svg->title ?? $svg->id),
+                                        'position' => $loop->iteration,
+                                    ])
                                     <td class="text-center align-middle">{{ $svg->id }}</td>
                                     <td class="text-center align-middle">{{ $svg->title ?? 'No Title' }}</td>
 
@@ -189,117 +210,126 @@
                                             </div>
                                         </div>
                                     </td>
-                                    <td class="text-center align-middle">
-                                        <button class="btn btn-outline-primary btn-sm copy-svg-button rounded-pill px-3">
-                                            <i class="fas fa-copy me-1"></i> Copy
-                                        </button>
-                                    </td>
-                                    <td class="text-center align-middle">
-                                        <div class="d-flex justify-content-center gap-2">
-                                            <a href="{{ route('svgs.edit', $svg->id) }}"
-                                                class="btn btn-sm btn-outline-warning rounded-circle" title="Edit SVG"
-                                                style="width: 32px; height: 32px; display: flex; align-items: center; justify-content: center;">
-                                                <i class="fas fa-edit"></i>
-                                            </a>
-
-                                            <button type="button" class="btn btn-sm btn-outline-danger rounded-circle"
-                                                title="Delete SVG" data-bs-toggle="modal"
-                                                data-bs-target="#deleteModal{{ $svg->id }}"
-                                                style="width: 32px; height: 32px; display: flex; align-items: center; justify-content: center;">
-                                                <i class="fas fa-trash"></i>
+                                    @unless ($reordering)
+                                        <td class="text-center align-middle">
+                                            <button class="btn btn-outline-primary btn-sm copy-svg-button rounded-pill px-3">
+                                                <i class="fas fa-copy me-1"></i> Copy
                                             </button>
-                                        </div>
-                                    </td>
+                                        </td>
+                                        <td class="text-center align-middle">
+                                            <div class="d-flex justify-content-center gap-2">
+                                                <a href="{{ route('svgs.edit', $svg->id) }}"
+                                                    class="btn btn-sm btn-outline-warning rounded-circle" title="Edit SVG"
+                                                    style="width: 32px; height: 32px; display: flex; align-items: center; justify-content: center;">
+                                                    <i class="fas fa-edit"></i>
+                                                </a>
+
+                                                <button type="button" class="btn btn-sm btn-outline-danger rounded-circle"
+                                                    title="Delete SVG" data-bs-toggle="modal"
+                                                    data-bs-target="#deleteModal{{ $svg->id }}"
+                                                    style="width: 32px; height: 32px; display: flex; align-items: center; justify-content: center;">
+                                                    <i class="fas fa-trash"></i>
+                                                </button>
+                                            </div>
+                                        </td>
+                                    @endunless
                                 </tr>
 
-                                <div class="modal fade modal-creative" id="deleteModal{{ $svg->id }}" tabindex="-1"
-                                    aria-hidden="true">
-                                    <div class="modal-dialog modal-dialog-centered">
-                                        <div class="modal-content">
-                                            <div class="modal-header">
-                                                <button type="button" class="btn-close" data-bs-dismiss="modal"
-                                                    aria-label="Close"></button>
-                                            </div>
-                                            <div class="modal-body">
-                                                <div class="icon-box">
-                                                    <i class="fas fa-trash-alt"></i>
-                                                </div>
-                                                <h3 class="modal-title-custom">تأكيد الحذف</h3>
-                                                <p class="modal-desc">أنت على وشك حذف هذه العبارة نهائياً من النظام. لا يمكن
-                                                    التراجع عن هذا الإجراء.</p>
+                                @unless ($reordering)
+                                    @push('svg-delete-modals')
+                                        <div class="modal fade modal-creative" id="deleteModal{{ $svg->id }}" tabindex="-1"
+                                            aria-hidden="true">
+                                            <div class="modal-dialog modal-dialog-centered">
+                                                <div class="modal-content">
+                                                    <div class="modal-header">
+                                                        <button type="button" class="btn-close" data-bs-dismiss="modal"
+                                                            aria-label="Close"></button>
+                                                    </div>
+                                                    <div class="modal-body">
+                                                        <div class="icon-box">
+                                                            <i class="fas fa-trash-alt"></i>
+                                                        </div>
+                                                        <h3 class="modal-title-custom">تأكيد الحذف</h3>
+                                                        <p class="modal-desc">أنت على وشك حذف هذه العبارة نهائياً من النظام. لا يمكن
+                                                            التراجع عن هذا الإجراء.</p>
 
-                                                <div class="svg-name-highlight">
-                                                    SVG ID: #{{ $svg->id }}
-                                                    @if($svg->title)
-                                                        <br> <span class="text-dark">{{ $svg->title }}</span>
-                                                    @endif
+                                                        <div class="svg-name-highlight">
+                                                            SVG ID: #{{ $svg->id }}
+                                                            @if($svg->title)
+                                                                <br> <span class="text-dark">{{ $svg->title }}</span>
+                                                            @endif
+                                                        </div>
+                                                    </div>
+                                                    <div class="modal-footer">
+                                                        <button type="button" class="btn btn-custom-cancel"
+                                                            data-bs-dismiss="modal">إلغاء الأمر</button>
+                                                        <form action="{{ route('svgs.destroy', $svg->id) }}" method="POST"
+                                                            class="d-inline flex-grow-1">
+                                                            @csrf
+                                                            @method('DELETE')
+                                                            <button type="submit" class="btn btn-custom-delete w-100">نعم، احذف
+                                                                نهائياً</button>
+                                                        </form>
+                                                    </div>
                                                 </div>
-                                            </div>
-                                            <div class="modal-footer">
-                                                <button type="button" class="btn btn-custom-cancel"
-                                                    data-bs-dismiss="modal">إلغاء الأمر</button>
-                                                <form action="{{ route('svgs.destroy', $svg->id) }}" method="POST"
-                                                    class="d-inline flex-grow-1">
-                                                    @csrf
-                                                    @method('DELETE')
-                                                    <button type="submit" class="btn btn-custom-delete w-100">نعم، احذف
-                                                        نهائياً</button>
-                                                </form>
                                             </div>
                                         </div>
-                                    </div>
-                                </div>
+                                    @endpush
+                                @endunless
                             @empty
                                 <tr>
-                                    <td colspan="6" class="text-center text-muted py-4">No SVGs found.</td>
+                                    <td colspan="{{ $reordering ? 5 : 7 }}" class="text-center text-muted py-4">No SVGs found.</td>
                                 </tr>
                             @endforelse
                         </tbody>
                     </table>
+                    @stack('svg-delete-modals')
                 </div>
             </div>
         </div>
     </div>
 
-    <script>
-        document.addEventListener('DOMContentLoaded', function () {
-            const copyButtons = document.querySelectorAll('.copy-svg-button');
-            const toastContainer = document.createElement('div');
-            toastContainer.id = 'toast-container';
-            toastContainer.style.position = 'fixed';
-            toastContainer.style.bottom = '20px';
-            toastContainer.style.right = '20px';
-            toastContainer.style.zIndex = '9999';
-            document.body.appendChild(toastContainer);
+    @unless ($reordering)
+        <script>
+            document.addEventListener('DOMContentLoaded', function () {
+                const copyButtons = document.querySelectorAll('.copy-svg-button');
+                const toastContainer = document.createElement('div');
+                toastContainer.id = 'toast-container';
+                toastContainer.style.position = 'fixed';
+                toastContainer.style.bottom = '20px';
+                toastContainer.style.right = '20px';
+                toastContainer.style.zIndex = '9999';
+                document.body.appendChild(toastContainer);
 
-            copyButtons.forEach(button => {
-                button.addEventListener('click', function () {
-                    const svgPreviewDiv = this.closest('tr').querySelector('.svg-preview');
-                    const svgCode = svgPreviewDiv.innerHTML.trim();
+                copyButtons.forEach(button => {
+                    button.addEventListener('click', function () {
+                        const svgPreviewDiv = this.closest('tr').querySelector('.svg-preview');
+                        const svgCode = svgPreviewDiv.innerHTML.trim();
 
-                    navigator.clipboard.writeText(svgCode)
-                        .then(() => { showToast('تم نسخ الكود بنجاح!', 'success'); })
-                        .catch(err => { showToast('فشل النسخ، يرجى المحاولة.', 'error'); });
+                        navigator.clipboard.writeText(svgCode)
+                            .then(() => { showToast('تم نسخ الكود بنجاح!', 'success'); })
+                            .catch(err => { showToast('فشل النسخ، يرجى المحاولة.', 'error'); });
+                    });
                 });
+
+                function showToast(message, type = 'success') {
+                    const toast = document.createElement('div');
+                    toast.textContent = message;
+                    toast.style.padding = '12px 25px';
+                    toast.style.marginTop = '10px';
+                    toast.style.borderRadius = '8px';
+                    toast.style.color = '#fff';
+                    toast.style.fontWeight = 'bold';
+                    toast.style.boxShadow = '0 5px 15px rgba(0,0,0,0.1)';
+                    toast.style.opacity = '0';
+                    toast.style.transition = 'all 0.3s ease';
+                    toast.style.backgroundColor = type === 'success' ? '#1cc88a' : '#e74a3b';
+
+                    toastContainer.appendChild(toast);
+                    setTimeout(() => { toast.style.opacity = '1'; toast.style.transform = 'translateY(-10px)'; }, 100);
+                    setTimeout(() => { toast.style.opacity = '0'; toast.style.transform = 'translateY(0)'; setTimeout(() => toast.remove(), 300); }, 3000);
+                }
             });
-
-            function showToast(message, type = 'success') {
-                const toast = document.createElement('div');
-                toast.textContent = message;
-                toast.style.padding = '12px 25px';
-                toast.style.marginTop = '10px';
-                toast.style.borderRadius = '8px';
-                toast.style.color = '#fff';
-                toast.style.fontWeight = 'bold';
-                toast.style.boxShadow = '0 5px 15px rgba(0,0,0,0.1)';
-                toast.style.opacity = '0';
-                toast.style.transition = 'all 0.3s ease';
-                toast.style.backgroundColor = type === 'success' ? '#1cc88a' : '#e74a3b';
-
-                toastContainer.appendChild(toast);
-                setTimeout(() => { toast.style.opacity = '1'; toast.style.transform = 'translateY(-10px)'; }, 100);
-                setTimeout(() => { toast.style.opacity = '0'; toast.style.transform = 'translateY(0)'; setTimeout(() => toast.remove(), 300); }, 3000);
-            }
-        });
-    </script>
+        </script>
+    @endunless
 @endsection

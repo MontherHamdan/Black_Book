@@ -102,7 +102,7 @@
                 <div class="edit-header">
                     <i class="mdi mdi-book-edit fs-1 mb-2 d-block"></i>
                     <h3>Edit Book Decoration</h3>
-                    <p>Update the details and image of your decoration</p>
+                    <p>Update the details, display order, and image of your decoration</p>
                 </div>
 
                 <div class="card-body p-4 p-md-5">
@@ -140,6 +140,8 @@
                                     <div class="invalid-feedback fw-bold mt-2">{{ $message }}</div>
                                 @enderror
                             </div>
+
+                            @include('admin.display-order.position-field', ['itemCount' => $decorationCount])
 
                             <div class="col-12 mt-4">
                                 <label for="image" class="form-label">

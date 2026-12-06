@@ -98,6 +98,8 @@ Route::get('/admin/areas/{city_id}', [OrderWebController::class, 'adminGetAreas'
     Route::get('/print-queues', [PrintQueueController::class, 'index'])->name('print-queues.index');
     Route::get('/all-orders', [AllOrdersController::class, 'index'])->name('all-orders.index');
     Route::get('/delivery-dispatch', [DeliveryDispatchController::class, 'index'])->name('delivery-dispatch.index');
+    Route::get('/delivery-dispatch/{order}/shipment-preview', [DeliveryDispatchController::class, 'previewShipment'])
+        ->whereNumber('order')->name('delivery-dispatch.previewShipment');
     Route::post('/delivery-dispatch/clear-cache', [DeliveryDispatchController::class, 'clearCache'])->name('delivery-dispatch.clearCache');
 
     // Notebook Binding (Printer workspace)
@@ -155,6 +157,7 @@ Route::middleware(['auth', 'admin'])->group(function () {
     Route::delete('book-type-colors/{bookTypeColor}', [BookTypeColorController::class, 'destroy'])->name('book-type-colors.destroy');
 
     // Book Decorations
+    Route::put('book-decorations/order', [BookDecorationController::class, 'updateOrder'])->name('book-decorations.update-order');
     Route::resource('book-decorations', BookDecorationController::class);
 
     // Page Options (عدد الأوراق)
@@ -173,6 +176,7 @@ Route::middleware(['auth', 'admin'])->group(function () {
     Route::resource('discount-codes', DiscountCodeController::class);
 
     // Svg
+    Route::put('svgs/order', [SvgController::class, 'updateOrder'])->name('svgs.update-order');
     Route::resource('svgs', SvgController::class);
 
     // Svg Names

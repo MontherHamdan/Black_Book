@@ -2,16 +2,27 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\UpdateDisplayOrderRequest;
 use App\Models\Svg;
-use Illuminate\Http\Request;
 use App\Models\SvgCategory;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 
 class SvgController extends Controller
 {
-    public function index()
+    public function index(Request $request)
     {
-        $svgs = Svg::with('category')->get();
-        return view('admin.svgViews.index', compact('svgs'));
+        $svgs = Svg::inDisplayOrder()->with('category')->get();
+        $reordering = $request->boolean('reorder');
+
+        return view('admin.svgViews.index', compact('svgs', 'reordering'));
+    }
+
+    public function updateOrder(UpdateDisplayOrderRequest $request): RedirectResponse
+    {
+        Svg::reorderForDisplay($request->validated('order'));
+
+        return to_route('svgs.index')->with('success', 'تم حفظ ترتيب عرض العبارات.');
     }
 
     public function create()
@@ -36,7 +47,9 @@ class SvgController extends Controller
     public function edit(Svg $svg)
     {
         $categories = SvgCategory::all();
-        return view('admin.svgViews.edit', compact('svg', 'categories'));
+        [$displayPosition, $itemCount] = $svg->displayPosition();
+
+        return view('admin.svgViews.edit', compact('svg', 'categories', 'displayPosition', 'itemCount'));
     }
 
     public function update(Request $request, Svg $svg)
@@ -44,10 +57,17 @@ class SvgController extends Controller
         $validated = $request->validate([
             'title' => 'nullable|string|max:255',
             'svg_code' => 'required|string',
-            'category_id' => 'required|exists:svg_categories,id',
+            'category_id' => [$svg->category_id === null ? 'nullable' : 'required', 'exists:svg_categories,id'],
+            'display_position' => ['sometimes', 'required', 'integer', 'min:1'],
+        ], [
+            'display_position.required' => 'أدخل ترتيب العرض.',
+            'display_position.integer' => 'ترتيب العرض لازم يكون رقمًا صحيحًا.',
+            'display_position.min' => 'ترتيب العرض يبدأ من 1.',
         ]);
+        $position = isset($validated['display_position']) ? (int) $validated['display_position'] : null;
+        unset($validated['display_position']);
 
-        $svg->update($validated);
+        $svg->updateAtDisplayPosition($position, fn (Svg $current) => $current->update($validated));
 
         return redirect()->route('svgs.index')->with('success', 'تم تعديل الـ SVG بنجاح.');
     }

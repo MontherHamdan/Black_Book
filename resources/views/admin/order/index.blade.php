@@ -273,6 +273,62 @@
             border-color: rgba(159, 18, 57, 0.2);
         }
 
+        .order-status-trigger {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+
+        .order-status-trigger:focus-visible,
+        .order-status-option:focus-visible {
+            outline: 2px solid #4f46e5;
+            outline-offset: 2px;
+        }
+
+        .order-status-options {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 0.65rem;
+        }
+
+        .order-status-option {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.35rem;
+            min-height: 48px;
+            padding: 0.55rem 0.7rem;
+            border: 1px solid var(--bs-border-color, #e2e8f0);
+            border-radius: 0.75rem;
+            text-align: right;
+        }
+
+        .order-status-option .status-badge-soft {
+            font-size: 0.82rem;
+            padding: 0.25rem 0.55rem;
+            letter-spacing: normal;
+        }
+
+        .order-status-option:hover:not(:disabled),
+        .order-status-option[aria-current="true"] {
+            border-color: #818cf8;
+            background: #eef2ff;
+        }
+
+        .order-status-option[aria-current="true"] {
+            opacity: 1;
+        }
+
+        #orderStatusError {
+            white-space: pre-line;
+        }
+
+        @media (max-width: 400px) {
+            .order-status-options {
+                grid-template-columns: 1fr;
+            }
+        }
+
         /* Premium Modals */
         .premium-modal .modal-content {
             border-radius: 1.5rem;
@@ -400,6 +456,15 @@
             color: #b45309;
             border: 1px solid rgba(245, 158, 11, 0.3);
             animation: pulse-warn 1.8s ease-in-out infinite;
+        }
+
+        .js-group-discount-details:hover {
+            filter: brightness(0.9);
+        }
+
+        .js-group-discount-details:focus-visible {
+            outline: 2px solid currentColor;
+            outline-offset: 2px;
         }
 
         @keyframes pulse-warn {
@@ -571,104 +636,95 @@
             </div>
         </div>
     </div>
-    {{-- Modal التنبيه الإبداعي لخصم المجموعة في صفحة الفهرس --}}
-    <div class="modal fade" id="groupWarningIndexModal" tabindex="-1" aria-hidden="true"
-        style="direction: rtl; text-align: right;">
-        <div class="modal-dialog modal-dialog-centered">
-            <div class="modal-content border-0 shadow-lg" style="border-radius: 16px; overflow: hidden;">
-
-                {{-- هيدر المودال --}}
-                <div
-                    class="modal-header border-0 pb-0 pt-4 px-4 position-relative d-flex justify-content-between align-items-start">
-                    <div class="d-flex align-items-center">
-                        <div class="rounded-circle d-flex align-items-center justify-content-center me-3"
-                            style="width: 50px; height: 50px; background-color: rgba(220, 53, 69, 0.1);">
-                            <i class="fas fa-exclamation-triangle fa-lg text-danger"></i>
-                        </div>
-                        <div>
-                            <h5 class="modal-title fw-bold text-dark mb-1">المجموعة لم تكتمل!</h5>
-                            <p class="text-muted small mb-0">يرجى الانتباه لعدد الطلبات في هذه الخطة</p>
-                        </div>
+    <div class="modal fade premium-modal" id="orderStatusModal" tabindex="-1" dir="rtl"
+        aria-labelledby="orderStatusTitle" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header align-items-start gap-3">
+                    <div>
+                        <h5 class="modal-title" id="orderStatusTitle">تغيير حالة الطلب</h5>
+                        <p class="text-muted small mb-0 mt-1" id="orderStatusReference"></p>
                     </div>
-                    <button type="button" class="btn-close m-0" data-bs-dismiss="modal" aria-label="Close"
-                        style="opacity: 0.5;"></button>
+                    <button type="button" class="btn-close m-0" data-bs-dismiss="modal" aria-label="إغلاق"></button>
+                </div>
+                <div class="modal-body text-end">
+                    <div class="alert alert-danger d-none" id="orderStatusError" role="alert"></div>
+                    <div class="order-status-options">
+                        @foreach ($allowedStatuses as $status => $config)
+                            <button type="button" class="btn order-status-option js-order-status-option"
+                                data-new-status="{{ $status }}">
+                                <span class="status-badge-soft">{{ $config['label'] }}</span>
+                                <span class="order-status-current small text-muted d-none">الحالية</span>
+                            </button>
+                        @endforeach
+                    </div>
+                    <p class="text-muted small mt-3 mb-0" id="orderStatusProgress" role="status"></p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal fade premium-modal" id="groupDiscountModal" tabindex="-1" dir="rtl"
+        aria-labelledby="groupDiscountTitle" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header align-items-start gap-3">
+                    <div>
+                        <h5 class="modal-title" id="groupDiscountTitle">
+                            <i class="fas fa-users text-primary ms-1" aria-hidden="true"></i> تفاصيل خصم المجموعة
+                        </h5>
+                        <p id="groupDiscountName" class="text-muted small mb-0 mt-1"></p>
+                    </div>
+                    <button type="button" class="btn-close m-0" data-bs-dismiss="modal" aria-label="إغلاق"></button>
                 </div>
 
-                <div class="modal-body px-4 py-4">
-                    {{-- معلومات الخطة --}}
-                    <div class="p-3 mb-4 rounded-3" style="background: #f8f9fa; border: 1px solid #e9ecef;">
-                        <div class="d-flex align-items-center mb-1">
-                            <i class="fas fa-gem text-primary me-2"></i>
-                            <span class="text-secondary fw-semibold">الخطة المُطبَّقة:</span>
+                <div class="modal-body text-end">
+                    <dl class="row g-3 rounded-3 bg-light px-3 pb-3 mt-0 mb-3">
+                        <div class="col-5">
+                            <dt class="small text-muted">الطلبات الفعّالة</dt>
+                            <dd class="fs-3 fw-bold text-primary mb-0" id="groupDiscountCount"></dd>
                         </div>
-                        <div class="fs-5 fw-bold text-dark ms-4 pl-2" id="modalAppliedPlan"></div>
-                    </div>
-
-                    {{-- شريط التقدم والأرقام --}}
-                    <div class="mb-4">
-                        <div class="d-flex justify-content-between align-items-end mb-2">
-                            <div>
-                                <span class="text-muted fw-bold d-block" style="font-size: 0.85rem;">التقدم الحالي</span>
-                                <strong class="fs-4 text-danger" id="modalCurrentCount"></strong>
-                                <span class="text-muted mx-1">من</span>
-                                <strong class="fs-5 text-dark" id="modalRequiredCount"></strong>
-                                <span class="text-muted small">شخص</span>
-                            </div>
-                            <div class="text-end">
-                                <span class="badge rounded-pill bg-danger-subtle text-danger fw-bold px-3 py-2"
-                                    id="modalMissingCount">
-                                </span>
-                            </div>
+                        <div class="col-7">
+                            <dt class="small text-muted">الخطة الحالية للمجموعة</dt>
+                            <dd class="fw-bold mb-0 mt-1" id="groupDiscountCurrentPlan"></dd>
                         </div>
+                    </dl>
 
-                        <div class="progress" style="height: 10px; border-radius: 10px; background-color: #ffe6e6;">
-                            <div id="modalProgressBar"
-                                class="progress-bar bg-danger progress-bar-striped progress-bar-animated"
-                                role="progressbar"></div>
+                    <dl class="mb-3">
+                        <div class="border-bottom py-2">
+                            <dt>الخطة التالية</dt>
+                            <dd class="mb-0 mt-1" id="groupDiscountNextPlan"></dd>
+                            <dd class="small fw-bold text-primary mb-0" id="groupDiscountNextRemaining"></dd>
                         </div>
-                    </div>
+                        <div class="py-2">
+                            <dt>الخطة المرتبطة بالكود</dt>
+                            <dd class="mb-0 mt-1" id="groupDiscountLinkedPlan"></dd>
+                            <dd class="small fw-bold text-primary mb-0" id="groupDiscountLinkedRemaining"></dd>
+                        </div>
+                    </dl>
 
-                    {{-- قسم السعر --}}
-                    {{-- قسم الأسعار التفصيلي --}}
-                    <div class="p-3 rounded-4"
-                        style="background: linear-gradient(135deg, #fff3cd 0%, #ffecb3 100%); border: 1px solid rgba(255, 193, 7, 0.3);">
-
-                        {{-- السعر الأصلي --}}
-                        <div class="d-flex justify-content-between align-items-center mb-2 pb-2"
-                            style="border-bottom: 1px dashed rgba(0,0,0,0.15);">
-                            <span class="text-muted fw-semibold">
-                                <i class="fas fa-tag me-1"></i> السعر الأصلي للمنتج
+                    <section class="border-top pt-3" aria-labelledby="groupDiscountOrderPriceLabel">
+                        <div class="d-flex align-items-center gap-2 mb-2">
+                            <h6 class="mb-0" id="groupDiscountOrderPriceLabel">سعر هذا الطلب</h6>
+                            <span id="groupDiscountLocked" class="badge badge-group-ok d-none">
+                                <i class="fas fa-lock ms-1" aria-hidden="true"></i> السعر مثبّت
                             </span>
-                            <span class="fw-bold"><span id="modalOriginalPrice"></span> JOD</span>
                         </div>
-
-                        {{-- قيمة الخصم --}}
-                        <div class="d-flex justify-content-between align-items-center mb-2 pb-2 text-danger"
-                            style="border-bottom: 1px dashed rgba(0,0,0,0.15);">
-                            <span class="fw-semibold">
-                                <i class="fas fa-minus-circle me-1"></i>
-                                قيمة الخصم (<span id="modalDiscountDisplay"></span>)
-                            </span>
-                            <span class="fw-bold">- <span id="modalDiscountAmount"></span> JOD</span>
-                        </div>
-
-                        {{-- السعر المُطبَّق --}}
-                        <div class="d-flex justify-content-between align-items-center">
-                            <div class="d-flex align-items-center">
-                                <i class="fas fa-money-bill-wave text-warning me-2"
-                                    style="filter: drop-shadow(0px 2px 2px rgba(0,0,0,0.1));"></i>
-                                <span class="fw-bold text-dark">السعر المُطبَّق</span>
+                        <dl class="row g-2 small mb-0">
+                            <div class="col-4">
+                                <dt class="text-muted">السعر الأصلي</dt>
+                                <dd class="mb-0" id="groupDiscountOriginalPrice"></dd>
                             </div>
-                            <h4 class="mb-0 fw-black text-dark" style="letter-spacing: -0.5px;">
-                                <span id="modalAppliedPrice"></span> <span class="fs-6 text-muted">JOD</span>
-                            </h4>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="modal-footer border-0 px-4 pb-4 pt-0 text-start w-100 d-block">
-                    <button type="button" class="btn btn-light w-100 fw-bold py-2 rounded-3 text-secondary"
-                        data-bs-dismiss="modal" style="background-color: #f1f3f5;">إغلاق التنبيه</button>
+                            <div class="col-4">
+                                <dt class="text-muted">خصم الطلب</dt>
+                                <dd class="mb-0" id="groupDiscountAmount"></dd>
+                            </div>
+                            <div class="col-4">
+                                <dt class="text-muted">السعر بعد الخصم</dt>
+                                <dd class="fw-bold mb-0" id="groupDiscountAppliedPrice"></dd>
+                            </div>
+                        </dl>
+                    </section>
                 </div>
             </div>
         </div>
@@ -840,6 +896,20 @@
             const CAN_MANAGE_ORDERS = @json(auth()->user()->canManageOrders());
             const IS_PRINTER = @json(method_exists(auth()->user(), 'isPrinter') ? auth()->user()->isPrinter() : false);
             const CURRENT_USER_ID = @json(auth()->id());
+            const STATUS_FILTERS = @json($statusFilters);
+            const STATUS_COLORS = {
+                new_order: 'status-soft-primary',
+                postponed: 'status-postponed',
+                needs_modification: 'status-soft-danger',
+                Pending: 'status-soft-warning',
+                Completed: 'status-soft-info',
+                preparing: 'status-soft-purple',
+                Printed: 'status-soft-primary',
+                Received: 'status-soft-success',
+                out_for_delivery: 'status-soft-warning',
+                returned: 'status-soft-orange',
+                Canceled: 'status-soft-maroon',
+            };
 
             function loadNotes(orderId) {
                 $('#notesList').html('<li class="list-group-item text-muted">Loading...</li>');
@@ -883,6 +953,8 @@
 
             // متغير اسم المجموعة المختارة (خارج DataTable حتى تقدر الـ ajax data function تقرأها)
             let selectedGroupName = '';
+            const initialStatus = @json($initialStatus);
+            const fromDashboard = @json($fromDashboard);
 
             const table = $('#orders-table').DataTable({
                 processing: true,
@@ -900,7 +972,8 @@
                 ajax: {
                     url: '{{ route('orders.fetch') }}',
                     data: function(d) {
-                        d.status = $('#statusFilter').val();
+                        d.status = $('#statusFilter').val() ?? initialStatus;
+                        if (fromDashboard) d.from = 'dashboard';
                         d.additives = $('#additivesFilter').val();
                         d.date_from = $('#dateFrom').val();
                         d.date_to = $('#dateTo').val();
@@ -960,113 +1033,16 @@
                         orderable: false,
                         responsivePriority: 2,
                         render: function(data, type, row) {
-
-                            const statusConfig = {
-                                new_order: {
-                                    class: 'status-soft-primary', // لون أزرق للطلب الجديد
-                                    label: 'طلب جديد'
-                                },
-                                needs_modification: {
-                                    class: 'status-soft-danger', // لون أحمر لوجود تعديل
-                                    label: 'يوجد تعديل'
-                                },
-                                Pending: {
-                                    class: 'status-soft-warning',
-                                    label: 'تم التصميم'
-                                },
-                                Completed: {
-                                    class: 'status-soft-info',
-                                    label: 'تم الاعتماد'
-                                },
-                                preparing: {
-                                    class: 'status-soft-purple',
-                                    label: 'قيد التجهيز'
-                                },
-                                Printed: {
-                                    class: 'status-soft-primary',
-                                    label: 'تم الطباعة'
-                                },
-                                Received: {
-                                    class: 'status-soft-success',
-                                    label: 'تم التسليم'
-                                },
-                                out_for_delivery: {
-                                    class: 'status-soft-warning',
-                                    label: 'خرج مع التوصيل'
-                                },
-                                returned: {
-                                    class: 'status-soft-orange',
-                                    label: 'مرتجع'
-                                },
-                                Canceled: {
-                                    class: 'status-soft-maroon',
-                                    label: 'رفض الإستلام'
-                                }
-                            };
-
-                            const defaultConfig = statusConfig.error || {
-                                class: 'status-soft-info',
-                                label: data
-                            };
-                            const currentStatus = statusConfig[data] || defaultConfig;
-
-                            const allStatuses = Object.keys(@json($allowedStatuses));
-
-                            // هل المستخدم يقدر يغير الحالة؟ متاح للجميع مثل الأدمن
-                            const canChangeStatus = true;
-
-                            // المدة اللي رجعناها من الـ Controller
-                            const durationText = row.status_created_diff ?
-                                row.status_created_diff :
-                                '';
-
-                            // لو ما عنده صلاحية → Badge كبير + المدة فقط
-                            if (!canChangeStatus) {
-                                return `
-                                                                                                                                                                                                                                                                                                        <div class="text-center">
-                                                                                                                                                                                                                                                                                                            <span class="status-badge-soft shadow-sm ${currentStatus.class}">
-                                                                                                                                                                                                                                                                                                                ${currentStatus.label}
-                                                                                                                                                                                                                                                                                                            </span>
-                                                                                                                                                                                                                                                                                                        </div>
-                                                                                                                                                                                                                                                                                                    `;
-                            }
-
-                            // لو عنده صلاحية → Dropdown + المدة تحت
-                            const dropdownItems = allStatuses
-                                .filter(function(status) {
-                                    return status !== data;
-                                })
-                                .map(function(status) {
-                                    const cfg = statusConfig[status] || defaultConfig;
-                                    return `
-                                                                                                                                                                                                                                                                                                            <li>
-                                                                                                                                                                                                                                                                                                                <a class="dropdown-item change-status-item py-2"
-                                                                                                                                                                                                                                                                                                                   href="#"
-                                                                                                                                                                                                                                                                                                                   data-order-id="${row.id}"
-                                                                                                                                                                                                                                                                                                                   data-new-status="${status}">
-                                                                                                                                                                                                                                                                                                                    <span class="status-badge-soft w-100 ${cfg.class}">${cfg.label}</span>
-                                                                                                                                                                                                                                                                                                                </a>
-                                                                                                                                                                                                                                                                                                            </li>
-                                                                                                                                                                                                                                                                                                        `;
-                                })
-                                .join('');
+                            if (type !== 'display') return data;
+                            const label = $('<span>').text(STATUS_FILTERS[data]?.label || data || '—').html();
+                            const color = STATUS_COLORS[data] || 'status-soft-info';
                             return `
-                                                                                                                                                                                            <div class="text-center">
-                                                                                                                                                                                                <div class="dropdown d-inline">
-                                                                                                                                                                                                    <span
-                                                                                                                                                                                                        class="status-badge-soft shadow-sm dropdown-toggle ${currentStatus.class}"
-                                                                                                                                                                                                        id="statusDropdown${row.id}"
-                                                                                                                                                                                                        data-bs-toggle="dropdown"
-                                                                                                                                                                                                        aria-expanded="false"
-                                                                                                                                                                                                        style="cursor: pointer;">
-                                                                                                                                                                                                        ${currentStatus.label}
-                                                                                                                                                                                                    </span>
-                                                                                                                                                                                                    <ul class="dropdown-menu dropdown-menu-end shadow-lg border-0 rounded-4 py-2" style="z-index: 1050; min-width: 140px;" aria-labelledby="statusDropdown${row.id}">
-                                                                                                                                                                                                        ${dropdownItems}
-                                                                                                                                                                                                    </ul>
-                                                                                                                                                                                                </div>
-                                                                                                                                                                                            </div>
-                                                                                                                                                                                        `;
+                                <button type="button" class="status-badge-soft order-status-trigger shadow-sm ${color}"
+                                    data-bs-toggle="modal" data-bs-target="#orderStatusModal" data-order-id="${Number(row.id)}"
+                                    aria-haspopup="dialog" aria-controls="orderStatusModal" title="تغيير حالة الطلب">
+                                    ${label}
+                                    <i class="fas fa-chevron-down" aria-hidden="true"></i>
+                                </button>`;
                         }
                     },
 
@@ -1231,36 +1207,29 @@
                             if (!data) {
                                 return '<span class="no-discount">—</span>';
                             }
-                            const label = data.name || data.code;
                             if (!data.is_group) {
-                                return `<span class="badge-discount badge-individual" title="${label}">
-                                                                                                                                                                    <i class="fas fa-user"></i> فردي
-                                                                                                                                                                </span>`;
+                                return $('<span>', {
+                                    class: 'badge-discount badge-individual',
+                                    title: data.name || data.code,
+                                }).html('<i class="fas fa-user" aria-hidden="true"></i> فردي')[0].outerHTML;
                             }
-                            // مجموعة
-                            if (data.incomplete) {
-                                return `<span class="badge-discount badge-group-warn js-show-group-warning" 
-                                                                                        data-plan="${label}" 
-                                                                                        data-current="${data.group_count}" 
-                                                                                        data-required="${data.required_count}" 
-                                                                                        data-original-price="${data.original_price ?? 0}"
-                                                                                        data-discount-amount="${data.discount_amount ?? 0}"
-                                                                                        data-discount-display="${data.discount_display ?? ''}"
-                                                                                        data-applied-price="${data.applied_price ?? 0}"
-                                                                                        style="cursor: pointer;" title="اضغط لعرض التفاصيل">
-                                                                                                                                                                <i class="fas fa-users"></i> مجموعة
-                                                                                                                                                                <span style="font-size:0.65rem;opacity:0.85;">(${data.group_count}/${data.required_count})</span>
-                                                                                                                                                                <i class="fas fa-exclamation-triangle" style="font-size:0.6rem;"></i>
-                                                                                                                                                            </span>`;
-                            }
-                            // Always show how many orders the code has and the discount each one gets now.
+
+                            const count = Number(data.group_count ?? 0);
                             const groupDiscount = Number(data.group_discount ?? 0);
-                            const groupState = data.locked ? 'مثبتة' : 'مفتوحة';
-                            return `<span class="badge-discount badge-group-ok" title="${label} — ${groupState}">
-                                <i class="fas fa-users"></i> مجموعة
-                                <span style="font-size:0.65rem;opacity:0.85;">(${data.group_count ?? 0} طلب · خصم ${groupDiscount % 1 ? groupDiscount.toFixed(2) : groupDiscount} د)</span>
-                                <i class="fas ${data.locked ? 'fa-lock' : 'fa-check'}" style="font-size:0.6rem;"></i>
-                            </span>`;
+                            const amount = groupDiscount % 1 ? groupDiscount.toFixed(2) : groupDiscount;
+                            const summary = data.incomplete
+                                ? `${count}/${Number(data.required_count)}`
+                                : `${count} طلب · خصم ${amount} د`;
+                            const stateClass = data.incomplete ? 'badge-group-warn' : 'badge-group-ok';
+                            const icon = data.incomplete ? 'fa-exclamation-triangle' : 'fa-info-circle';
+                            return `<button type="button" class="badge-discount ${stateClass} js-group-discount-details"
+                                data-order-id="${Number(row.id)}" aria-haspopup="dialog" aria-controls="groupDiscountModal"
+                                title="عرض تفاصيل خصم المجموعة">
+                                <i class="fas fa-users" aria-hidden="true"></i> مجموعة
+                                <span>(${summary})</span>
+                                ${data.locked ? '<i class="fas fa-lock" aria-hidden="true"></i>' : ''}
+                                <i class="fas ${icon}" aria-hidden="true"></i>
+                            </button>`;
                         }
                     },
                     {
@@ -1301,23 +1270,15 @@
 
                 initComplete: function() {
                     // 1. فلتر الحالة
-                    const statusDropdown = $(
-                        `
-                                                                                                                                                                                                                                                                                                    <select id="statusFilter" class="form-select" style="width: 230px;height:34px; margin-left: 15px;">
-                                                                                                                                                                                                                                                                                                        <option value="">تصفية حسب الحالة</option>
-                                                                                                                                                                                                                                                                                                        <option value="new_order">طلب جديد</option>
-                                                                                                                                                                                                                                                                                                        <option value="needs_modification">يوجد تعديل</option>
-                                                                                                                                                                                                                                                                                                        <option value="Pending">تم التصميم</option>
-                                                                                                                                                                                                                                                                                                        <option value="Completed">تم الاعتماد</option>
-                                                                                                                                                                                                                                                                                                        <option value="preparing">قيد التجهيز</option>
-                                                                                                                                                                                                                                                                                                        <option value="Printed">تم الطباعة</option>
-                                                                                                                                                                                                                                                                                                        <option value="Received">تم التسليم</option>
-                                                                                                                                                                                                                                                                                                        <option value="out_for_delivery">خرج مع التوصيل</option>
-                                                                                                                                                                                                                                                                                                        <option value="returned">مرتجع</option>
-                                                                                                                                                                                                                                                                                                        <option value="Canceled">رفض الإستلام</option>
-                                                                                                                                                                                                                                                                                                    </select>
-                                                                                                                                                                                                                                                                                                `
-                        );
+                    const statusDropdown = $(`
+                        <select id="statusFilter" class="form-select" aria-label="تصفية حسب الحالة"
+                            style="width: 230px; height: 34px; margin-left: 15px;">
+                            <option value="">تصفية حسب الحالة</option>
+                            @foreach ($statusFilters as $status => $filter)
+                                <option value="{{ $status }}">{{ $filter['label'] }}</option>
+                            @endforeach
+                        </select>
+                    `).val(initialStatus);
 
                     // 2. فلتر الإضافات
                     const additivesDropdown = $(
@@ -1450,6 +1411,15 @@
 
                     // 5. تفعيل التحديث التلقائي عند تغيير أي فلتر
                     $('#statusFilter, #additivesFilter, #designerFilter').on('change', function() {
+                        if (this.id === 'statusFilter') {
+                            const url = new URL(window.location.href);
+                            if (this.value) {
+                                url.searchParams.set('status', this.value);
+                            } else {
+                                url.searchParams.delete('status');
+                            }
+                            window.history.replaceState(window.history.state, '', url);
+                        }
                         table.ajax.reload();
                     });
 
@@ -1508,46 +1478,77 @@
                 window.location.href = '{{ route('orders.exportExcel') }}' + '?' + params.toString();
             });
 
-            // تغيير الحالة
-            $(document).on('click', '.change-status-item', function(e) {
-                e.preventDefault();
+            const statusModal = $('#orderStatusModal');
+            const statusOptions = statusModal.find('.js-order-status-option');
+            const statusError = $('#orderStatusError');
+            let statusOrder = null;
+            let statusSaving = false;
 
-                const orderId = $(this).data('order-id');
-                const newStatus = $(this).data('new-status');
+            statusOptions.each(function() {
+                $(this).find('.status-badge-soft').addClass(STATUS_COLORS[this.dataset.newStatus]);
+            });
 
-                $.ajax({
-                    url: '{{ route('orders.updateStatus') }}',
-                    method: 'POST',
-                    data: {
-                        _token: '{{ csrf_token() }}',
-                        id: orderId,
-                        status: newStatus
-                    },
-                    success: function(response) {
-                        if (response.success) {
-                            table.ajax.reload(null, false);
-                        } else {
-                            Swal.fire({
-                                title: 'خطأ',
-                                text: response.message || 'فشل تحديث حالة الطلب.',
-                                icon: 'error',
-                                confirmButtonColor: '#dc2626'
-                            });
-                        }
-                    },
-                    error: function(xhr) {
-                        let msg = 'حدث خطأ أثناء تحديث الحالة.';
-                        if (xhr.responseJSON && xhr.responseJSON.message) {
-                            msg = xhr.responseJSON.message;
-                        }
-                        Swal.fire({
-                            title: 'خطأ',
-                            text: msg,
-                            icon: 'error',
-                            confirmButtonColor: '#dc2626'
-                        });
-                    }
+            function setStatusSaving(saving) {
+                statusSaving = saving;
+                statusOptions.each(function() {
+                    this.disabled = saving || this.dataset.newStatus === statusOrder.status;
                 });
+                statusModal.find('.btn-close').prop('disabled', saving);
+                $('#orderStatusProgress').text(saving ? 'جاري حفظ الحالة…' : '');
+            }
+
+            statusModal.on('show.bs.modal', function(event) {
+                const orderId = event.relatedTarget?.dataset.orderId;
+                statusOrder = table.rows({ page: 'current' }).data().toArray()
+                    .find(row => String(row.id) === orderId);
+                if (!statusOrder) {
+                    event.preventDefault();
+                    return;
+                }
+
+                const currentLabel = STATUS_FILTERS[statusOrder.status]?.label || statusOrder.status;
+                $('#orderStatusReference').text(`الطلب رقم ${statusOrder.id} · ${currentLabel}`);
+                statusError.addClass('d-none').text('');
+                statusOptions.each(function() {
+                    const current = this.dataset.newStatus === statusOrder.status;
+                    this.setAttribute('aria-current', current ? 'true' : 'false');
+                    $(this).find('.order-status-current').toggleClass('d-none', !current);
+                });
+                setStatusSaving(false);
+            }).on('hide.bs.modal', function(event) {
+                if (statusSaving) event.preventDefault();
+            }).on('click', '.js-order-status-option', async function() {
+                if (!statusOrder || statusSaving || this.disabled) return;
+
+                statusError.addClass('d-none').text('');
+                setStatusSaving(true);
+                let saved = false;
+
+                try {
+                    const response = await $.ajax({
+                        url: '{{ route('orders.updateStatus') }}',
+                        method: 'POST',
+                        data: {
+                            _token: '{{ csrf_token() }}',
+                            id: statusOrder.id,
+                            status: this.dataset.newStatus,
+                        },
+                    });
+                    saved = response.success;
+                    if (!saved) {
+                        statusError.text(response.message || 'فشل تحديث حالة الطلب.').removeClass('d-none');
+                    }
+                } catch (xhr) {
+                    statusError.text(xhr.responseJSON?.message || 'حدث خطأ أثناء تحديث الحالة.')
+                        .removeClass('d-none');
+                } finally {
+                    setStatusSaving(false);
+                }
+
+                if (saved) {
+                    statusModal.modal('hide');
+                    table.ajax.reload(null, false);
+                }
             });
 
             // تغيير المصمم
@@ -1894,31 +1895,44 @@
                     $('#selectAllOrders').prop('checked', false);
                 });
             @endif
-            // فتح مودال تنبيه المجموعة وتعبئة بياناته
-            $(document).on('click', '.js-show-group-warning', function() {
-                const plan = $(this).data('plan');
-                const current = parseInt($(this).data('current')) || 0;
-                const required = parseInt($(this).data('required')) || 0;
-                const originalPrice = parseFloat($(this).data('original-price')) || 0;
-                const discountAmount = parseFloat($(this).data('discount-amount')) || 0;
-                const discountDisplay = $(this).data('discount-display') || '';
-                const appliedPrice = parseFloat($(this).data('applied-price')) || 0;
+            $(document).on('click', '.js-group-discount-details', function() {
+                const trigger = this;
+                const order = table.rows({ page: 'current' }).data().toArray()
+                    .find(row => String(row.id) === trigger.dataset.orderId);
+                const info = order?.discount_info;
+                if (!info?.is_group) return;
 
-                const missing = required - current;
-                const percentage = required > 0 ? (current / required) * 100 : 0;
+                const { current, next, linked } = info.group_plans ?? {};
+                const planLabel = (plan, fallback) => plan
+                    ? [plan.title, plan.range].filter(Boolean).join(' · ')
+                    : fallback;
+                const remainingLabel = count => `متبقي ${count} طلب`;
+                const linkedProgress = {
+                    applied: 'الخطة مطبّقة حاليًا',
+                    passed: 'المجموعة تجاوزت مدى الخطة',
+                    no_range: 'الخطة بدون مدى طلبات',
+                };
+                const money = value => `${Number(value ?? 0).toFixed(2)} د.أ`;
 
-                $('#modalAppliedPlan').text(plan);
-                $('#modalCurrentCount').text(current);
-                $('#modalRequiredCount').text(required);
-                $('#modalMissingCount').text('ناقص ' + missing + ' أشخاص');
-                $('#modalProgressBar').css('width', percentage + '%');
+                $('#groupDiscountName').text([...new Set([info.name, info.code].filter(Boolean))].join(' · '));
+                $('#groupDiscountCount').text(info.group_count);
+                $('#groupDiscountCurrentPlan').text(planLabel(current, 'لا توجد خطة مطبّقة عند العدد الحالي'));
+                $('#groupDiscountNextPlan').text(planLabel(next, 'لا توجد خطة تالية'));
+                $('#groupDiscountNextRemaining').text(next ? remainingLabel(next.remaining) : '');
+                $('#groupDiscountLinkedPlan').text(planLabel(linked, 'لا توجد خطة مرتبطة بهذا الكود'));
+                $('#groupDiscountLinkedRemaining').text(linked?.status === 'pending'
+                    ? remainingLabel(linked.remaining)
+                    : (linkedProgress[linked?.status] ?? ''));
+                $('#groupDiscountLocked').toggleClass('d-none', !info.locked);
+                $('#groupDiscountOriginalPrice').text(money(info.original_price));
+                $('#groupDiscountAmount').text(money(info.discount_amount));
+                $('#groupDiscountAppliedPrice').text(money(info.applied_price));
 
-                $('#modalOriginalPrice').text(originalPrice.toFixed(2));
-                $('#modalDiscountAmount').text(discountAmount.toFixed(2));
-                $('#modalDiscountDisplay').text(discountDisplay);
-                $('#modalAppliedPrice').text(appliedPrice.toFixed(2));
-
-                $('#groupWarningIndexModal').modal('show');
+                const modal = $('#groupDiscountModal');
+                modal.one('hidden.bs.modal', () => {
+                    if (trigger.isConnected) trigger.focus();
+                });
+                modal.modal('show');
             });
         }); // ← نهاية $(document).ready()
     </script>

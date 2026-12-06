@@ -73,7 +73,9 @@ class OrderController extends Controller
             }
             $data['customer_edit_enabled'] = true;
             $order ??= app(CustomDesignOrderService::class)->create($data);
-            return [$order, $customer, $accounts->current() ? null : $accounts->token($customer)];
+            $token = $accounts->current()?->is($customer) ? null : $accounts->token($customer);
+
+            return [$order, $customer, $token];
         }, 3);
 
         $firstArabicName = ArabicNameNormalizer::firstArabicName($order->username_ar ?? '');

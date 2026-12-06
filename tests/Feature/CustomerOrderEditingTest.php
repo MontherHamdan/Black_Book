@@ -23,6 +23,8 @@ class CustomerOrderEditingTest extends TestCase
     {
         parent::setUp();
         $this->createDesignTestSchema();
+        Schema::create('discount_codes', fn ($table) => $table->id());
+        (require database_path('migrations/2026_12_05_120000_add_display_order_to_book_decorations.php'))->up();
         Schema::table('book_designs', function ($table) {
             $table->softDeletes();
             $table->boolean('is_uploaded_by_user')->default(false);
@@ -31,6 +33,12 @@ class CustomerOrderEditingTest extends TestCase
         foreach (CustomerOrderEditing::FIELDS as $field) {
             if (! Schema::hasColumn('orders', $field)) Schema::table('orders', fn ($table) => $table->text($field)->nullable());
         }
+        Schema::table('orders', function ($table) {
+            $table->unsignedBigInteger('discount_code_id')->nullable();
+            $table->boolean('designer_done')->default(false);
+            $table->timestamp('designer_done_at')->nullable();
+            $table->decimal('designer_commission', 10, 2)->nullable();
+        });
         foreach (['book_type_colors', 'diplomas', 'diploma_majors', 'governorates', 'cities', 'areas'] as $name) {
             Schema::create($name, function ($table) {
                 $table->id(); $table->string('name')->nullable();
@@ -39,6 +47,7 @@ class CustomerOrderEditingTest extends TestCase
         }
         DB::table('page_options')->insert([['pages' => 100, 'extra_price' => 0], ['pages' => 200, 'extra_price' => 2]]);
         Schema::create('svgs', function ($table) { $table->id(); $table->string('title'); });
+        (require database_path('migrations/2026_12_05_130000_add_display_order_to_svgs.php'))->up();
         Storage::fake('public'); Storage::fake('local');
     }
 
@@ -79,6 +88,12 @@ class CustomerOrderEditingTest extends TestCase
     public function test_customer_can_quote_edit_and_update_invoice_without_changing_order_identity_or_status(): void
     {
         $order = $this->checkout();
+        $this->getJson('/api/v1/customer/orders/'.$order->id.'?checkout=1')->assertOk()
+            ->assertJsonPath('order.id', $order->id)
+            ->assertJsonPath('order.edit_checkout.customer.name', 'ليان')
+            ->assertJsonPath('order.edit_checkout.product.id', 1)
+            ->assertJsonPath('order.edit_checkout.design.id', 1)
+            ->assertJsonPath('order.edit_data.pages_number', 100);
         $payload = $this->payload($order, ['pages_number' => 200, 'username_ar' => 'ليان المعدّل',
             'status' => 'Received', 'customer_id' => 999, 'customer_edit_enabled' => false, 'final_price' => 0]);
         $this->postJson('/api/v1/customer/orders/'.$order->id.'/quote', $payload)->assertOk()->assertJsonPath('total', 15);
@@ -127,6 +142,63 @@ class CustomerOrderEditingTest extends TestCase
         $this->patch(route('orders.customerEditing', $order->id), ['enabled' => false, 'version' => app(CustomerOrderEditing::class)->version($order->fresh())])->assertRedirect();
     }
 
+    public function test_approving_an_order_closes_customer_editing_and_invalidates_open_forms(): void
+    {
+        $order = $this->checkout();
+        $stale = $this->payload($order);
+        $staff = (new User)->forceFill(['id' => 7, 'name' => 'Supervisor', 'role' => User::ROLE_SUPERVISOR]);
+        $this->actingAs($staff)->postJson(route('orders.updateStatus'), [
+            'id' => $order->id, 'status' => Order::STATUS_COMPLETED,
+        ])->assertOk()->assertJsonPath('status', Order::STATUS_COMPLETED);
+
+        $order->refresh();
+        $this->assertSame(Order::STATUS_COMPLETED, $order->status);
+        $this->assertFalse($order->customer_edit_enabled);
+        $this->assertSame(1, (int) $order->customer_edit_version);
+        $this->assertTrue($order->designer_done);
+        $this->assertNotNull($order->designer_done_at);
+        $this->assertDatabaseHas('order_edit_events', [
+            'order_id' => $order->id, 'user_id' => 7, 'action' => 'editing_closed',
+        ]);
+
+        Auth::forgetGuards();
+        $endpoint = '/api/v1/customer/orders/'.$order->id;
+        $this->getJson($endpoint)->assertOk()
+            ->assertJsonPath('order.customer_edit_enabled', false)
+            ->assertJsonPath('order.edit_data', null);
+        $this->postJson($endpoint.'/quote', $stale)->assertConflict();
+        $this->patchJson($endpoint, $this->payload($order, ['note' => 'New note']))->assertConflict();
+        $this->getJson($endpoint.'/edit-options')->assertConflict();
+        $this->postJson($endpoint.'/images', [])->assertConflict();
+    }
+
+    public function test_bulk_approval_closes_editing_only_for_selected_open_orders(): void
+    {
+        $first = $this->checkout();
+        $second = $this->checkout();
+        $locked = Order::create(['status' => Order::STATUS_NEW_ORDER, 'customer_edit_enabled' => false]);
+        $untouched = Order::create(['status' => Order::STATUS_NEW_ORDER, 'customer_edit_enabled' => true]);
+        $staff = (new User)->forceFill(['id' => 8, 'name' => 'Admin', 'role' => User::ROLE_ADMIN]);
+
+        $this->actingAs($staff)->postJson(route('orders.bulkUpdateStatus'), [
+            'order_ids' => [$untouched->id], 'status' => Order::STATUS_NEEDS_MODIFICATION,
+        ])->assertOk();
+        $approval = ['order_ids' => [$first->id, $second->id, $locked->id], 'status' => Order::STATUS_COMPLETED];
+        $this->postJson(route('orders.bulkUpdateStatus'), $approval)->assertOk();
+        $this->postJson(route('orders.bulkUpdateStatus'), $approval)->assertOk();
+
+        foreach ([$first, $second, $locked] as $order) {
+            $order->refresh();
+            $this->assertSame(Order::STATUS_COMPLETED, $order->status);
+            $this->assertFalse($order->customer_edit_enabled);
+        }
+        $this->assertTrue($untouched->refresh()->customer_edit_enabled);
+        $this->assertSame(0, (int) $locked->customer_edit_version);
+        $this->assertSame(1, (int) $first->customer_edit_version);
+        $this->assertSame(1, (int) $second->customer_edit_version);
+        $this->assertSame(2, OrderEditEvent::where('action', 'editing_closed')->count());
+    }
+
     public function test_other_customers_and_unprivileged_staff_cannot_modify_an_order(): void
     {
         $order = $this->checkout();
@@ -168,11 +240,15 @@ class CustomerOrderEditingTest extends TestCase
         DB::table('book_types')->where('id', 1)->update(['image' => 'https://blackbook-forgraduation.com/storage/book_types/book.png']);
         DB::table('book_designs')->where('id', 1)->update(['image' => 'storage/book_designs/design.png']);
         DB::table('book_designs')->insert(['id' => 2, 'is_uploaded_by_user' => true, 'image' => 'storage/book_designs/private.png']);
+        DB::table('book_decorations')->insert(['id' => 2, 'order_display' => 1]);
         DB::table('svgs')->insert(['id' => 1, 'title' => 'الحمد لله']);
+        DB::table('svgs')->insert(['id' => 2, 'title' => 'عبارة أولى', 'order_display' => 1]);
         $this->getJson('https://admin.blackbook-forgraduation.com/api/v1/customer/orders/'.$order->id.'/edit-options')
             ->assertOk()->assertJsonPath('products.0.image_url', 'https://admin.blackbook-forgraduation.com/storage/book_types/book.png')
             ->assertJsonPath('designs.0.image_url', 'https://admin.blackbook-forgraduation.com/storage/book_designs/design.png')
-            ->assertJsonCount(1, 'designs')->assertJsonPath('quotes.0.label', 'الحمد لله');
+            ->assertJsonCount(1, 'designs')
+            ->assertJsonPath('quotes.0.label', 'عبارة أولى')->assertJsonPath('quotes.1.label', 'الحمد لله')
+            ->assertJsonPath('decorations.0.id', 2)->assertJsonPath('decorations.1.id', 1);
         $this->postJson('/api/v1/customer/orders/'.$order->id.'/quote', $this->payload($order, ['book_design_id' => 2]))
             ->assertUnprocessable()->assertJsonValidationErrors('book_design_id');
     }
@@ -213,6 +289,9 @@ class CustomerOrderEditingTest extends TestCase
         $this->assertSame($bytes, Storage::disk('public')->get('user_images/'.$image->image_path));
         $this->patchJson('/api/v1/customer/orders/'.$order->id, $this->payload($order, ['front_image_id' => $image->id]))->assertOk();
         $this->assertEquals($image->id, $order->fresh()->front_image_id);
+        $this->getJson('/api/v1/customer/orders/'.$order->id.'?checkout=1')->assertOk()
+            ->assertJsonPath('order.edit_data.front_image_id', fn ($id) => (int) $id === $image->id)
+            ->assertJsonPath('order.images.0.url', $upload->json('url'));
         $this->getJson('/api/v1/customer/orders/'.$order->id.'/edit-options')->assertOk()->assertJsonCount(1, 'products');
     }
 

@@ -164,6 +164,25 @@ class SupervisorCommissionDashboardTest extends TestCase
         $this->assertTrue((bool) $orderOne->fresh()->designer_read_notes);
     }
 
+    public function test_dashboard_shows_the_out_for_delivery_count_in_cards_and_chart(): void
+    {
+        $this->actingAs((new User)->forceFill(['id' => 1, 'name' => 'Admin', 'role' => User::ROLE_ADMIN, 'is_admin' => true]));
+        Order::create(['status' => Order::STATUS_OUT_FOR_DELIVERY]);
+        Order::create(['status' => Order::STATUS_OUT_FOR_DELIVERY]);
+        Order::create(['status' => Order::STATUS_OUT_FOR_DELIVERY])->delete();
+        Order::create(['status' => Order::STATUS_RECEIVED]);
+
+        $dashboard = $this->get(route('admin.dashboard'))->assertOk()
+            ->assertViewHas('outForDeliveryCount', 2)
+            ->assertViewHas('orderStatuses', fn (array $counts) => $counts[Order::STATUS_OUT_FOR_DELIVERY] === 2)
+            ->assertSeeInOrder(['قيد التجهيز', 'خرج للتوصيل', '<div class="card-count">2</div>', 'تم التسليم'], false);
+
+        foreach (['new_order', 'Pending', 'needs_modification', 'Completed', 'Printed',
+            'preparing', 'out_for_delivery', 'Received', 'returned', 'Canceled'] as $status) {
+            $dashboard->assertSee(route('orders.index', ['status' => $status, 'from' => 'dashboard']));
+        }
+    }
+
     public function test_assigning_supervisor_and_settling_commission_in_accounting_works_end_to_end(): void
     {
         $admin = User::create([

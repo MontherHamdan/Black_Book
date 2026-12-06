@@ -110,7 +110,7 @@ class OrderInternalNotesHighlightTest extends TestCase
         }
     }
 
-    public function test_fetch_orders_returns_has_internal_notes_flag_accurately(): void
+    private function createOrdersListCatalog(): void
     {
         Schema::create('discount_codes', function (Blueprint $table) {
             $table->id();
@@ -123,7 +123,11 @@ class OrderInternalNotesHighlightTest extends TestCase
         Schema::create('diplomas', fn (Blueprint $table) => $table->id());
         Schema::create('governorates', fn (Blueprint $table) => $table->id());
         Schema::create('cities', fn (Blueprint $table) => $table->id());
+    }
 
+    public function test_fetch_orders_returns_has_internal_notes_flag_accurately(): void
+    {
+        $this->createOrdersListCatalog();
         $customerNoteOnly = Order::create([
             'book_type_id' => 1,
             'username_ar' => 'خالد',
@@ -146,6 +150,103 @@ class OrderInternalNotesHighlightTest extends TestCase
         $rows = collect($response->json('data'))->keyBy('id');
         $this->assertFalse($rows[$customerNoteOnly->id]['has_internal_notes']);
         $this->assertTrue($rows[$withFollowup->id]['has_internal_notes']);
+    }
+
+    public function test_dashboard_status_link_selects_the_filter_and_lists_matching_orders(): void
+    {
+        $this->createOrdersListCatalog();
+        Schema::create('settings', function (Blueprint $table) {
+            $table->string('key');
+            $table->string('value')->nullable();
+        });
+        $assigned = Order::create(['designer_id' => 1, 'status' => Order::STATUS_OUT_FOR_DELIVERY]);
+        $other = Order::create(['designer_id' => 2, 'status' => Order::STATUS_OUT_FOR_DELIVERY]);
+        Order::create(['designer_id' => 1, 'status' => Order::STATUS_RECEIVED]);
+
+        $filters = ['status' => Order::STATUS_OUT_FOR_DELIVERY, 'from' => 'dashboard'];
+        $admin = (new User)->forceFill(['id' => 3, 'name' => 'Admin', 'role' => User::ROLE_ADMIN]);
+        $this->actingAs($admin)->get(route('orders.index', $filters))->assertOk()
+            ->assertViewHas('initialStatus', Order::STATUS_OUT_FOR_DELIVERY)
+            ->assertViewHas('fromDashboard', true)
+            ->assertSee('value="out_for_delivery"', false);
+        $rows = $this->getJson(route('orders.fetch', $filters))->assertOk()->json('data');
+        $this->assertEqualsCanonicalizing([$assigned->id, $other->id], array_column($rows, 'id'));
+
+        $designer = (new User)->forceFill(['id' => 1, 'name' => 'Designer', 'role' => User::ROLE_DESIGNER]);
+        $this->actingAs($designer)->getJson(route('orders.fetch', $filters))->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $assigned->id);
+        $this->getJson(route('orders.fetch', ['status' => Order::STATUS_OUT_FOR_DELIVERY]))
+            ->assertOk()->assertJsonCount(0, 'data');
+    }
+
+    public function test_supervisor_and_admin_can_open_the_same_status_options_and_edit_an_order(): void
+    {
+        $this->createOrdersListCatalog();
+        $order = Order::create(['designer_id' => 2, 'status' => Order::STATUS_NEW_ORDER]);
+        $statusOptions = [];
+
+        foreach ([User::ROLE_ADMIN => Order::STATUS_NEEDS_MODIFICATION, User::ROLE_SUPERVISOR => Order::STATUS_PENDING] as $role => $status) {
+            $this->actingAs((new User)->forceFill(['id' => 1, 'name' => 'Staff', 'role' => $role]));
+            $page = $this->get(route('orders.index'))->assertOk()
+                ->assertSee('id="orderStatusModal"', false)
+                ->assertSee('data-new-status="Completed"', false);
+            $statusOptions[] = $page->viewData('allowedStatuses');
+
+            $row = $this->getJson(route('orders.fetch'))->assertOk()->json('data.0');
+            $this->assertStringContainsString('aria-label="تعديل الطلب '.$order->id.'"', $row['actions']);
+            $this->postJson(route('orders.updateStatus'), ['id' => $order->id, 'status' => $status])
+                ->assertOk()->assertJsonPath('status', $status);
+        }
+
+        $this->assertSame($statusOptions[0], $statusOptions[1]);
+        $this->assertSame(Order::STATUS_PENDING, $order->fresh()->status);
+    }
+
+    public function test_supervisor_can_postpone_an_order_and_filter_by_its_saved_status(): void
+    {
+        $order = $this->signInSupervisorWithOrderAssignedToAnotherDesigner();
+        $this->createOrderDetailsCatalog();
+        Order::create(['status' => Order::STATUS_NEW_ORDER]);
+
+        $this->get(route('orders.index'))->assertOk()
+            ->assertSeeInOrder([
+                'data-new-status="new_order"',
+                'data-new-status="postponed"',
+                'data-new-status="needs_modification"',
+            ], false)
+            ->assertSeeInOrder([
+                '<option value="new_order">طلب جديد</option>',
+                '<option value="postponed">مؤجل</option>',
+                '<option value="needs_modification">يوجد تعديل</option>',
+            ], false);
+
+        $this->postJson(route('orders.updateStatus'), ['id' => $order->id, 'status' => Order::STATUS_POSTPONED])
+            ->assertOk()
+            ->assertJsonPath('status', Order::STATUS_POSTPONED)
+            ->assertJsonPath('label', 'مؤجل')
+            ->assertJsonPath('class', 'status-postponed');
+        $this->assertSame(Order::STATUS_POSTPONED, $order->fresh()->status);
+
+        $details = $this->get(route('orders.show', $order))->assertOk()
+            ->assertSeeInOrder([
+                'class="order-status-select js-order-status-select"',
+                '<option value="new_order"',
+                '<option value="postponed"',
+                '<option value="needs_modification"',
+            ], false)
+            ->assertSee('<span class="badge-status-text">مؤجل</span>', false);
+        $this->assertMatchesRegularExpression('/<option value="postponed"\s+selected>/', $details->getContent());
+
+        $filter = ['status' => Order::STATUS_POSTPONED];
+        $this->get(route('orders.index', $filter))->assertOk()->assertViewHas('initialStatus', Order::STATUS_POSTPONED);
+        $this->getJson(route('orders.fetch', $filter))->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $order->id)
+            ->assertJsonPath('data.0.status', Order::STATUS_POSTPONED);
+
+        $this->postJson(route('orders.updateStatus'), ['id' => $order->id, 'status' => Order::STATUS_NEW_ORDER])->assertOk();
+        $this->assertSame(Order::STATUS_NEW_ORDER, $order->fresh()->status);
     }
 
     public function test_supervisor_can_write_and_read_an_internal_order_note_from_the_list(): void

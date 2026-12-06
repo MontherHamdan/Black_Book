@@ -17,17 +17,7 @@ class DashboardController extends Controller
         /** @var \App\Models\User $authUser */
         $authUser = auth()->user();
 
-        $ordersQuery = Order::query();
-
-        if (!$authUser->isAdmin() && $authUser->isDesigner()) {
-            $ordersQuery->where(function ($query) use ($authUser) {
-                $query->where('designer_id', $authUser->id)
-                    ->orWhere(function ($subQuery) {
-                        $subQuery->where('status', 'new_order')
-                            ->whereNull('designer_id');
-                    });
-            });
-        }
+        $ordersQuery = Order::visibleOnDashboard($authUser);
 
         $statusList = [
             'new_order',
@@ -36,8 +26,8 @@ class DashboardController extends Controller
             'Completed',
             'Printed',
             'preparing',
+            Order::STATUS_OUT_FOR_DELIVERY,
             'Received',
-            'out_for_delivery',
             'returned',
             'Canceled',
         ];
@@ -53,7 +43,7 @@ class DashboardController extends Controller
         $completedCount = $statusCounts['Completed'];
         $printedCount = $statusCounts['Printed'];
         $preparingCount = $statusCounts['preparing'];
-        $outForDeliveryCount = $statusCounts['out_for_delivery'];
+        $outForDeliveryCount = $statusCounts[Order::STATUS_OUT_FOR_DELIVERY];
         $returnedCount = $statusCounts['returned'] ?? 0;
         $receivedCount = $statusCounts['Received'];
         $canceledCount = $statusCounts['Canceled'];
@@ -61,7 +51,7 @@ class DashboardController extends Controller
         $totalOrders = (clone $ordersQuery)->count();
 
         // Use the exact statuses from the cards for the chart, ensuring missing statuses (count = 0) are shown
-        $orderStatuses = collect($statusCounts)->except(['out_for_delivery'])->toArray();
+        $orderStatuses = $statusCounts;
 
         $deliveryStatuses = ['out_for_delivery', 'Received', 'returned', 'Canceled', 'Printed'];
 

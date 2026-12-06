@@ -29,6 +29,10 @@ class GroupPricingTiersTest extends TestCase
         parent::setUp();
         $this->createDesignTestSchema();
         Http::preventStrayRequests();
+        Schema::create('notes', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('order_id');
+        });
         (require database_path('migrations/2026_02_19_205151_create_plans_table.php'))->up();
         Schema::create('discount_codes', function (Blueprint $table) {
             $table->id();
@@ -76,6 +80,79 @@ class GroupPricingTiersTest extends TestCase
     private function actAsAdmin(): void
     {
         $this->actingAs((new User)->forceFill(['id' => 1, 'role' => 'admin', 'is_admin' => true]));
+    }
+
+    private function discountOnOrdersPage(Order $order): array
+    {
+        $rows = $this->getJson(route('orders.fetch', ['code_name' => $order->discountCode->discount_code]))
+            ->assertOk()->json('data');
+
+        return collect($rows)->firstWhere('id', $order->id)['discount_info'];
+    }
+
+    public function test_orders_page_tracks_next_and_linked_plans_separately_from_a_locked_order_price(): void
+    {
+        $this->actAsAdmin();
+        $this->large->update(['max_orders' => 15]);
+        $linked = Plan::create([
+            'title' => 'Sixteen plus', 'discount_price' => 4, 'book_price' => 20, 'min_orders' => 16,
+        ]);
+        $code = $this->code('LINKED', $linked);
+        $order = $this->order($code);
+        for ($i = 0; $i < 5; $i++) {
+            $this->order($code);
+        }
+        $this->order($code, ['status' => 'Canceled']);
+        $this->order($code)->delete();
+        $this->order($this->code('OTHER'));
+
+        $info = $this->discountOnOrdersPage($order);
+        $this->assertSame(6, $info['group_count']);
+        $this->assertSame('Five to ten', $info['group_plans']['current']['title']);
+        $this->assertSame('Eleven plus', $info['group_plans']['next']['title']);
+        $this->assertSame(5, $info['group_plans']['next']['remaining']);
+        $this->assertSame('Sixteen plus', $info['group_plans']['linked']['title']);
+        $this->assertSame(10, $info['group_plans']['linked']['remaining']);
+
+        app(GroupPricing::class)->close($code);
+        for ($i = 0; $i < 5; $i++) {
+            $this->order($code);
+        }
+
+        $info = $this->discountOnOrdersPage($order);
+        $this->assertTrue($info['locked']);
+        $this->assertEquals(2, $info['discount_amount']);
+        $this->assertSame(11, $info['group_count']);
+        $this->assertSame('Eleven plus', $info['group_plans']['current']['title']);
+        $this->assertSame(5, $info['group_plans']['next']['remaining']);
+    }
+
+    public function test_orders_page_reports_gaps_and_a_linked_plan_whose_range_has_passed(): void
+    {
+        $this->actAsAdmin();
+        $this->small->update(['max_orders' => 5]);
+        $code = $this->code();
+        $order = $this->order($code);
+        $info = $this->discountOnOrdersPage($order);
+        $this->assertNull($info['group_plans']['current']);
+        $this->assertSame(4, $info['group_plans']['next']['remaining']);
+        $this->assertSame('pending', $info['group_plans']['linked']['status']);
+
+        for ($i = 0; $i < 4; $i++) {
+            $this->order($code);
+        }
+        $this->assertSame('applied', $this->discountOnOrdersPage($order)['group_plans']['linked']['status']);
+
+        $this->order($code);
+        $info = $this->discountOnOrdersPage($order);
+        $this->assertNull($info['group_plans']['current']);
+        $this->assertSame(5, $info['group_plans']['next']['remaining']);
+        $this->assertSame('passed', $info['group_plans']['linked']['status']);
+
+        for ($i = 0; $i < 5; $i++) {
+            $this->order($code);
+        }
+        $this->assertNull($this->discountOnOrdersPage($order)['group_plans']['next']);
     }
 
     public function test_crossing_ten_reprices_every_member_and_each_code_has_its_own_count(): void

@@ -63,13 +63,17 @@ class Plan extends Model
      */
     public static function groupDiscountFor(int $count, ?self $codePlan = null): float
     {
-        $ladder = static::ladder();
-        if ($ladder->isEmpty()) {
-            return max(0, (float) ($codePlan?->discount_price ?? 0));
-        }
-        $plan = $ladder->first(fn (self $plan) => $plan->covers($count));
+        return max(0, (float) (static::groupPlanFor($count, $codePlan)?->discount_price ?? 0));
+    }
 
-        return $plan ? max(0, (float) $plan->discount_price) : 0.0;
+    public static function groupPlanFor(int $count, ?self $codePlan = null, ?Collection $ladder = null): ?self
+    {
+        $ladder ??= static::ladder();
+        if ($ladder->isEmpty()) {
+            return $codePlan;
+        }
+
+        return $ladder->first(fn (self $plan) => $plan->covers($count));
     }
 
     /** The ladder in the shape clients already read: [{min_orders, max_orders, discount, title}]. */
@@ -84,14 +88,14 @@ class Plan extends Model
     }
 
     /** Fewest active orders that earn any discount, or null when nothing would. */
-    public static function firstDiscountThreshold(?self $codePlan = null): ?int
+    public static function firstDiscountThreshold(?self $codePlan = null, ?Collection $ladder = null): ?int
     {
-        if (! static::hasRanges()) {
+        $ladder ??= static::ladder();
+        if ($ladder->isEmpty()) {
             return (int) $codePlan?->person_number ?: null;
         }
-        $min = static::ranged()->where('discount_price', '>', 0)->min('min_orders');
 
-        return $min === null ? null : (int) $min;
+        return $ladder->firstWhere('discount_price', '>', 0)?->min_orders;
     }
 
     public function covers(int $count): bool

@@ -135,7 +135,7 @@ class CustomDesignUploadTest extends TestCase
             // reports a MIME type based on the filename instead.
             $file = new UploadedFile($fake->getPathname(), $fake->getClientOriginalName(), null, null, true);
             $this->postJson('/api/v1/custom-designs', ['purpose' => 'decoration', 'upload_token' => $this->token, 'file' => $file])
-                ->assertUnprocessable()->assertJsonValidationErrors('file');
+                ->assertUnprocessable()->assertJsonPath('errors.file', ['نوع الملف غير مدعوم. يرجى اختيار ملف آخر.']);
         }
         $this->postJson('/api/v1/custom-designs', ['purpose' => 'decoration', 'upload_token' => $this->token,
             'file' => UploadedFile::fake()->create('large.pdf', 20481, 'application/pdf'),

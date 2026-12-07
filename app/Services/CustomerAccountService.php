@@ -26,10 +26,10 @@ class CustomerAccountService
                 'customer_name' => 'required|string|max:255',
                 'customer_phone' => 'required|string|max:30',
             ], [
-                'customer_name.required' => 'أدخل اسم العميل.',
-                'customer_name.max' => 'اسم العميل يجب ألا يزيد عن 255 حرفاً.',
-                'customer_phone.required' => 'أدخل رقم هاتف العميل.',
-                'customer_phone.max' => 'أدخل رقم هاتف أردني صحيح.',
+                'customer_name.required' => 'أدخل الاسم.',
+                'customer_name.max' => 'الاسم يجب ألا يزيد عن 255 حرفاً.',
+                'customer_phone.required' => 'أدخل رقم الهاتف.',
+                'customer_phone.max' => 'أدخل رقم هاتف صحيح.',
             ])
             : [];
         $signedIn = $this->current();

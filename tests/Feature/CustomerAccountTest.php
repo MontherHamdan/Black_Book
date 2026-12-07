@@ -79,6 +79,24 @@ class CustomerAccountTest extends TestCase
         $this->getJson('/api/v1/customer/orders/'.Order::first()->id)->assertOk()->assertJsonMissingPath('order.designer_commission');
     }
 
+    public function test_international_checkout_phone_can_be_used_to_access_the_same_customer_account(): void
+    {
+        $created = $this->postJson('/api/v1/orders', $this->payload([
+            'customer_name' => 'ليان',
+            'customer_phone' => '+966 ٥٠ ١٢٣ ٤٥٦٧',
+        ]))->assertCreated()->assertJsonPath('customer.phone', '+966501234567');
+
+        $login = $this->postJson('/api/v1/customer/login', [
+            'phone' => '00966 501234567',
+            'password' => '+966501234567',
+        ])->assertOk()->assertJsonPath('customer.phone', '+966501234567');
+
+        $this->token($login->json('customer_token'));
+        $this->getJson('/api/v1/customer/orders')->assertOk()
+            ->assertJsonPath('data.0.id', $created->json('order.id'));
+        $this->assertSame(1, Customer::count());
+    }
+
     public function test_changed_password_cannot_be_bypassed_via_login_or_checkout(): void
     {
         $created = $this->postJson('/api/v1/orders', $this->payload())->assertCreated();

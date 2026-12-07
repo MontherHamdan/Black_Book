@@ -12,16 +12,20 @@ class CustomerPhone
             preg_split('//u', '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹', -1, PREG_SPLIT_NO_EMPTY),
             str_split('01234567890123456789')
         ));
-        $digits = preg_replace('/[\s()+-]/u', '', trim($value));
-        if (str_starts_with($digits, '00962')) {
-            $digits = '0'.substr($digits, 5);
-        } elseif (str_starts_with($digits, '962')) {
-            $digits = '0'.substr($digits, 3);
+        $phone = preg_replace('/[\s().-]/u', '', $value) ?? '';
+        if (str_starts_with($phone, '00')) {
+            $phone = '+'.substr($phone, 2);
         }
-        if (! preg_match('/^07[789][0-9]{7}$/', $digits)) {
-            throw ValidationException::withMessages([$field => 'أدخل رقم هاتف أردني صحيح مثل 0791234567.']);
+        if (str_starts_with($phone, '+962')) {
+            $phone = '0'.substr($phone, 4);
+        } elseif (str_starts_with($phone, '962')) {
+            $phone = '0'.substr($phone, 3);
         }
 
-        return $digits;
+        if (! preg_match('/^(?:07[789][0-9]{7}|\+[1-9][0-9]{6,14})$/D', $phone)) {
+            throw ValidationException::withMessages([$field => 'أدخل رقم هاتف صحيح مع مفتاح الدولة إذا كان الرقم دولياً.']);
+        }
+
+        return $phone;
     }
 }

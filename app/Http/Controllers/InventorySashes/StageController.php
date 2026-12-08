@@ -1,0 +1,87 @@
+<?php
+
+namespace App\Http\Controllers\InventorySashes;
+
+use App\Http\Controllers\Controller;
+use App\Models\InventorySashes\ProductionStage;
+use App\Models\User;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
+use Illuminate\View\View;
+
+class StageController extends Controller
+{
+    public function index(): View
+    {
+        return view('inventory_sashes.stages.index', [
+            'stages' => ProductionStage::with('users:id,name')->orderBy('name_ar')->get(),
+        ]);
+    }
+
+    public function create(): View
+    {
+        return $this->form(new ProductionStage(['is_active' => true]));
+    }
+
+    public function edit(ProductionStage $stage): View
+    {
+        return $this->form($stage->load('users:id,name'));
+    }
+
+    private function form(ProductionStage $stage): View
+    {
+        return view('inventory_sashes.stages.form', [
+            'stage' => $stage,
+            'users' => User::orderBy('name')->orderBy('id')->get(['id', 'name', 'email']),
+        ]);
+    }
+
+    public function store(Request $request): RedirectResponse
+    {
+        return $this->save($request, new ProductionStage());
+    }
+
+    public function update(Request $request, ProductionStage $stage): RedirectResponse
+    {
+        return $this->save($request, $stage);
+    }
+
+    public function destroy(ProductionStage $stage): RedirectResponse
+    {
+        return DB::transaction(function () use ($stage) {
+            $stage = ProductionStage::lockForUpdate()->findOrFail($stage->id);
+            if (DB::table('product_stages')->where('stage_id', $stage->id)->exists()) {
+                return back()->withErrors(['stage' => 'أزل المرحلة من المنتجات المرتبطة بها قبل حذفها.']);
+            }
+            $stage->delete();
+
+            return redirect()->route('inventory-sashes.stages.index')->with('success', 'تم حذف المرحلة');
+        });
+    }
+
+    private function save(Request $request, ProductionStage $stage): RedirectResponse
+    {
+        $data = $request->validate([
+            'name_ar' => ['required', 'string', 'max:150'],
+            'code' => ['required', 'string', 'max:50', Rule::unique('production_stages')->ignore($stage)],
+            'description' => ['nullable', 'string', 'max:5000'],
+            'is_active' => ['required', 'boolean'],
+            'users' => ['sometimes', 'array'],
+            'users.*' => ['integer', 'distinct', 'exists:users,id'],
+        ]);
+
+        DB::transaction(function () use ($stage, $data) {
+            if ($stage->exists) {
+                $stage = ProductionStage::lockForUpdate()->findOrFail($stage->id);
+            }
+            $members = $data['users'] ?? [];
+            unset($data['users']);
+            $stage->fill($data)->save();
+            $stage->users()->sync($members);
+        });
+
+        return redirect()->route('inventory-sashes.stages.index')->with('success', 'تم حفظ المرحلة وموظفيها');
+    }
+}

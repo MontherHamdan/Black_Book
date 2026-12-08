@@ -4,9 +4,11 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class WorkspaceSelectionTest extends TestCase
@@ -115,6 +117,322 @@ class WorkspaceSelectionTest extends TestCase
             ->assertDontSee('Notebook Binding');
     }
 
+<<<<<<< Updated upstream
+=======
+    public function test_admin_manages_stages_and_memberships_in_sashes_workspace(): void
+    {
+        (require database_path('migrations/2026_12_07_010000_create_production_stages.php'))->up();
+        $admin = $this->createUser('admin', true);
+        $worker = $this->createUser('designer');
+        $secondWorker = $this->createUser('printer');
+        $form = ['code' => 'CUT', 'name_ar' => 'القص', 'is_active' => 1, 'users' => [$worker->id, $secondWorker->id]];
+
+        $this->actingAs($worker)->post(route('inventory-sashes.stages.store'), $form)->assertForbidden();
+        $this->actingAs($admin)->get(route('inventory-sashes.stages.create'))->assertOk();
+        $this->post(route('inventory-sashes.stages.store'), $form)
+            ->assertSessionHasNoErrors()->assertRedirect(route('inventory-sashes.stages.index'));
+        $stageId = DB::table('production_stages')->where('code', 'CUT')->value('id');
+        $this->assertDatabaseHas('stage_users', ['stage_id' => $stageId, 'user_id' => $worker->id]);
+        $this->get(route('inventory-sashes.stages.index'))->assertOk()->assertSee('القص')->assertSee($worker->name);
+        $this->get(route('inventory-sashes.stages.edit', $stageId))->assertOk()->assertSee('القص');
+        $this->assertDatabaseHas('stage_users', ['stage_id' => $stageId, 'user_id' => $secondWorker->id]);
+        $form['users'] = [$secondWorker->id];
+        $this->put(route('inventory-sashes.stages.update', $stageId), $form)->assertSessionHasNoErrors();
+        $this->assertDatabaseMissing('stage_users', ['stage_id' => $stageId, 'user_id' => $worker->id]);
+        $this->assertDatabaseHas('stage_users', ['stage_id' => $stageId, 'user_id' => $secondWorker->id]);
+        $this->post(route('inventory-sashes.stages.store'), $form)->assertSessionHasErrors('code');
+        unset($form['users']);
+        $form['is_active'] = 0;
+        $this->put(route('inventory-sashes.stages.update', $stageId), $form)->assertSessionHasNoErrors();
+        $this->assertDatabaseMissing('stage_users', ['stage_id' => $stageId, 'user_id' => $worker->id]);
+        $this->assertDatabaseHas('production_stages', ['id' => $stageId, 'is_active' => 0]);
+    }
+
+    public function test_sash_product_materials_are_specific_to_the_step_and_leave_stock_intact(): void
+    {
+        (require database_path('migrations/2026_12_07_010000_create_production_stages.php'))->up();
+        Schema::create('customers', function (Blueprint $table) {
+            $table->id();
+            $table->string('name');
+        });
+        (require database_path('migrations/2026_12_07_020000_create_sash_catalog.php'))->up();
+        (require database_path('migrations/2026_12_07_030000_add_price_to_products.php'))->up();
+        (require database_path('migrations/2026_12_08_010000_add_display_settings_to_products.php'))->up();
+        (require database_path('migrations/2026_12_08_020000_create_product_categories.php'))->up();
+        $this->actingAs($this->createUser('admin', true));
+        $base = '/inventory-sashes';
+        (require database_path('migrations/2026_12_08_040000_create_sash_bundles.php'))->up();
+        $this->post("$base/products", ['name' => 'وشاح'])->assertSessionHasNoErrors();
+        $product = DB::table('products')->value('id');
+        $url = "$base/products/$product";
+        $this->assertDatabaseHas('products', ['id' => $product, 'order_display' => null, 'is_active' => 1]);
+        $this->post("$base/products", ['name' => 'روب', 'order_display' => 1, 'is_active' => 0])->assertSessionHasNoErrors();
+        $this->put($url, ['name' => 'وشاح', 'order_display' => 2, 'is_active' => 0])->assertSessionHasNoErrors();
+        $this->get("$base/products")->assertOk()->assertSeeInOrder(['>روب</a>', '>وشاح</a>'], false)->assertSee('غير فعّال');
+        $this->put($url, ['name' => 'وشاح', 'order_display' => -1, 'is_active' => 2])->assertSessionHasErrors(['order_display', 'is_active']);
+        $this->assertDatabaseHas('products', ['id' => $product, 'order_display' => 2, 'is_active' => 0]);
+        $this->get($url)->assertOk()->assertSee('بيانات تجريبية')->assertSee("$url/status");
+        $this->patch("$url/status", ['is_active' => 1])->assertRedirect($url.'#details');
+        $this->assertDatabaseHas('products', ['id' => $product, 'order_display' => 2, 'is_active' => 1]);
+        $this->patch("$url/status", ['is_active' => 0])->assertRedirect($url.'#details');
+        $this->patch("$url/status", ['is_active' => 2])->assertSessionHasErrors('is_active');
+        $this->assertDatabaseHas('products', ['id' => $product, 'is_active' => 0]);
+        $this->post("$base/stages", ['code' => 'CUT', 'name_ar' => 'قص', 'is_active' => 1])->assertSessionHasNoErrors();
+        $stage = DB::table('production_stages')->value('id');
+        $this->post("$url/stages", ['stage_id' => $stage, 'position' => 1])->assertSessionHasNoErrors();
+        $step = DB::table('product_stages')->value('id');
+        $this->post("$base/stock", ['name' => 'قماش', 'unit' => 'متر', 'is_measured' => 1, 'quantity' => 10])->assertSessionHasNoErrors();
+        $item = DB::table('stock_items')->value('id');
+        $this->put("$url/stages/$step/materials", ['stock_item_id' => $item, 'quantity_per_piece' => '1.25'])->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('product_stage_materials', ['product_stage_id' => $step, 'stock_item_id' => $item, 'quantity_per_piece' => 1.25]);
+        $this->assertDatabaseHas('stock_items', ['id' => $item, 'quantity' => 10]);
+        $this->post("$base/stock", ['name' => 'زر', 'unit' => 'حبة', 'is_measured' => 0, 'quantity' => '0.5'])->assertSessionHasErrors('quantity');
+        $customer = DB::table('customers')->insertGetId(['name' => 'أحمد']);
+        $this->post("$url/reviews", ['customer_id' => $customer, 'rating' => 4, 'comment' => 'ممتاز'])->assertSessionHasNoErrors();
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $file = \Illuminate\Http\UploadedFile::fake()->image('sash.jpg');
+        $this->post("$url/media", ['files' => [$file]])->assertSessionHasNoErrors();
+        $media = DB::table('product_media')->value('id');
+        $this->get("$url/media/$media")->assertOk();
+        $this->get($url)->assertOk()->assertSee('قماش')->assertSee('ممتاز')->assertSee("$url/media/$media");
+        $this->get("$base/stock")->assertOk()->assertSee('قماش');
+        $this->get("$base/products")->assertOk()->assertSee('معرض وشاح')->assertSee("$url/edit");
+        $this->get("$base/products/create")->assertOk()->assertSee('إضافة منتج');
+        $this->get("$url/edit")->assertOk()->assertSee('تعديل المنتج');
+        $this->put($url, ['name' => 'وشاح ملكي'])->assertRedirect("$base/products");
+        $this->get("$base/stock/create")->assertOk();
+        $this->get("$base/stock/$item/edit")->assertOk()->assertSee('قماش');
+        $this->patch("$base/stock/$item", ['quantity' => 12])->assertRedirect("$base/stock");
+        $this->patch("$base/stock/$item", ['quantity' => 12, 'unit' => 'كيلو'])->assertSessionHasErrors('unit');
+        $this->delete("$base/stock/$item")->assertSessionHasErrors('material');
+        $this->delete("$base/stages/$stage")->assertSessionHasErrors('stage');
+        $review = DB::table('product_reviews')->value('id');
+        $this->patch("$url/reviews/$review", ['rating' => 5, 'comment' => 'ممتاز جداً'])->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('product_reviews', ['id' => $review, 'rating' => 5]);
+        $this->delete("$url/reviews/$review")->assertSessionHasNoErrors();
+        $this->delete("$url/media/$media")->assertSessionHasNoErrors();
+        $this->get("$url/media/$media")->assertNotFound();
+        $this->actingAs($this->createUser('designer'))->get($url)->assertForbidden();
+        $this->delete($url)->assertForbidden();
+        $this->patch("$url/status", ['is_active' => 1])->assertForbidden();
+        $this->actingAs(User::where('is_admin', true)->firstOrFail());
+        $this->post("$url/media", ['files' => [\Illuminate\Http\UploadedFile::fake()->image('gallery.jpg')]])->assertSessionHasNoErrors();
+        $path = DB::table('product_media')->value('path');
+        $this->delete($url)->assertRedirect("$base/products");
+        $this->assertDatabaseMissing('product_stages', ['id' => $step]);
+        \Illuminate\Support\Facades\Storage::disk('local')->assertMissing($path);
+        $this->delete("$base/stock/$item")->assertRedirect("$base/stock");
+        $this->delete("$base/stages/$stage")->assertRedirect("$base/stages");
+    }
+
+    public function test_product_form_saves_gallery_and_ordered_materials_together(): void
+    {
+        (require database_path('migrations/2026_12_07_010000_create_production_stages.php'))->up();
+        Schema::create('customers', function (Blueprint $table) {
+            $table->id();
+            $table->string('name');
+        });
+        (require database_path('migrations/2026_12_07_020000_create_sash_catalog.php'))->up();
+        (require database_path('migrations/2026_12_07_030000_add_price_to_products.php'))->up();
+        (require database_path('migrations/2026_12_08_010000_add_display_settings_to_products.php'))->up();
+        (require database_path('migrations/2026_12_08_020000_create_product_categories.php'))->up();
+        $this->actingAs($this->createUser('admin', true));
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $url = '/inventory-sashes/products';
+        $cut = DB::table('production_stages')->insertGetId(['name_ar' => 'قص', 'code' => 'CUT']);
+        $sew = DB::table('production_stages')->insertGetId(['name_ar' => 'خياطة', 'code' => 'SEW']);
+        $fabric = DB::table('stock_items')->insertGetId(['name' => 'قماش', 'unit' => 'متر', 'is_measured' => true]);
+        $tassels = DB::table('stock_items')->insertGetId(['name' => 'شراشيب', 'unit' => 'حبة', 'is_measured' => false]);
+        $recipe = [
+            ['stage_id' => $cut, 'materials' => [['stock_item_id' => $fabric, 'quantity_per_piece' => '1.25']]],
+            ['stage_id' => $sew, 'materials' => [
+                ['stock_item_id' => $fabric, 'quantity_per_piece' => '0.2'],
+                ['stock_item_id' => $tassels, 'quantity_per_piece' => '2'],
+            ]],
+        ];
+        $photo = \Illuminate\Http\UploadedFile::fake()->image('cover.jpg');
+        $clip = \Illuminate\Http\UploadedFile::fake()->create('clip.mp4', 16, 'video/mp4');
+        $this->post($url, ['name' => 'وشاح', 'price' => '12.50', 'recipe' => json_encode($recipe), 'files' => [$photo, $clip]])
+            ->assertSessionHasNoErrors();
+        $product = DB::table('products')->first();
+        $editUrl = "$url/$product->id";
+        $this->get($editUrl)->assertOk()->assertSee('12.50 د.أ');
+        $this->get($url)->assertOk()->assertSee('12.50 د.أ');
+        $this->get("$editUrl/edit")->assertOk()->assertSee('value="12.50"', false);
+        foreach (['-1', '1.234'] as $invalidPrice) {
+            $this->put($editUrl, ['name' => 'وشاح', 'price' => $invalidPrice])->assertSessionHasErrors('price');
+        }
+        $this->put($editUrl, ['name' => 'وشاح', 'price' => '0'])->assertSessionHasNoErrors();
+        $cutId = DB::table('product_stages')->where('stage_id', $cut)->value('id');
+        $sewId = DB::table('product_stages')->where('stage_id', $sew)->value('id');
+        $this->assertDatabaseHas('product_stage_materials', ['product_stage_id' => $cutId, 'stock_item_id' => $fabric, 'quantity_per_piece' => 1.25]);
+        $this->assertDatabaseHas('product_stage_materials', ['product_stage_id' => $sewId, 'stock_item_id' => $fabric, 'quantity_per_piece' => 0.2]);
+        $this->assertDatabaseCount('product_media', 2);
+        $media = DB::table('product_media')->orderBy('id')->get();
+        $this->get("$editUrl/edit")->assertOk()->assertSee('قماش')->assertSee('multipart/form-data')->assertSee('1.25');
+        $recipe = array_reverse($recipe);
+        $recipe[0]['materials'] = [['stock_item_id' => $tassels, 'quantity_per_piece' => '0.5']];
+        $this->put($editUrl, ['name' => 'خطأ', 'recipe' => json_encode($recipe), 'remove_files' => [$media[0]->id]])
+            ->assertSessionHasErrors('quantity_per_piece');
+        $this->assertDatabaseHas('products', ['id' => $product->id, 'name' => 'وشاح']);
+        $this->assertDatabaseHas('product_stages', ['id' => $cutId, 'position' => 1]);
+        $this->assertDatabaseCount('product_media', 2);
+        $recipe[0]['materials'][0]['quantity_per_piece'] = '3';
+        $this->put($editUrl, ['name' => 'وشاح ملكي', 'recipe' => json_encode($recipe), 'remove_files' => [$media[0]->id],
+            'files' => [\Illuminate\Http\UploadedFile::fake()->image('new.jpg')]])->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('product_stages', ['id' => $sewId, 'position' => 1]);
+        $this->assertDatabaseHas('product_stages', ['id' => $cutId, 'position' => 2]);
+        $this->assertDatabaseMissing('product_stage_materials', ['product_stage_id' => $sewId, 'stock_item_id' => $fabric]);
+        $this->assertDatabaseHas('product_stage_materials', ['product_stage_id' => $sewId, 'stock_item_id' => $tassels, 'quantity_per_piece' => 3]);
+        $this->assertDatabaseCount('product_media', 2);
+        \Illuminate\Support\Facades\Storage::disk('local')->assertMissing($media[0]->path);
+        \Illuminate\Support\Facades\Storage::disk('local')->assertExists($media[1]->path);
+        $this->get($editUrl)->assertOk()->assertSeeInOrder(['تفاصيل المنتج', 'الصور والفيديوهات', 'آراء العملاء', 'المراحل']);
+        $this->put("$editUrl/stages", ['recipe' => json_encode(array_reverse($recipe))])->assertRedirect($editUrl.'#stages');
+        $this->assertDatabaseHas('product_stages', ['id' => $cutId, 'position' => 1]);
+        $this->assertDatabaseHas('product_stage_materials', ['product_stage_id' => $sewId, 'stock_item_id' => $tassels, 'quantity_per_piece' => 3]);
+        $this->get($editUrl)->assertOk()->assertSee('0.00 د.أ');
+        $this->put($editUrl, ['name' => 'وشاح', 'recipe' => '[]'])->assertSessionHasNoErrors();
+        $this->assertDatabaseCount('product_stages', 0);
+        $this->assertDatabaseCount('product_stage_materials', 0);
+        $this->assertDatabaseCount('product_media', 2);
+    }
+
+    public function test_main_product_image_is_managed_independently_of_the_gallery(): void
+    {
+        Schema::create('customers', function (Blueprint $table) {
+            $table->id();
+            $table->string('name');
+        });
+        (require database_path('migrations/2026_12_07_010000_create_production_stages.php'))->up();
+        (require database_path('migrations/2026_12_07_020000_create_sash_catalog.php'))->up();
+        (require database_path('migrations/2026_12_07_030000_add_price_to_products.php'))->up();
+        (require database_path('migrations/2026_12_08_010000_add_display_settings_to_products.php'))->up();
+        (require database_path('migrations/2026_12_08_020000_create_product_categories.php'))->up();
+        (require database_path('migrations/2026_12_08_030000_add_main_image_to_products.php'))->up();
+        (require database_path('migrations/2026_12_08_040000_create_sash_bundles.php'))->up();
+
+        $this->actingAs($this->createUser('admin', true));
+        $disk = Storage::fake('local');
+        $base = '/inventory-sashes/products';
+        $this->get("$base/create")->assertOk()->assertSee('name="main_image"', false);
+        $this->post($base, [
+            'name' => 'وشاح تخرج',
+            'main_image' => UploadedFile::fake()->image('main.jpg'),
+            'files' => [UploadedFile::fake()->image('gallery.png')],
+        ])->assertSessionHasNoErrors();
+        $product = DB::table('products')->first();
+        $gallery = DB::table('product_media')->sole();
+        $url = "$base/$product->id";
+        $this->get($base)->assertOk()->assertSee("$url/main-image");
+        $this->get($url)->assertOk()->assertSee("$url/main-image");
+        $this->get("$url/edit")->assertOk()->assertSee("$url/main-image");
+        $this->get("$url/main-image")->assertOk()->assertHeader('Content-Type', 'image/jpeg');
+        $this->put($url, ['name' => 'وشاح'])->assertSessionHasNoErrors();
+        $this->put($url, ['name' => 'وشاح', 'main_image' => UploadedFile::fake()->create('clip.mp4', 10, 'video/mp4')])
+            ->assertSessionHasErrors('main_image');
+        $this->assertDatabaseHas('products', ['id' => $product->id, 'main_image_path' => $product->main_image_path]);
+        $this->put($url, ['name' => 'وشاح', 'main_image' => UploadedFile::fake()->image('new.png')])->assertSessionHasNoErrors();
+        $newPath = DB::table('products')->value('main_image_path');
+        $disk->assertMissing($product->main_image_path);
+        $disk->assertExists($newPath);
+        $this->put($url, ['name' => 'وشاح', 'remove_main_image' => 1])->assertSessionHasNoErrors();
+        $disk->assertMissing($newPath);
+        $this->get("$url/main-image")->assertNotFound();
+        $this->get("$url/media/$gallery->id")->assertOk();
+        $this->assertDatabaseCount('product_media', 1);
+        $this->get($url)->assertOk()->assertSee('إضافة الصورة الرئيسية')->assertSee('for="heading-main-image"', false);
+        $this->post("$url/main-image", ['_method' => 'PUT', 'main_image' => UploadedFile::fake()->image('header.jpg')])
+            ->assertSessionHasNoErrors()->assertRedirect($url.'#details');
+        $headerPath = DB::table('products')->value('main_image_path');
+        $this->get($url)->assertOk()->assertSee('تغيير الصورة');
+        $this->put("$url/main-image", ['main_image' => UploadedFile::fake()->create('clip.mp4', 10, 'video/mp4')])
+            ->assertSessionHasErrors('main_image');
+        $disk->assertExists($headerPath);
+        $this->put("$url/main-image", ['name' => 'اسم آخر', 'remove_files' => [$gallery->id], 'main_image' => UploadedFile::fake()->image('last.jpg')])
+            ->assertSessionHasNoErrors()->assertRedirect($url.'#details');
+        $disk->assertMissing($headerPath);
+        $this->assertDatabaseHas('products', ['id' => $product->id, 'name' => 'وشاح']);
+        $this->get("$url/media/$gallery->id")->assertOk();
+        $lastPath = DB::table('products')->value('main_image_path');
+        $this->delete($url)->assertRedirect($base);
+        $disk->assertMissing([$lastPath, $gallery->path]);
+    }
+
+    public function test_admin_manages_multi_product_bundles_with_their_own_price_and_image(): void
+    {
+        (require database_path('migrations/2026_12_07_020000_create_sash_catalog.php'))->up();
+        (require database_path('migrations/2026_12_07_030000_add_price_to_products.php'))->up();
+        (require database_path('migrations/2026_12_08_040000_create_sash_bundles.php'))->up();
+        $disk = Storage::fake('local');
+        $url = '/inventory-sashes/bundles';
+        $this->actingAs($this->createUser('designer'))->get($url)->assertForbidden();
+        $this->actingAs($this->createUser('admin', true));
+        $sash = DB::table('products')->insertGetId(['name' => 'وشاح', 'price' => 20]);
+        $cap = DB::table('products')->insertGetId(['name' => 'قبعة', 'price' => 5]);
+        $gown = DB::table('products')->insertGetId(['name' => 'روب', 'price' => 40]);
+        $data = ['name' => 'بكج التخرج', 'description' => 'وشاح وقبعة', 'price' => '18.75', 'products' => [$sash, $cap]];
+        $this->get("$url/create")->assertOk()->assertSee('ابحث عن منتج');
+        $this->post($url, $data)->assertSessionHasErrors('image');
+        $this->post($url, $data + ['image' => UploadedFile::fake()->image('bundle.jpg')])->assertSessionHasNoErrors();
+        $bundle = DB::table('sash_bundles')->sole();
+        $show = "$url/$bundle->id";
+        $this->get($url)->assertOk()->assertSee($data['name']);
+        $this->get($show)->assertOk()->assertSee('18.75 د.أ')->assertSee('وشاح')->assertSee('قبعة');
+        $this->get("$show/image")->assertOk()->assertHeader('Content-Type', 'image/jpeg');
+        $this->get("$show/edit")->assertOk()->assertSee('value="'.$cap.'" selected', false);
+        $this->delete("/inventory-sashes/products/$sash")->assertSessionHasErrors('product');
+        foreach ([[$cap], [$cap, $cap], [$cap, 999]] as $invalid) {
+            $this->put($show, array_replace($data, ['products' => $invalid]))->assertSessionHasErrors();
+        }
+        $this->assertDatabaseCount('sash_bundle_products', 2);
+        $data = array_replace($data, ['price' => '35.00', 'products' => [$cap, $gown], 'description' => 'قبعة وروب']);
+        $this->put($show, $data)->assertRedirect($show);
+        $disk->assertExists($bundle->image_path);
+        $this->assertDatabaseMissing('sash_bundle_products', ['bundle_id' => $bundle->id, 'product_id' => $sash]);
+        $this->get($show)->assertOk()->assertSee('35.00 د.أ')->assertSee('روب');
+        $this->put($show, $data + ['image' => UploadedFile::fake()->image('bundle.png')])->assertRedirect($show);
+        $newPath = DB::table('sash_bundles')->value('image_path');
+        $disk->assertExists($newPath);
+        $disk->assertMissing($bundle->image_path);
+        $this->delete($show)->assertRedirect($url);
+        $this->assertDatabaseEmpty('sash_bundles');
+        $this->assertDatabaseEmpty('sash_bundle_products');
+        $this->assertDatabaseCount('products', 3);
+        $disk->assertMissing($newPath);
+    }
+
+    public function test_sash_categories_cover_existing_products_and_can_be_managed_from_the_workspace(): void
+    {
+        (require database_path('migrations/2026_12_07_010000_create_production_stages.php'))->up();
+        (require database_path('migrations/2026_12_07_020000_create_sash_catalog.php'))->up();
+        (require database_path('migrations/2026_12_07_030000_add_price_to_products.php'))->up();
+        (require database_path('migrations/2026_12_08_010000_add_display_settings_to_products.php'))->up();
+        $legacy = DB::table('products')->insertGetId(['name' => 'قديم']);
+        (require database_path('migrations/2026_12_08_020000_create_product_categories.php'))->up();
+        $this->assertDatabaseHas('products', ['id' => $legacy, 'category_id' => 1]);
+
+        $categories = '/inventory-sashes/categories';
+        $products = '/inventory-sashes/products';
+        $this->actingAs($this->createUser('admin', true));
+        $this->get("$categories/create")->assertOk();
+        $this->post($categories, ['name' => 'تطريز'])->assertRedirect($categories);
+        $id = DB::table('product_categories')->where('name', 'تطريز')->value('id');
+        $this->get("$categories/$id/edit")->assertOk()->assertSee('تطريز');
+        $this->put("$categories/$id", ['name' => 'تصاميم مطرزة'])->assertRedirect($categories);
+        $this->post($products, ['name' => 'وشاح', 'category_id' => $id])->assertSessionHasNoErrors();
+        $this->get($products)->assertOk()->assertSee('تصاميم مطرزة');
+        $this->get($categories)->assertOk()->assertSee('تصاميم مطرزة');
+        $this->delete("$categories/$id")->assertSessionHasErrors('category');
+        $item = DB::table('products')->where('name', 'وشاح')->value('id');
+        $this->put("$products/$item", ['name' => 'وشاح', 'category_id' => 123456])->assertSessionHasErrors('category_id');
+        $this->put("$products/$item", ['name' => 'وشاح', 'category_id' => 1])->assertSessionHasNoErrors();
+        $this->delete("$categories/$id")->assertRedirect($categories);
+        $this->assertDatabaseMissing('product_categories', ['id' => $id]);
+        $this->actingAs($this->createUser('designer'))->post($categories, ['name' => 'اختبار'])->assertForbidden();
+    }
+
+>>>>>>> Stashed changes
     public function test_guests_and_non_admin_roles_cannot_access_workspace_selector_or_inventory_sashes(): void
     {
         $this->get(route('workspace.select'))->assertRedirect(route('auth.login'));

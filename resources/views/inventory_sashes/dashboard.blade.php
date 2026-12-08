@@ -89,6 +89,7 @@
         </div>
 
         <div class="row g-3">
+<<<<<<< Updated upstream
             @php
                 $modules = [
                     [
@@ -123,6 +124,19 @@
                             <p class="text-muted mb-0" style="line-height: 1.7;">{{ $module['desc'] }}</p>
                         </div>
                     </div>
+=======
+            @foreach ([
+                ['stock.index', 'المخزون', 'mdi-warehouse'],
+                ['products.index', 'الأوشحة ومنتجات التخرج', 'mdi-school-outline'],
+                ['bundles.index', 'البكجات', 'mdi-package-variant'],
+                ['stages.index', 'مراحل الإنتاج وموظفوها', 'mdi-format-list-numbered'],
+            ] as [$route, $label, $icon])
+                <div class="col-sm-6 col-lg-3">
+                    <a class="card is-stat-card card-body h-100 d-flex flex-row align-items-center gap-3" href="{{ route('inventory-sashes.'.$route) }}">
+                        <i class="mdi {{ $icon }} fs-2 text-success"></i>
+                        <span class="h5 mb-0">{{ $label }}</span>
+                    </a>
+>>>>>>> Stashed changes
                 </div>
             @endforeach
         </div>

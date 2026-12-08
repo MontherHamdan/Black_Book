@@ -74,6 +74,12 @@
                     </a>
                 </li>
 
+                <li>
+                    <a href="{{ route('inventory-sashes.bundles.index') }}" class="{{ request()->routeIs('inventory-sashes.bundles.*') ? 'active' : '' }}">
+                        <i class="mdi mdi-package-variant"></i><span> البكجات </span>
+                    </a>
+                </li>
+
                 <li class="menu-title mt-2">التنقل</li>
 
                 <li>

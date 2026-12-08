@@ -42,35 +42,33 @@
                 <li class="menu-title">المخزون والأوشحة</li>
 
                 <li>
-                    <a href="{{ route('inventory-sashes.dashboard') }}" class="active">
+                    <a href="{{ route('inventory-sashes.dashboard') }}" class="{{ request()->routeIs('inventory-sashes.dashboard') ? 'active' : '' }}">
                         <i class="mdi mdi-view-dashboard-outline"></i>
                         <span> الرئيسية </span>
                     </a>
                 </li>
 
-                <li class="menu-title mt-2">الأقسام القادمة</li>
-
                 <li>
-                    <a href="javascript:void(0);" class="text-muted" aria-disabled="true" style="cursor: default; opacity: 0.72;">
-                        <i class="mdi mdi-warehouse"></i>
-                        <span class="badge bg-soft-secondary text-secondary rounded-pill float-end">قريباً</span>
-                        <span> المخزون </span>
+                    <a href="{{ route('inventory-sashes.stages.index') }}" class="{{ request()->routeIs('inventory-sashes.stages.*') ? 'active' : '' }}">
+                        <i class="mdi mdi-format-list-numbered"></i>
+                        <span> مراحل الإنتاج وموظفوها </span>
                     </a>
                 </li>
 
                 <li>
-                    <a href="javascript:void(0);" class="text-muted" aria-disabled="true" style="cursor: default; opacity: 0.72;">
-                        <i class="mdi mdi-school-outline"></i>
-                        <span class="badge bg-soft-secondary text-secondary rounded-pill float-end">قريباً</span>
-                        <span> الأوشحة ومنتجات التخرج </span>
+                    <a href="{{ route('inventory-sashes.stock.index') }}" class="{{ request()->routeIs('inventory-sashes.stock.*') ? 'active' : '' }}">
+                        <i class="mdi mdi-warehouse"></i><span> المخزون </span>
+                    </a>
+                </li>
+                <li>
+                    <a href="{{ route('inventory-sashes.products.index') }}" class="{{ request()->routeIs('inventory-sashes.products.*') ? 'active' : '' }}">
+                        <i class="mdi mdi-school-outline"></i><span> الأوشحة ومنتجات التخرج </span>
                     </a>
                 </li>
 
                 <li>
-                    <a href="javascript:void(0);" class="text-muted" aria-disabled="true" style="cursor: default; opacity: 0.72;">
-                        <i class="mdi mdi-cog-outline"></i>
-                        <span class="badge bg-soft-secondary text-secondary rounded-pill float-end">قريباً</span>
-                        <span> خطوط الإنتاج </span>
+                    <a href="{{ route('inventory-sashes.categories.index') }}" class="{{ request()->routeIs('inventory-sashes.categories.*') ? 'active' : '' }}">
+                        <i class="mdi mdi-tag-multiple-outline"></i><span> تصنيفات المنتجات </span>
                     </a>
                 </li>
 

@@ -7,7 +7,9 @@
     @endif
     <div class="dropdown">
         <button type="button" class="btn btn-sm btn-link dropdown-toggle" id="dropdownMenuButton{{ $order->id }}"
-            data-bs-toggle="dropdown" aria-expanded="false" aria-label="إجراءات الطلب {{ $order->id }}">
+            data-bs-toggle="dropdown"
+            data-bs-popper-config='{"strategy":"fixed","modifiers":[{"name":"computeStyles","options":{"adaptive":false}}]}'
+            aria-expanded="false" aria-label="إجراءات الطلب {{ $order->id }}">
             <i class="fas fa-ellipsis-h" aria-hidden="true"></i>
         </button>
         <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="dropdownMenuButton{{ $order->id }}">

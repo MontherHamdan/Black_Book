@@ -14,16 +14,17 @@
             border: none;
             box-shadow: 0 10px 40px rgba(0, 0, 0, 0.03);
             background: #ffffff;
-            overflow: hidden;
         }
 
         .orders-table-scroll {
-            overflow-x: auto;
+            max-height: 65vh;
+            max-height: 65dvh;
+            overflow: auto;
         }
 
         #orders-table thead {
             position: sticky;
-            top: var(--orders-header-offset, 0px);
+            top: 0;
             z-index: 5;
             background-color: var(--ct-secondary-bg, #fff);
         }
@@ -62,6 +63,11 @@
         #orders-table .dropdown-menu {
             white-space: normal;
             min-width: 140px;
+        }
+
+        #orders-table .dropdown-menu[data-popper-placement] {
+            inset: 0 auto auto 0 !important;
+            animation: none;
         }
 
         .btn-pill-action:hover {
@@ -107,7 +113,8 @@
             border-spacing: 0 12px;
             margin-bottom: 0;
             border: none;
-            width: 100% !important;
+            width: max-content;
+            min-width: 100%;
         }
 
         #orders-table thead th {
@@ -386,7 +393,24 @@
         }
 
         /* Filters input styling */
-        .dataTables_filter select {
+        #orders-table_wrapper .dataTables_length {
+            padding: 0.5rem;
+        }
+
+        #orders-table_wrapper .dataTables_filter {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: flex-end;
+            align-items: center;
+            gap: 0.5rem;
+            padding: 0.5rem;
+        }
+
+        #orders-table_wrapper .dataTables_filter > * {
+            max-width: 100%;
+        }
+
+        #orders-table_wrapper .dataTables_filter select {
             border-radius: 50rem;
             border: 1px solid #e2e8f0;
             padding: 0.4rem 1rem;
@@ -396,7 +420,7 @@
             background-color: #fff;
         }
 
-        .dataTables_filter select:focus {
+        #orders-table_wrapper .dataTables_filter select:focus {
             border-color: #6366f1;
             box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.1);
         }
@@ -414,7 +438,7 @@
                 </div>
             </div>
         </div>
-        <div class="col-md-4 text-start mt-3 mt-md-0 d-flex gap-2 justify-content-md-end">
+        <div class="col-md-4 text-start mt-3 mt-md-0 d-flex flex-wrap gap-2 justify-content-md-end">
             @if (auth()->user()->canDeleteOrders())
                 <button id="bulkDeleteBtn" class="btn btn-pill-action btn-pill-danger" disabled style="display: none;">
                     <i class="fas fa-trash"></i> حذف المحدد (<span id="selectedCount">0</span>)
@@ -435,7 +459,7 @@
         <div class="col-12">
             <div class="card premium-card">
                 <div class="card-body p-0">
-                    <table id="orders-table" class="table table-hover table-borderless align-middle w-100 mb-0">
+                    <table id="orders-table" class="table table-hover table-borderless align-middle mb-0">
                         <thead>
                             <tr>
                                 @if (auth()->user()->canDeleteOrders())
@@ -590,7 +614,6 @@
         /* === Group Search Autocomplete Widget === */
         .group-search-wrapper {
             position: relative;
-            margin-left: 12px;
         }
 
         .group-search-input-wrap {
@@ -803,6 +826,7 @@
                 serverSide: true,
                 autoWidth: false,
                 responsive: false,
+                dom: '<"row"<"col-12 col-md-auto"l><"col-12 col-md"f>>r<"orders-table-scroll"t><"row"<"col-md-5"i><"col-md-7"p>>',
                 order: [
                     [{{ auth()->user()->canDeleteOrders() ? 1 : 0 }}, 'desc']
                 ],
@@ -830,8 +854,8 @@
                         });
                     }
                 },
-                lengthMenu: [10, 25, 50, 100],
-                pageLength: 100,
+                lengthMenu: [10, 25, 50, 100, 1000],
+                pageLength: 1000,
                 columns: [
                     @if (auth()->user()->canDeleteOrders())
                         {
@@ -1061,7 +1085,7 @@
                     // 1. فلتر الحالة
                     const statusDropdown = $(`
                         <select id="statusFilter" class="form-select" aria-label="تصفية حسب الحالة"
-                            style="width: 230px; height: 34px; margin-left: 15px;">
+                            style="width: 230px; height: 34px;">
                             <option value="">تصفية حسب الحالة</option>
                             @foreach ($statusFilters as $status => $filter)
                                 <option value="{{ $status }}">{{ $filter['label'] }}</option>
@@ -1072,7 +1096,7 @@
                     // 2. فلتر الإضافات
                     const additivesDropdown = $(
                         `
-                                                                                                                                                                                                                                                                                                    <select id="additivesFilter" class="form-select" style="width: 175px;height:34px; margin-left: 15px;">
+                                                                                                                                                                                                                                                                                                    <select id="additivesFilter" class="form-select" style="width: 175px; height: 34px;">
                                                                                                                                                                                                                                                                                                         <option value="">تصفية حسب الإضافات</option>
                                                                                                                                                                                                                                                                                                         <option value="with_additives">مع إضافات</option>
                                                                                                                                                                                                                                                                                                         <option value="with_out_additives">بدون إضافات</option>
@@ -1095,7 +1119,7 @@
 
                     const designerDropdown = $(
                         `
-                                                                                                                                                                                                                                                                                                    <select id="designerFilter" class="form-select" style="width: 175px;height:34px; margin-left: 15px;">
+                                                                                                                                                                                                                                                                                                    <select id="designerFilter" class="form-select" style="width: 175px; height: 34px;">
                                                                                                                                                                                                                                                                                                         ${designerOptions}
                                                                                                                                                                                                                                                                                                     </select>
                                                                                                                                                                                                                                                                                                 `
@@ -1121,17 +1145,7 @@
                                                                                                                 </div>
                                                                                                             `);
 
-                    // 4. تنسيق الحاوية وإضافة الفلاتر
-                    $('.dataTables_filter').css({
-                        display: 'flex',
-                        justifyContent: 'flex-end',
-                        alignItems: 'center'
-                    });
-
-                    $('.dataTables_filter').append(designerDropdown);
-                    $('.dataTables_filter').append(statusDropdown);
-                    $('.dataTables_filter').append(additivesDropdown);
-                    $('.dataTables_filter').append(groupSearchWidget);
+                    $('#orders-table_filter').append(designerDropdown, statusDropdown, additivesDropdown, groupSearchWidget);
 
                     // ---- Logic: Group Autocomplete ----
                     function renderGroupList(filter) {
@@ -1215,57 +1229,15 @@
                 }
             }); // ← نهاية DataTable config
 
-            const tableNode = table.table().node();
-            $(tableNode).wrap('<div class="orders-table-scroll" tabindex="0" role="region" aria-label="جدول الطلبات"></div>');
-            const tableScroll = tableNode.parentElement;
-            const topbar = document.querySelector('.navbar-custom');
-            const updateHeaderOffset = () => {
-                const topbarBottom = getComputedStyle(topbar).position === 'fixed'
-                    ? topbar.getBoundingClientRect().bottom
-                    : 0;
-                // Sticky offsets are relative to the table's horizontal scroll container.
-                const offset = Math.max(0, topbarBottom - tableScroll.getBoundingClientRect().top);
-                tableScroll.style.setProperty('--orders-header-offset', `${offset}px`);
-            };
-            window.addEventListener('scroll', updateHeaderOffset, { passive: true });
-            const tableLayoutObserver = new ResizeObserver(updateHeaderOffset);
-            tableLayoutObserver.observe(topbar);
-            tableLayoutObserver.observe(tableScroll);
-
-            // Keep row menus visible over the horizontal scroll container.
-            $(document).on('show.bs.dropdown', '#orders-table .dropdown', function() {
-                $(this).find('.dropdown-menu').css({
-                    position: 'fixed',
-                    zIndex: 1060,
-                    transform: 'none'
-                });
-            }).on('shown.bs.dropdown', '#orders-table .dropdown', function() {
-                const $toggle = $(this).find('[data-bs-toggle="dropdown"]');
-                const $menu = $(this).find('.dropdown-menu');
-                const rect = $toggle[0].getBoundingClientRect();
-                const menuW = $menu.outerWidth();
-                const menuH = $menu.outerHeight();
-                const winH = window.innerHeight;
-                const winW = window.innerWidth;
-
-                const top = (rect.bottom + menuH > winH) ? rect.top - menuH : rect.bottom;
-                let left = rect.left;
-                if (left + menuW > winW) left = winW - menuW - 8;
-                if (left < 8) left = 8;
-
-                $menu.css({
-                    top: top + 'px',
-                    left: left + 'px'
-                });
-            }).on('hidden.bs.dropdown', '#orders-table .dropdown', function() {
-                $(this).find('.dropdown-menu').css({
-                    position: '',
-                    top: '',
-                    left: '',
-                    zIndex: '',
-                    transform: ''
-                });
+            const $tableScroll = $(table.table().node()).parent().attr({
+                tabindex: 0,
+                role: 'region',
+                'aria-label': 'جدول الطلبات'
             });
+            table.on('page.dt length.dt', function() {
+                $tableScroll.scrollTop(0);
+            });
+
             // Export CSV
             $('#exportExcelBtn').on('click', function() {
                 const status = $('#statusFilter').val() || '';

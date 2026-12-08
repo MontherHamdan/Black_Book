@@ -17,6 +17,10 @@ use App\Http\Controllers\DiplomaController;
 use App\Http\Controllers\DiscountCodeController;
 use App\Http\Controllers\GovernorateController;
 use App\Http\Controllers\InventorySashes\DashboardController as InventorySashesDashboardController;
+use App\Http\Controllers\InventorySashes\CategoryController;
+use App\Http\Controllers\InventorySashes\ProductController;
+use App\Http\Controllers\InventorySashes\StockController;
+use App\Http\Controllers\InventorySashes\StageController;
 use App\Http\Controllers\NotebookBindingController;
 use App\Http\Controllers\OrderWebController;
 use App\Http\Controllers\PageOptionController;
@@ -256,5 +260,23 @@ Route::middleware(['auth', 'strict.admin'])->group(function () {
 
     Route::prefix('inventory-sashes')->name('inventory-sashes.')->group(function () {
         Route::get('/', [InventorySashesDashboardController::class, 'index'])->name('dashboard');
+        Route::resource('stages', StageController::class)->only(['index', 'create', 'store', 'edit', 'update', 'destroy']);
+        Route::resource('stock', StockController::class)->parameters(['stock' => 'item'])->except('show');
+        Route::resource('categories', CategoryController::class)->except('show');
+        Route::resource('products', ProductController::class);
+        Route::prefix('products/{product}')->name('products.')->controller(ProductController::class)->group(function () {
+            Route::post('media', 'media')->name('media');
+            Route::get('media/{media}', 'file')->whereNumber('media')->name('file');
+            Route::delete('media/{media}', 'removeFile')->whereNumber('media')->name('removeFile');
+            Route::patch('reviews/{review}', 'updateReview')->whereNumber('review')->name('updateReview');
+            Route::delete('reviews/{review}', 'removeReview')->whereNumber('review')->name('removeReview');
+            Route::post('reviews', 'review')->name('reviews');
+            Route::post('stages', 'stage')->name('stages');
+            Route::patch('status', 'updateStatus')->name('status');
+            Route::put('stages', 'updateStages')->name('updateStages');
+            Route::delete('stages/{step}', 'removeStage')->whereNumber('step')->name('removeStage');
+            Route::put('stages/{step}/materials', 'material')->whereNumber('step')->name('material');
+            Route::delete('stages/{step}/materials/{item}', 'removeMaterial')->whereNumber('step')->whereNumber('item')->name('removeMaterial');
+        });
     });
 });

@@ -1,6 +1,8 @@
 <!DOCTYPE html>
 <html lang="ar">
 @push('styles')
+    <link rel="stylesheet" href="{{ asset('assets/libs/select2/css/select2.min.css') }}">
+    <link rel="stylesheet" href="{{ asset('css/sash-select.css') }}">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
@@ -51,6 +53,8 @@
         @endforeach
     </script>
 
+    <script src="{{ asset('assets/libs/select2/js/select2.min.js') }}"></script>
+    <script src="{{ asset('assets/js/sash-select.js') }}"></script>
     @stack('scripts')
 </body>
 

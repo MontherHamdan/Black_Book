@@ -23,6 +23,7 @@
                 "Completed": "تم الاعتماد",
                 "Printed": "تمت الطباعة",
                 "preparing": "قيد التجهيز",
+                "out_for_delivery": "خرج للتوصيل",
                 "Received": "تم التسليم",
                 "returned": "مرتجع",
                 "Canceled": "رفض الاستلام"
@@ -41,6 +42,7 @@
                 "Completed": "#0dcaf0",           // سماوي (Info)
                 "Printed": "#6c757d",             // رمادي (Secondary)
                 "preparing": "#6f42c1",           // بنفسجي (Purple)
+                "out_for_delivery": "#0f766e",
                 "Received": "#198754",            // أخضر (Success)
                 "returned": "#fd7e14",            // برتقالي (Orange)
                 "Canceled": "#800000"             // عنابي

@@ -9,9 +9,16 @@ use App\Models\Governorate;
 use App\Models\Plan;
 use App\Models\University;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 
 class DiscountCodeController extends Controller
 {
+    private const AVAILABILITY_RULES = [
+        'is_active' => 'sometimes|required|boolean',
+        'starts_on' => 'nullable|date_format:Y-m-d',
+        'ends_on' => 'nullable|date_format:Y-m-d',
+    ];
+
     public function __construct()
     {
         $this->middleware(function ($request, $next) {
@@ -53,6 +60,7 @@ class DiscountCodeController extends Controller
             'code_name' => 'nullable|string|max:255',
             'discount_code' => 'required|string|unique:discount_codes,discount_code',
             'is_group' => 'required|boolean',
+            ...self::AVAILABILITY_RULES,
         ];
 
         if ($isGroup) {
@@ -71,9 +79,10 @@ class DiscountCodeController extends Controller
 
         }
 
-        $request->validate($rules);
-
-        $data = $request->only(['code_name', 'discount_code', 'is_group']);
+        $validated = $request->validate($rules);
+        $data = $request->only(['code_name', 'discount_code', 'is_group'])
+            + array_intersect_key($validated, self::AVAILABILITY_RULES);
+        $this->validateAvailabilityDates($data);
 
         if ($isGroup) {
             $data['plan_id'] = $request->plan_id;
@@ -122,6 +131,7 @@ class DiscountCodeController extends Controller
             'code_name' => 'nullable|string|max:255',
             'discount_code' => 'required|string|unique:discount_codes,discount_code,'.$discountCode->id,
             'is_group' => 'required|boolean',
+            ...self::AVAILABILITY_RULES,
         ];
 
         if ($isGroup) {
@@ -145,13 +155,13 @@ class DiscountCodeController extends Controller
 
         }
 
-        $request->validate($rules);
+        $validated = $request->validate($rules);
 
         // جلب البيانات الأساسية
         $data = $request->only([
             'code_name', 'discount_code', 'is_group',
             'user_phone_number', 'delivery_number_two',
-        ]);
+        ]) + array_intersect_key($validated, self::AVAILABILITY_RULES);
 
         if ($isGroup) {
             $data['plan_id'] = $request->plan_id;
@@ -188,6 +198,7 @@ class DiscountCodeController extends Controller
 
         \Illuminate\Support\Facades\DB::transaction(function () use ($discountCode, $data) {
             $locked = DiscountCode::lockForUpdate()->findOrFail($discountCode->id);
+            $this->validateAvailabilityDates($data, $locked);
             if ($locked->orders()->withTrashed()->exists() && ($locked->is_group || $data['is_group'])) {
                 $switchesType = (bool) $data['is_group'] !== $locked->is_group;
                 // Once plans have ranges, a group code's plan is only shown to customers, so it may change.
@@ -197,10 +208,23 @@ class DiscountCodeController extends Controller
                     'لا يمكن تحويل كود له طلبات بين فردي وجماعي، ولا تغيير خطته قبل تحديد مدى الخطط. أنشئ كوداً جديداً.');
             }
             $locked->update($data);
-            app(\App\Services\GroupPricing::class)->reprice($locked);
+            if ($locked->is_active !== false && $locked->wasChanged(['plan_id', 'is_group', 'discount_value', 'discount_type'])) {
+                app(\App\Services\GroupPricing::class)->reprice($locked);
+            }
         }, 3);
 
         return redirect()->route('discount-codes.index')->with('success', 'Discount code updated successfully.');
+    }
+
+    private function validateAvailabilityDates(array $data, ?DiscountCode $code = null): void
+    {
+        $dates = $data + [
+            'starts_on' => $code?->starts_on?->toDateString(),
+            'ends_on' => $code?->ends_on?->toDateString(),
+        ];
+        if ($dates['starts_on'] && $dates['ends_on'] && $dates['ends_on'] < $dates['starts_on']) {
+            throw ValidationException::withMessages(['ends_on' => 'تاريخ الانتهاء لازم يكون بنفس يوم البدء أو بعده.']);
+        }
     }
 
     public function destroy(DiscountCode $discountCode)
@@ -226,6 +250,6 @@ class DiscountCodeController extends Controller
     {
         $request->validate(['revision' => 'required|string|size:64']);
         app(\App\Services\GroupPricing::class)->close($discountCode, $request->revision);
-        return redirect()->route('discount-codes.group', $discountCode)->with('success', 'تم تثبيت أسعار الدفعة وتجهيزها للشحن. الكود متاح للطلبات الجديدة.');
+        return redirect()->route('discount-codes.group', $discountCode)->with('success', 'تم تثبيت أسعار الدفعة وتجهيزها للشحن.');
     }
 }

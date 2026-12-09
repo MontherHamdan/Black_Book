@@ -18,13 +18,7 @@
                         </div>
 
                         @php
-                            $stats = $deliveryStats ?? [
-                                'total_orders' => $paginatedOrders->total(),
-                                'total_parcels' => $deliveryGroups->count(),
-                                'group_parcels' => $deliveryGroups->filter(fn ($_, $key) => str_starts_with($key, 'group_'))->count(),
-                                'group_orders' => $deliveryGroups->filter(fn ($_, $key) => str_starts_with($key, 'group_'))->flatten(1)->count(),
-                                'individual_parcels' => $deliveryGroups->filter(fn ($_, $key) => str_starts_with($key, 'individual_'))->count(),
-                            ];
+                            $stats = $deliveryStats;
                         @endphp
 
                         <div class="row align-items-center position-relative z-1 g-4">
@@ -303,6 +297,9 @@
                                             <select class="form-select shadow-none fw-bold border text-dark status-dropdown"
                                                 style="width: 100%; min-width: 140px; border-radius: 8px; cursor: pointer; border-color: #cbd5e1; background-color: #f8fafc;"
                                                 data-original-value="{{ $currentStatus }}"
+                                                @if($isGroup)
+                                                    data-shipment-preview-url="{{ route('delivery-dispatch.previewShipment', $firstOrder) }}"
+                                                @endif
                                                 onchange="updateGroupStatus(this, {{ json_encode($orderIds) }})">
                                                 <option value="" disabled>اختر الحالة...</option>
                                                 @foreach($statusOptions as $key => $label)
@@ -420,6 +417,13 @@
                                                                             style="font-size: 0.85rem;">
                                                                             {{ $statusLabel }}
                                                                         </span>
+                                                                        @if($isGroup && $order->status === \App\Models\Order::STATUS_PRINTED)
+                                                                            <button type="button" class="btn btn-sm btn-outline-primary me-1 js-group-shipment"
+                                                                                data-order-id="{{ $order->id }}"
+                                                                                data-shipment-preview-url="{{ route('delivery-dispatch.previewShipment', $order) }}">
+                                                                                خرج للتوصيل
+                                                                            </button>
+                                                                        @endif
                                                                     </td>
                                                                     <td class="text-start fw-black text-dark ps-2 py-3 fs-5">
                                                                         {{ number_format($order->final_price_with_discount, 2) }} <span
@@ -455,9 +459,9 @@
                 </div>
 
                 {{-- Pagination Links --}}
-                @if($paginatedOrders->hasPages())
+                @if($paginatedShipments->hasPages())
                     <div class="d-flex justify-content-center mt-4">
-                        {{ $paginatedOrders->links() }}
+                        {{ $paginatedShipments->links() }}
                     </div>
                 @endif
 
@@ -466,11 +470,105 @@
     </div>
 
     <script>
+        const shipmentStatusLabels = {
+            new_order: 'طلب جديد',
+            needs_modification: 'يوجد تعديل',
+            Pending: 'تم التصميم',
+            Completed: 'تم الاعتماد',
+            preparing: 'قيد التجهيز',
+            Printed: 'تمت الطباعة',
+            out_for_delivery: 'خرج للتوصيل',
+            Received: 'تم التسليم',
+            returned: 'مرتجع',
+            Canceled: 'ملغى',
+        };
+
+        function shipmentPreviewContent(preview, orderId) {
+            const content = document.createElement('div');
+            content.dir = 'rtl';
+            content.className = 'text-end';
+            const summary = document.createElement('p');
+            summary.className = 'fw-bold mb-2';
+            summary.textContent = preview.group_name + ' · ' + preview.orders.length + ' طلب';
+            content.appendChild(summary);
+
+            const message = document.createElement('p');
+            message.className = preview.confirmation ? 'small text-muted' : 'small text-danger';
+            message.textContent = preview.message || 'رح تطلع كل الطلبات على نفس البوليصة باستخدام عنوان الطلب #' + orderId + '.';
+            content.appendChild(message);
+
+            const list = document.createElement('ul');
+            list.className = 'list-group shipment-preview-list';
+            preview.orders.forEach(order => {
+                const item = document.createElement('li');
+                item.className = 'list-group-item d-flex align-items-center justify-content-between gap-3 py-2';
+                const label = document.createElement('span');
+                label.textContent = '#' + order.id + ' · ' + (order.name || 'بدون اسم');
+                const status = document.createElement('span');
+                status.className = 'small flex-shrink-0 ' + (order.ready ? 'text-success' : 'text-danger');
+                status.textContent = shipmentStatusLabels[order.status] || order.status || 'حالة غير محددة';
+                item.append(label, status);
+                list.appendChild(item);
+            });
+            content.appendChild(list);
+            return content;
+        }
+
+        async function confirmGroupShipment(trigger, orderId, originalValue = null) {
+            if (trigger.disabled) return;
+            trigger.disabled = true;
+
+            try {
+                const response = await fetch(trigger.dataset.shipmentPreviewUrl, {
+                    headers: { 'Accept': 'application/json' },
+                    cache: 'no-store',
+                });
+                const preview = await response.json();
+                if (!response.ok) throw new Error(preview.message || 'تعذّر جلب تفاصيل الدفعة.');
+                const ready = Boolean(preview.confirmation);
+                const result = await Swal.fire({
+                    title: ready ? 'تأكيد إرسال الدفعة' : 'الدفعة غير جاهزة للإرسال',
+                    icon: ready ? 'question' : 'warning',
+                    html: shipmentPreviewContent(preview, orderId),
+                    showCancelButton: ready,
+                    confirmButtonText: ready ? 'أكيد، أرسل الدفعة' : 'إغلاق',
+                    cancelButtonText: 'إلغاء',
+                    confirmButtonColor: '#0f172a',
+                    reverseButtons: true,
+                });
+                if (!ready || !result.isConfirmed) return;
+
+                const shipment = await requestStatusUpdate([Number(orderId)], 'out_for_delivery', false, preview.confirmation);
+                if (!shipment.success) throw new Error(shipment.message || 'تعذّر إرسال الدفعة.');
+                await Swal.fire({
+                    title: shipment.message,
+                    text: 'رقم البوليصة ' + shipment.logestechs_order_id,
+                    icon: 'success',
+                    confirmButtonText: 'إغلاق',
+                });
+                location.reload();
+            } catch (error) {
+                await Swal.fire('تعذّر إرسال الدفعة', error.message, 'error');
+            } finally {
+                if (originalValue !== null) trigger.value = originalValue;
+                trigger.disabled = false;
+            }
+        }
+
+        document.addEventListener('click', function(event) {
+            const trigger = event.target.closest('.js-group-shipment');
+            if (trigger) confirmGroupShipment(trigger, trigger.dataset.orderId);
+        });
+
         function updateGroupStatus(selectElement, groupIdsArray) {
             const newStatus = selectElement.value;
             const originalValue = selectElement.getAttribute('data-original-value');
 
             if (!newStatus) return;
+            if (newStatus === 'out_for_delivery' && selectElement.dataset.shipmentPreviewUrl) {
+                confirmGroupShipment(selectElement, groupIdsArray[0], originalValue);
+                return;
+            }
 
             const selectedText = selectElement.options[selectElement.selectedIndex].text;
 
@@ -516,20 +614,25 @@
             });
         }
 
-        function sendStatusUpdate(selectElement, groupIdsArray, newStatus, originalValue, skipLogestechs) {
-            fetch('{{ route("orders.bulkUpdateStatus") }}', {
+        function requestStatusUpdate(orderIds, status, skipLogestechs, confirmation = null) {
+            return fetch('{{ route("orders.bulkUpdateStatus") }}', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
+                    'Accept': 'application/json',
                     'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').getAttribute('content')
                 },
                 body: JSON.stringify({
-                    order_ids: groupIdsArray,
-                    status: newStatus,
-                    skip_logestechs: skipLogestechs
+                    order_ids: orderIds,
+                    status: status,
+                    skip_logestechs: skipLogestechs,
+                    shipment_confirmation: confirmation,
                 })
-            })
-                .then(response => response.json())
+            }).then(response => response.json());
+        }
+
+        function sendStatusUpdate(selectElement, groupIdsArray, newStatus, originalValue, skipLogestechs) {
+            requestStatusUpdate(groupIdsArray, newStatus, skipLogestechs)
                 .then(data => {
                     if (data.success) {
                         Swal.fire({
@@ -714,6 +817,11 @@
     </script>
 
     <style>
+        .shipment-preview-list {
+            max-height: min(42vh, 20rem);
+            overflow-y: auto;
+        }
+
         /* 🌟 Minimalist Premium UI Styles 🌟 */
 
         body {

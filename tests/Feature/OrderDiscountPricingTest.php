@@ -58,6 +58,7 @@ class OrderDiscountPricingTest extends TestCase
         (require database_path('migrations/2026_12_04_180000_add_group_pricing_tiers.php'))->up();
         (require database_path('migrations/2026_12_05_090000_give_each_group_plan_its_own_range.php'))->up();
         (require database_path('migrations/2026_12_05_100000_allow_reusing_group_discount_codes.php'))->up();
+        (require database_path('migrations/2026_12_05_110000_add_availability_to_discount_codes.php'))->up();
         foreach (['governorates', 'cities', 'areas'] as $name) {
             Schema::create($name, function (Blueprint $table) {
                 $table->id();
@@ -103,7 +104,7 @@ class OrderDiscountPricingTest extends TestCase
 
     private function admin(): void
     {
-        $this->actingAs((new User)->forceFill(['id' => 1, 'role' => 'admin', 'is_admin' => true]));
+        $this->actingAs((new User)->forceFill(['id' => 1, 'name' => 'Admin', 'role' => 'admin', 'is_admin' => true]));
     }
 
     private function shipmentOrder(DiscountCode $code, array $extra = []): Order
@@ -139,6 +140,22 @@ class OrderDiscountPricingTest extends TestCase
         $this->assertSame(24.75, $saved->pricingSummary()['applied_price']);
     }
 
+    public function test_approving_a_group_order_closes_editing_for_that_order(): void
+    {
+        $this->admin();
+        $code = $this->groupCode();
+        $selected = $this->shipmentOrder($code, ['customer_edit_enabled' => true]);
+        $other = $this->shipmentOrder($code, ['customer_edit_enabled' => true]);
+
+        $this->postJson(route('orders.bulkUpdateStatus'), [
+            'order_ids' => [$selected->id], 'status' => Order::STATUS_COMPLETED,
+        ])->assertOk();
+
+        $this->assertFalse($selected->refresh()->customer_edit_enabled);
+        $this->assertNull($selected->group_pricing_batch_id);
+        $this->assertTrue($other->refresh()->customer_edit_enabled);
+    }
+
     public static function individualDiscounts(): array
     {
         return [
@@ -149,6 +166,41 @@ class OrderDiscountPricingTest extends TestCase
             'fixed discount may include extras' => ['byJd', 28, 2.0],
             'fixed discount cannot go negative' => ['byJd', 40, 0.0],
         ];
+    }
+
+    public function test_admin_controls_code_availability_and_dates_block_new_checkout(): void
+    {
+        $this->travelTo(now()->setDate(2026, 12, 5)->startOfDay());
+        $this->admin();
+        $form = [
+            'discount_code' => 'DATED', 'is_group' => '0', 'discount_value' => 5, 'discount_type' => 'byJd',
+            'is_active' => '1', 'starts_on' => '2026-12-06', 'ends_on' => '2026-12-07',
+        ];
+        $this->post(route('discount-codes.store'), $form)->assertRedirect(route('discount-codes.index'));
+        $code = DiscountCode::where('discount_code', 'DATED')->firstOrFail();
+        $this->get(route('discount-codes.edit', $code))->assertOk()
+            ->assertSee('تاريخ البدء')->assertSee('2026-12-06')->assertSee('2026-12-07');
+        $this->get(route('discount-codes.index'))->assertOk()->assertSee('لم يبدأ بعد');
+        $this->putJson(route('discount-codes.update', $code), ['ends_on' => '2026-12-05'] + $form)
+            ->assertUnprocessable()->assertJsonValidationErrors('ends_on');
+        $check = '/api/v1/discount_codes/check?code=DATED';
+        $this->getJson($check)->assertUnprocessable()->assertJsonPath('message', 'كود الخصم لم يبدأ بعد.');
+        $this->travelTo(now()->setDate(2026, 12, 6)->startOfDay());
+        $this->getJson($check)->assertOk();
+        $this->travelTo(now()->setDate(2026, 12, 7)->endOfDay());
+        $this->getJson($check)->assertOk();
+        $this->put(route('discount-codes.update', $code), ['is_active' => '0'] + $form)
+            ->assertRedirect(route('discount-codes.index'));
+        $this->getJson($check)->assertUnprocessable()->assertJsonPath('message', 'كود الخصم غير فعّال.');
+        $checkout = $this->payload(['discount_code_id' => $code->id, 'final_price' => 30, 'final_price_with_discount' => 25]);
+        $this->postJson('/api/v1/orders', $checkout)->assertUnprocessable()->assertJsonValidationErrors('discount_code_id');
+        $this->assertDatabaseCount('orders', 0);
+        $this->put(route('discount-codes.update', $code), $form)->assertRedirect(route('discount-codes.index'));
+        $this->postJson('/api/v1/orders', $checkout)->assertCreated();
+        $this->travelTo(now()->setDate(2026, 12, 8)->startOfDay());
+        $this->getJson($check)->assertUnprocessable()->assertJsonPath('message', 'انتهت صلاحية كود الخصم.');
+        $this->postJson('/api/v1/orders', $checkout)->assertUnprocessable()->assertJsonValidationErrors('discount_code_id');
+        $this->assertDatabaseCount('orders', 1);
     }
 
     #[DataProvider('individualDiscounts')]
@@ -252,8 +304,19 @@ class OrderDiscountPricingTest extends TestCase
         $this->admin();
         Http::fake(['apisv2.logestechs.com/*' => Http::response(['id' => 1234], 200)]);
 
+        return $this->sendShipment($route, $ids);
+    }
+
+    private function sendShipment(string $route, array $ids)
+    {
+        $selected = Order::findOrFail($ids[0]);
+        $confirmation = $selected->isGroupOrder()
+            ? $this->getJson(route('delivery-dispatch.previewShipment', $selected))->assertOk()->json('confirmation')
+            : null;
+
         return $this->postJson(route($route), [
-            'id' => $ids[0], 'order_ids' => $ids, 'status' => 'out_for_delivery',
+            'id' => $selected->id, 'order_ids' => $ids, 'status' => Order::STATUS_OUT_FOR_DELIVERY,
+            'shipment_confirmation' => $confirmation,
         ]);
     }
 
@@ -288,9 +351,7 @@ class OrderDiscountPricingTest extends TestCase
         Http::fakeSequence('apisv2.logestechs.com/*')->push(['id' => 1234])->push(['id' => 2345]);
         $code = $this->groupCode();
         $first = $this->shipmentOrder($code, ['final_price_with_discount' => 25]);
-        $send = fn (Order $order) => $this->postJson(route($route), [
-            'id' => $order->id, 'order_ids' => [$order->id], 'status' => 'out_for_delivery',
-        ]);
+        $send = fn (Order $order) => $this->sendShipment($route, [$order->id]);
         $send($first)->assertOk();
 
         $new = $this->shipmentOrder($code, ['final_price_with_discount' => 20]);
@@ -421,6 +482,101 @@ class OrderDiscountPricingTest extends TestCase
             'group_orders' => 4,
             'individual_parcels' => 51,
         ], $stats);
+    }
+
+    #[DataProvider('dispatchRoutes')]
+    public function test_group_dispatch_requires_confirmation_and_every_batch_order_to_be_printed(string $route): void
+    {
+        $this->admin();
+        Http::fake(['apisv2.logestechs.com/*' => Http::response(['id' => 1234])]);
+        $code = $this->groupCode();
+        $selected = $this->shipmentOrder($code);
+        $waiting = $this->shipmentOrder($code, ['status' => Order::STATUS_PREPARING]);
+        app(\App\Services\GroupPricing::class)->close($code);
+        $payload = ['id' => $selected->id, 'order_ids' => [$selected->id], 'status' => Order::STATUS_OUT_FOR_DELIVERY];
+
+        $this->getJson(route('delivery-dispatch.previewShipment', $selected))->assertOk()
+            ->assertJsonPath('orders.0.id', $selected->id)->assertJsonPath('orders.0.ready', true)
+            ->assertJsonPath('orders.1.id', $waiting->id)->assertJsonPath('orders.1.ready', false)
+            ->assertJsonPath('confirmation', null);
+        $this->postJson(route($route), $payload)->assertConflict();
+        $this->postJson(route($route), $payload + ['shipment_confirmation' => str_repeat('0', 64)])
+            ->assertUnprocessable();
+        if ($route === 'orders.bulkUpdateStatus') {
+            $this->postJson(route($route), $payload + ['skip_logestechs' => true])->assertUnprocessable();
+        }
+        Http::assertNothingSent();
+        $this->assertSame(Order::STATUS_PRINTED, $selected->fresh()->status);
+
+        $waiting->update(['status' => Order::STATUS_PRINTED]);
+        $this->sendShipment($route, [$selected->id])->assertOk()
+            ->assertJsonPath('order_ids', [$selected->id, $waiting->id]);
+        Http::assertSentCount(1);
+        foreach ([$selected, $waiting] as $order) {
+            $this->assertSame('1234', $order->refresh()->logestechs_order_id);
+            $this->assertSame(Order::STATUS_OUT_FOR_DELIVERY, $order->status);
+        }
+    }
+
+    public function test_a_changed_pending_batch_must_be_confirmed_again(): void
+    {
+        $this->admin();
+        Http::fake();
+        $code = $this->groupCode();
+        $selected = $this->shipmentOrder($code);
+        $oldConfirmation = $this->getJson(route('delivery-dispatch.previewShipment', $selected))->assertOk()->json('confirmation');
+        $this->shipmentOrder($code);
+
+        $this->postJson(route('orders.bulkUpdateStatus'), [
+            'order_ids' => [$selected->id],
+            'status' => Order::STATUS_OUT_FOR_DELIVERY,
+            'shipment_confirmation' => $oldConfirmation,
+        ])->assertConflict();
+        Http::assertNothingSent();
+    }
+
+    public function test_group_keeps_printed_status_without_a_waybill_and_retries_with_the_same_reference(): void
+    {
+        $this->admin();
+        Http::fakeSequence('apisv2.logestechs.com/*')->push([])->push(['id' => 1234]);
+        $code = $this->groupCode();
+        $first = $this->shipmentOrder($code);
+        $second = $this->shipmentOrder($code);
+
+        $this->sendShipment('orders.bulkUpdateStatus', [$second->id])->assertUnprocessable();
+        $this->assertSame(Order::STATUS_PRINTED, $first->refresh()->status);
+        $this->assertSame(Order::STATUS_PRINTED, $second->refresh()->status);
+        $this->assertNull($first->logestechs_order_id);
+        $this->assertNull($second->logestechs_order_id);
+        $batchId = $first->group_pricing_batch_id;
+        $this->assertNotNull($batchId);
+
+        $this->sendShipment('orders.bulkUpdateStatus', [$first->id])->assertOk();
+        Http::assertSentCount(2);
+        foreach (Http::recorded() as [$request]) {
+            $this->assertSame('ORD-'.$first->id, $request['pkg']['invoiceNumber']);
+            $this->assertSame(2, $request['pkg']['quantity']);
+        }
+        $this->assertSame($batchId, $second->refresh()->group_pricing_batch_id);
+        $this->assertSame('1234', $second->logestechs_order_id);
+    }
+
+    public function test_delivery_dispatch_shows_all_members_of_a_batch_on_one_page(): void
+    {
+        $this->admin();
+        $code = $this->groupCode();
+        for ($i = 0; $i < 53; $i++) {
+            $this->shipmentOrder($code);
+        }
+        app(\App\Services\GroupPricing::class)->close($code);
+        $first = $code->orders()->oldest('id')->firstOrFail();
+
+        $response = $this->get(route('delivery-dispatch.index'))->assertOk()
+            ->assertSee(route('delivery-dispatch.previewShipment', $first), false)
+            ->assertSee('js-group-shipment');
+        $batchKey = 'group_'.$code->id.'_'.$first->group_pricing_batch_id;
+        $this->assertCount(53, $response->viewData('deliveryGroups')[$batchKey]);
+        $this->assertSame(1, $response->viewData('paginatedShipments')->total());
     }
 
     public function test_direct_shipping_integration_rejects_a_canceled_order(): void

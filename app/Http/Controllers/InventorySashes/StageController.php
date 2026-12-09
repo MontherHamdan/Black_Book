@@ -53,11 +53,11 @@ class StageController extends Controller
         return DB::transaction(function () use ($stage) {
             $stage = ProductionStage::lockForUpdate()->findOrFail($stage->id);
             if (DB::table('product_stages')->where('stage_id', $stage->id)->exists()) {
-                return back()->withErrors(['stage' => 'أزل المرحلة من المنتجات المرتبطة بها قبل حذفها.']);
+                return back()->withErrors(['stage' => __('inventory_sashes.stage_in_use')]);
             }
             $stage->delete();
 
-            return redirect()->route('inventory-sashes.stages.index')->with('success', 'تم حذف المرحلة');
+            return redirect()->route('inventory-sashes.stages.index')->with('success', __('inventory_sashes.stage_deleted'));
         });
     }
 
@@ -82,6 +82,6 @@ class StageController extends Controller
             $stage->users()->sync($members);
         });
 
-        return redirect()->route('inventory-sashes.stages.index')->with('success', 'تم حفظ المرحلة وموظفيها');
+        return redirect()->route('inventory-sashes.stages.index')->with('success', __('inventory_sashes.stage_saved'));
     }
 }

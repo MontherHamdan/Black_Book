@@ -79,6 +79,24 @@ class CustomerAccountTest extends TestCase
         $this->getJson('/api/v1/customer/orders/'.Order::first()->id)->assertOk()->assertJsonMissingPath('order.designer_commission');
     }
 
+    public function test_international_checkout_phone_can_be_used_to_access_the_same_customer_account(): void
+    {
+        $created = $this->postJson('/api/v1/orders', $this->payload([
+            'customer_name' => 'ليان',
+            'customer_phone' => '+966 ٥٠ ١٢٣ ٤٥٦٧',
+        ]))->assertCreated()->assertJsonPath('customer.phone', '+966501234567');
+
+        $login = $this->postJson('/api/v1/customer/login', [
+            'phone' => '00966 501234567',
+            'password' => '+966501234567',
+        ])->assertOk()->assertJsonPath('customer.phone', '+966501234567');
+
+        $this->token($login->json('customer_token'));
+        $this->getJson('/api/v1/customer/orders')->assertOk()
+            ->assertJsonPath('data.0.id', $created->json('order.id'));
+        $this->assertSame(1, Customer::count());
+    }
+
     public function test_changed_password_cannot_be_bypassed_via_login_or_checkout(): void
     {
         $created = $this->postJson('/api/v1/orders', $this->payload())->assertCreated();
@@ -103,6 +121,65 @@ class CustomerAccountTest extends TestCase
         $this->postJson('/api/v1/customer/logout')->assertNoContent();
         $this->token($next->json('customer_token'));
         $this->getJson('/api/v1/customer/profile')->assertUnauthorized();
+    }
+
+    public function test_checkout_links_the_customer_separately_from_graduate_and_delivery_details(): void
+    {
+        $payload = $this->payload([
+            'customer_name' => 'أمل',
+            'customer_phone' => '+٩٦٢ ٧٨ ١٢٣ ٤٥٦٧',
+            'delivery_number_one' => '0771234567',
+        ]);
+        $created = $this->postJson('/api/v1/orders', $payload)->assertCreated()
+            ->assertJsonPath('customer.name', 'أمل')
+            ->assertJsonPath('customer.phone', '0781234567')
+            ->assertJsonPath('order.username_ar', 'ليان')
+            ->assertJsonPath('order.user_phone_number', '0791234567')
+            ->assertJsonPath('order.delivery_number_one', '0771234567');
+        $orderId = $created->json('order.id');
+        $this->assertEquals($created->json('customer.id'), Order::findOrFail($orderId)->customer_id);
+        $this->token($created->json('customer_token'));
+        $this->getJson('/api/v1/customer/orders/'.$orderId)->assertOk();
+        $this->postJson('/api/v1/orders', $payload)->assertCreated()
+            ->assertJsonPath('order.id', $orderId);
+        $this->assertSame(1, Customer::count());
+        $this->assertSame(1, Order::count());
+    }
+
+    public function test_an_explicit_checkout_phone_requires_its_own_account_credentials(): void
+    {
+        $first = $this->postJson('/api/v1/orders', $this->payload())->assertCreated();
+        $this->token($first->json('customer_token'));
+        $other = Customer::create([
+            'name' => 'صاحب الحساب',
+            'phone' => '0781234567',
+            'password' => Hash::make('other-secret'),
+            'password_changed_at' => now(),
+        ]);
+        $payload = $this->payload(['customer_name' => 'العميل', 'customer_phone' => $other->phone]);
+
+        $this->postJson('/api/v1/orders', $payload)->assertUnprocessable()
+            ->assertJsonValidationErrors('customer_password');
+        $this->assertSame(1, Order::count());
+
+        $second = $this->postJson('/api/v1/orders', $payload + ['customer_password' => 'other-secret'])
+            ->assertCreated()->assertJsonPath('customer.id', $other->id);
+        $this->assertEquals($other->id, Order::findOrFail($second->json('order.id'))->customer_id);
+        $this->assertSame(2, Customer::count());
+        $this->token($second->json('customer_token'));
+        $this->getJson('/api/v1/customer/profile')->assertOk()->assertJsonPath('customer.id', $other->id);
+    }
+
+    public function test_incomplete_or_invalid_explicit_identity_does_not_create_an_order(): void
+    {
+        $this->postJson('/api/v1/orders', $this->payload(['customer_name' => 'أمل']))
+            ->assertUnprocessable()->assertJsonValidationErrors('customer_phone');
+        $this->postJson('/api/v1/orders', $this->payload(['customer_phone' => '0781234567']))
+            ->assertUnprocessable()->assertJsonValidationErrors('customer_name');
+        $this->postJson('/api/v1/orders', $this->payload(['customer_name' => 'أمل', 'customer_phone' => 'bad']))
+            ->assertUnprocessable()->assertJsonValidationErrors('customer_phone');
+        $this->assertSame(0, Customer::count());
+        $this->assertSame(0, Order::count());
     }
 
     public function test_customers_only_see_their_own_orders_and_invoice_links_expire(): void

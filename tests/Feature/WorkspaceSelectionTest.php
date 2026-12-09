@@ -117,8 +117,36 @@ class WorkspaceSelectionTest extends TestCase
             ->assertDontSee('Notebook Binding');
     }
 
-<<<<<<< Updated upstream
-=======
+    public function test_inventory_sashes_language_persists_and_localizes_stock_forms(): void
+    {
+        (require database_path('migrations/2026_12_07_020000_create_sash_catalog.php'))->up();
+        $this->actingAs($this->createUser('admin', true));
+
+        $dashboard = route('inventory-sashes.dashboard');
+        $stock = route('inventory-sashes.stock.index');
+        $create = route('inventory-sashes.stock.create');
+
+        $this->get($dashboard)->assertOk()
+            ->assertSee('lang="ar" dir="rtl"', false)->assertSee('لوحة تحكم المخزون والأوشحة');
+        $this->get($dashboard.'?lang=en&view=summary')->assertRedirect($dashboard.'?view=summary');
+        $this->get($dashboard.'?view=summary')->assertOk()
+            ->assertSee('lang="en" dir="ltr"', false)->assertSee('Inventory & Sashes Dashboard');
+        $this->get($create)->assertOk()->assertSee('Add material')->assertSee('Search counting methods');
+        $this->post(route('inventory-sashes.stock.store'), [
+            'name' => 'قماش',
+            'unit' => 'متر',
+            'is_measured' => 1,
+            'quantity' => 5,
+        ])->assertRedirect($stock)->assertSessionHas('success', 'Material added.');
+        $this->get($stock)->assertOk()->assertSee('Material added.')->assertSee('Stock materials')->assertSee('قماش');
+
+        $this->get($create.'?lang=fr')->assertOk()->assertSee('lang="en" dir="ltr"', false);
+        $this->get($create.'?lang=ar')->assertRedirect($create);
+        $this->post(route('inventory-sashes.stock.store'), [])->assertSessionHasErrors(['name' => 'حقل الاسم مطلوب.']);
+        $this->get($stock)->assertOk()->assertSee('lang="ar" dir="rtl"', false)->assertSee('مواد المخزون');
+        $this->assertSame('en', app()->getLocale());
+    }
+
     public function test_admin_manages_stages_and_memberships_in_sashes_workspace(): void
     {
         (require database_path('migrations/2026_12_07_010000_create_production_stages.php'))->up();
@@ -161,6 +189,7 @@ class WorkspaceSelectionTest extends TestCase
         (require database_path('migrations/2026_12_08_020000_create_product_categories.php'))->up();
         $this->actingAs($this->createUser('admin', true));
         $base = '/inventory-sashes';
+        (require database_path('migrations/2026_12_08_030000_add_main_image_to_products.php'))->up();
         (require database_path('migrations/2026_12_08_040000_create_sash_bundles.php'))->up();
         $this->post("$base/products", ['name' => 'وشاح'])->assertSessionHasNoErrors();
         $product = DB::table('products')->value('id');
@@ -408,6 +437,8 @@ class WorkspaceSelectionTest extends TestCase
         (require database_path('migrations/2026_12_07_020000_create_sash_catalog.php'))->up();
         (require database_path('migrations/2026_12_07_030000_add_price_to_products.php'))->up();
         (require database_path('migrations/2026_12_08_010000_add_display_settings_to_products.php'))->up();
+        (require database_path('migrations/2026_12_08_030000_add_main_image_to_products.php'))->up();
+        (require database_path('migrations/2026_12_08_040000_create_sash_bundles.php'))->up();
         $legacy = DB::table('products')->insertGetId(['name' => 'قديم']);
         (require database_path('migrations/2026_12_08_020000_create_product_categories.php'))->up();
         $this->assertDatabaseHas('products', ['id' => $legacy, 'category_id' => 1]);
@@ -432,7 +463,6 @@ class WorkspaceSelectionTest extends TestCase
         $this->actingAs($this->createUser('designer'))->post($categories, ['name' => 'اختبار'])->assertForbidden();
     }
 
->>>>>>> Stashed changes
     public function test_guests_and_non_admin_roles_cannot_access_workspace_selector_or_inventory_sashes(): void
     {
         $this->get(route('workspace.select'))->assertRedirect(route('auth.login'));

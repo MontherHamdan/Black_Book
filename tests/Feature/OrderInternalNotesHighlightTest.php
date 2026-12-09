@@ -6,7 +6,10 @@ use App\Models\Note;
 use App\Models\Order;
 use App\Models\User;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Tests\Support\CustomDesignTestSchema;
 use Tests\TestCase;
 
@@ -53,6 +56,11 @@ class OrderInternalNotesHighlightTest extends TestCase
             $table->unsignedBigInteger('user_id')->nullable();
             $table->text('content');
             $table->timestamps();
+        });
+        Schema::create('users', function (Blueprint $table) {
+            $table->id();
+            $table->string('name');
+            $table->string('role');
         });
     }
 
@@ -102,7 +110,7 @@ class OrderInternalNotesHighlightTest extends TestCase
         }
     }
 
-    public function test_fetch_orders_returns_has_internal_notes_flag_accurately(): void
+    private function createOrdersListCatalog(): void
     {
         Schema::create('discount_codes', function (Blueprint $table) {
             $table->id();
@@ -112,15 +120,14 @@ class OrderInternalNotesHighlightTest extends TestCase
             $table->unsignedBigInteger('plan_id')->nullable();
             $table->timestamps();
         });
-        Schema::create('users', function (Blueprint $table) {
-            $table->id();
-            $table->string('name');
-            $table->string('role')->default('admin');
-        });
         Schema::create('diplomas', fn (Blueprint $table) => $table->id());
         Schema::create('governorates', fn (Blueprint $table) => $table->id());
         Schema::create('cities', fn (Blueprint $table) => $table->id());
+    }
 
+    public function test_fetch_orders_returns_has_internal_notes_flag_accurately(): void
+    {
+        $this->createOrdersListCatalog();
         $customerNoteOnly = Order::create([
             'book_type_id' => 1,
             'username_ar' => 'خالد',
@@ -143,5 +150,205 @@ class OrderInternalNotesHighlightTest extends TestCase
         $rows = collect($response->json('data'))->keyBy('id');
         $this->assertFalse($rows[$customerNoteOnly->id]['has_internal_notes']);
         $this->assertTrue($rows[$withFollowup->id]['has_internal_notes']);
+    }
+
+    public function test_dashboard_status_link_selects_the_filter_and_lists_matching_orders(): void
+    {
+        $this->createOrdersListCatalog();
+        Schema::create('settings', function (Blueprint $table) {
+            $table->string('key');
+            $table->string('value')->nullable();
+        });
+        $assigned = Order::create(['designer_id' => 1, 'status' => Order::STATUS_OUT_FOR_DELIVERY]);
+        $other = Order::create(['designer_id' => 2, 'status' => Order::STATUS_OUT_FOR_DELIVERY]);
+        Order::create(['designer_id' => 1, 'status' => Order::STATUS_RECEIVED]);
+
+        $filters = ['status' => Order::STATUS_OUT_FOR_DELIVERY, 'from' => 'dashboard'];
+        $admin = (new User)->forceFill(['id' => 3, 'name' => 'Admin', 'role' => User::ROLE_ADMIN]);
+        $this->actingAs($admin)->get(route('orders.index', $filters))->assertOk()
+            ->assertViewHas('initialStatus', Order::STATUS_OUT_FOR_DELIVERY)
+            ->assertViewHas('fromDashboard', true)
+            ->assertSee('value="out_for_delivery"', false);
+        $rows = $this->getJson(route('orders.fetch', $filters))->assertOk()->json('data');
+        $this->assertEqualsCanonicalizing([$assigned->id, $other->id], array_column($rows, 'id'));
+
+        $designer = (new User)->forceFill(['id' => 1, 'name' => 'Designer', 'role' => User::ROLE_DESIGNER]);
+        $this->actingAs($designer)->getJson(route('orders.fetch', $filters))->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $assigned->id);
+        $this->getJson(route('orders.fetch', ['status' => Order::STATUS_OUT_FOR_DELIVERY]))
+            ->assertOk()->assertJsonCount(0, 'data');
+    }
+
+    public function test_supervisor_and_admin_can_open_the_same_status_options_and_edit_an_order(): void
+    {
+        $this->createOrdersListCatalog();
+        $order = Order::create(['designer_id' => 2, 'status' => Order::STATUS_NEW_ORDER]);
+        $statusOptions = [];
+
+        foreach ([User::ROLE_ADMIN => Order::STATUS_NEEDS_MODIFICATION, User::ROLE_SUPERVISOR => Order::STATUS_PENDING] as $role => $status) {
+            $this->actingAs((new User)->forceFill(['id' => 1, 'name' => 'Staff', 'role' => $role]));
+            $page = $this->get(route('orders.index'))->assertOk()
+                ->assertSee('id="orderStatusModal"', false)
+                ->assertSee('data-new-status="Completed"', false);
+            $statusOptions[] = $page->viewData('allowedStatuses');
+
+            $row = $this->getJson(route('orders.fetch'))->assertOk()->json('data.0');
+            $this->assertStringContainsString('aria-label="تعديل الطلب '.$order->id.'"', $row['actions']);
+            $this->postJson(route('orders.updateStatus'), ['id' => $order->id, 'status' => $status])
+                ->assertOk()->assertJsonPath('status', $status);
+        }
+
+        $this->assertSame($statusOptions[0], $statusOptions[1]);
+        $this->assertSame(Order::STATUS_PENDING, $order->fresh()->status);
+    }
+
+    public function test_supervisor_can_postpone_an_order_and_filter_by_its_saved_status(): void
+    {
+        $order = $this->signInSupervisorWithOrderAssignedToAnotherDesigner();
+        $this->createOrderDetailsCatalog();
+        Order::create(['status' => Order::STATUS_NEW_ORDER]);
+
+        $this->get(route('orders.index'))->assertOk()
+            ->assertSeeInOrder([
+                'data-new-status="new_order"',
+                'data-new-status="postponed"',
+                'data-new-status="needs_modification"',
+            ], false)
+            ->assertSeeInOrder([
+                '<option value="new_order">طلب جديد</option>',
+                '<option value="postponed">مؤجل</option>',
+                '<option value="needs_modification">يوجد تعديل</option>',
+            ], false);
+
+        $this->postJson(route('orders.updateStatus'), ['id' => $order->id, 'status' => Order::STATUS_POSTPONED])
+            ->assertOk()
+            ->assertJsonPath('status', Order::STATUS_POSTPONED)
+            ->assertJsonPath('label', 'مؤجل')
+            ->assertJsonPath('class', 'status-postponed');
+        $this->assertSame(Order::STATUS_POSTPONED, $order->fresh()->status);
+
+        $details = $this->get(route('orders.show', $order))->assertOk()
+            ->assertSeeInOrder([
+                'class="order-status-select js-order-status-select"',
+                '<option value="new_order"',
+                '<option value="postponed"',
+                '<option value="needs_modification"',
+            ], false)
+            ->assertSee('<span class="badge-status-text">مؤجل</span>', false);
+        $this->assertMatchesRegularExpression('/<option value="postponed"\s+selected>/', $details->getContent());
+
+        $filter = ['status' => Order::STATUS_POSTPONED];
+        $this->get(route('orders.index', $filter))->assertOk()->assertViewHas('initialStatus', Order::STATUS_POSTPONED);
+        $this->getJson(route('orders.fetch', $filter))->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $order->id)
+            ->assertJsonPath('data.0.status', Order::STATUS_POSTPONED);
+
+        $this->postJson(route('orders.updateStatus'), ['id' => $order->id, 'status' => Order::STATUS_NEW_ORDER])->assertOk();
+        $this->assertSame(Order::STATUS_NEW_ORDER, $order->fresh()->status);
+    }
+
+    public function test_supervisor_can_write_and_read_an_internal_order_note_from_the_list(): void
+    {
+        $order = $this->signInSupervisorWithOrderAssignedToAnotherDesigner();
+        $note = 'تم التأكيد مع العميل';
+
+        $this->view('admin.order.partials.actions', ['order' => $order])->assertSee('btn-add-note');
+        $this->postJson(route('orders.addNote'), ['order_id' => $order->id, 'note' => $note])
+            ->assertOk()
+            ->assertJsonPath('note.user_name', 'Supervisor');
+        $this->getJson(route('orders.getNotes', $order))->assertOk()->assertJsonPath('notes.0.content', $note);
+
+        $this->assertDatabaseHas('notes', ['order_id' => $order->id, 'user_id' => 1, 'content' => $note]);
+        $this->assertTrue($order->hasInternalNotes());
+    }
+
+    public function test_supervisor_can_edit_details_and_save_followups_on_another_designers_order(): void
+    {
+        $order = $this->signInSupervisorWithOrderAssignedToAnotherDesigner();
+        $this->createOrderDetailsCatalog();
+
+        $followups = [
+            'orders.updateNotebookFollowup' => 'notebook_followup_note',
+            'orders.updateBinding' => 'binding_followup_note',
+            'orders.updateDesignFollowup' => 'design_followup_note',
+            'orders.updateDeliveryFollowup' => 'delivery_followup_note',
+        ];
+        $page = $this->get(route('orders.show', $order))->assertOk();
+        foreach (['editOrderDetailsModal', 'editGraduateInfoModal', 'editInternalBookModal', 'editBindingModal', 'editDeliveryModal'] as $modal) {
+            $page->assertSee('id="'.$modal.'"', false);
+        }
+        $page->assertSee("document.getElementById('direct_upload_design_file').click();", false);
+
+        $note = 'ملاحظة متابعة من المشرف';
+        foreach ($followups as $route => $field) {
+            $page->assertSee('name="'.$field.'"', false);
+            $this->putJson(route($route, $order), [$field => $note])->assertOk()->assertJsonPath('success', true);
+            $this->assertStringContainsString($note, $order->fresh()->{$field});
+        }
+
+        $this->put(route('orders.updateCoreData', $order), ['final_price' => 20])->assertRedirect();
+        $this->assertEquals(20, $order->fresh()->final_price);
+
+        Storage::fake('public');
+        $this->put(route('orders.updateBindingTab', $order), [
+            'designer_design_file' => [UploadedFile::fake()->create('design.pdf', 20, 'application/pdf')],
+        ])->assertRedirect();
+        $path = $order->fresh()->designer_design_file;
+        $this->assertNotEmpty($path);
+        Storage::disk('public')->assertExists($path);
+
+        $this->deleteJson(route('orders.deleteImage', $order), ['field_name' => 'designer_design_file'])
+            ->assertOk()
+            ->assertJsonPath('success', true);
+        Storage::disk('public')->assertMissing($path);
+        $this->assertNull($order->fresh()->designer_design_file);
+        $this->assertSame(2, $order->fresh()->designer_id);
+    }
+
+    private function signInSupervisorWithOrderAssignedToAnotherDesigner(): Order
+    {
+        DB::table('users')->insert([
+            ['id' => 1, 'name' => 'Supervisor', 'role' => User::ROLE_SUPERVISOR],
+            ['id' => 2, 'name' => 'Designer', 'role' => User::ROLE_DESIGNER],
+        ]);
+        $this->actingAs(User::findOrFail(1));
+
+        return Order::create(['book_type_id' => 1, 'designer_id' => 2, 'status' => 'new_order']);
+    }
+
+    private function createOrderDetailsCatalog(): void
+    {
+        Schema::table('orders', function (Blueprint $table) {
+            $table->boolean('designer_read_notes')->default(true);
+            $table->string('designer_design_file')->nullable();
+            $table->decimal('designer_commission', 10, 2)->nullable();
+        });
+        Schema::table('book_decorations', function (Blueprint $table) {
+            $table->string('name')->nullable();
+            $table->string('image')->nullable();
+        });
+        Schema::table('universities', fn (Blueprint $table) => $table->string('name')->nullable());
+        Schema::create('diplomas', function (Blueprint $table) {
+            $table->id();
+            $table->string('name');
+        });
+        Schema::create('governorates', function (Blueprint $table) {
+            $table->id();
+            $table->string('name_ar');
+            $table->string('name_en');
+            $table->boolean('is_active');
+        });
+        Schema::create('book_type_colors', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('book_type_id');
+            $table->integer('order_display');
+        });
+        Schema::create('discount_codes', function (Blueprint $table) {
+            $table->id();
+            $table->string('discount_code');
+            $table->string('code_name')->nullable();
+        });
     }
 }

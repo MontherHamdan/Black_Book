@@ -29,6 +29,10 @@ class GroupPricingTiersTest extends TestCase
         parent::setUp();
         $this->createDesignTestSchema();
         Http::preventStrayRequests();
+        Schema::create('notes', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('order_id');
+        });
         (require database_path('migrations/2026_02_19_205151_create_plans_table.php'))->up();
         Schema::create('discount_codes', function (Blueprint $table) {
             $table->id();
@@ -51,6 +55,7 @@ class GroupPricingTiersTest extends TestCase
         (require database_path('migrations/2026_12_04_180000_add_group_pricing_tiers.php'))->up();
         (require database_path('migrations/2026_12_05_090000_give_each_group_plan_its_own_range.php'))->up();
         (require database_path('migrations/2026_12_05_100000_allow_reusing_group_discount_codes.php'))->up();
+        (require database_path('migrations/2026_12_05_110000_add_availability_to_discount_codes.php'))->up();
         // The ladder: each range is its own plan. Fewer than 5 orders = no discount.
         $this->small = Plan::create(['title' => 'Five to ten', 'discount_price' => 2, 'book_price' => 20, 'min_orders' => 5, 'max_orders' => 10]);
         $this->large = Plan::create(['title' => 'Eleven plus', 'discount_price' => 3, 'book_price' => 20, 'min_orders' => 11]);
@@ -75,6 +80,118 @@ class GroupPricingTiersTest extends TestCase
     private function actAsAdmin(): void
     {
         $this->actingAs((new User)->forceFill(['id' => 1, 'role' => 'admin', 'is_admin' => true]));
+    }
+
+    private function discountOnOrdersPage(Order $order): array
+    {
+        $rows = $this->getJson(route('orders.fetch', ['code_name' => $order->discountCode->discount_code]))
+            ->assertOk()->json('data');
+
+        return collect($rows)->firstWhere('id', $order->id)['discount_info'];
+    }
+
+    public function test_order_lists_show_the_applied_code_and_share_discount_details(): void
+    {
+        $this->actAsAdmin();
+        Schema::create('users', function (Blueprint $table) {
+            $table->id();
+            $table->string('name');
+            $table->string('role');
+        });
+        $groupCode = $this->code('GROUP-15');
+        $groupCode->update(['code_name' => 'دفعة الجامعة']);
+        $groupOrder = $this->order($groupCode);
+        $individualCode = DiscountCode::create([
+            'discount_code' => 'SAVE-15',
+            'code_name' => 'خصم التخرج',
+            'is_group' => false,
+        ]);
+        $individualOrder = $this->order($individualCode, ['final_price_with_discount' => 17]);
+        $noDiscountOrder = Order::create(['status' => 'new_order', 'final_price' => 20]);
+
+        $this->get(route('orders.index'))->assertOk()
+            ->assertSee('كود الخصم المستخدم')
+            ->assertSee('id="orderDiscountModal"', false);
+
+        $allOrders = $this->get(route('all-orders.index'))->assertOk()
+            ->assertSee('حالة الخصم')
+            ->assertSee('كود الخصم المستخدم')
+            ->assertSee('id="orderDiscountModal"', false)
+            ->assertSee('دفعة الجامعة')
+            ->assertSee('SAVE-15');
+
+        $discounts = $allOrders->viewData('discountsByOrder');
+        $this->assertArrayNotHasKey($noDiscountOrder->id, $discounts);
+        $this->assertSame('GROUP-15', $discounts[$groupOrder->id]['code']);
+        $this->assertSame('SAVE-15', $discounts[$individualOrder->id]['code']);
+        $this->assertSame(3.0, $discounts[$individualOrder->id]['discount_amount']);
+        $this->assertEquals($this->discountOnOrdersPage($groupOrder), $discounts[$groupOrder->id]);
+        $this->assertEquals($this->discountOnOrdersPage($individualOrder), $discounts[$individualOrder->id]);
+    }
+
+    public function test_orders_page_tracks_next_and_linked_plans_separately_from_a_locked_order_price(): void
+    {
+        $this->actAsAdmin();
+        $this->large->update(['max_orders' => 15]);
+        $linked = Plan::create([
+            'title' => 'Sixteen plus', 'discount_price' => 4, 'book_price' => 20, 'min_orders' => 16,
+        ]);
+        $code = $this->code('LINKED', $linked);
+        $order = $this->order($code);
+        for ($i = 0; $i < 5; $i++) {
+            $this->order($code);
+        }
+        $this->order($code, ['status' => 'Canceled']);
+        $this->order($code)->delete();
+        $this->order($this->code('OTHER'));
+
+        $info = $this->discountOnOrdersPage($order);
+        $this->assertSame(6, $info['group_count']);
+        $this->assertSame('Five to ten', $info['group_plans']['current']['title']);
+        $this->assertSame('Eleven plus', $info['group_plans']['next']['title']);
+        $this->assertSame(5, $info['group_plans']['next']['remaining']);
+        $this->assertSame('Sixteen plus', $info['group_plans']['linked']['title']);
+        $this->assertSame(10, $info['group_plans']['linked']['remaining']);
+
+        app(GroupPricing::class)->close($code);
+        for ($i = 0; $i < 5; $i++) {
+            $this->order($code);
+        }
+
+        $info = $this->discountOnOrdersPage($order);
+        $this->assertTrue($info['locked']);
+        $this->assertEquals(2, $info['discount_amount']);
+        $this->assertSame(11, $info['group_count']);
+        $this->assertSame('Eleven plus', $info['group_plans']['current']['title']);
+        $this->assertSame(5, $info['group_plans']['next']['remaining']);
+    }
+
+    public function test_orders_page_reports_gaps_and_a_linked_plan_whose_range_has_passed(): void
+    {
+        $this->actAsAdmin();
+        $this->small->update(['max_orders' => 5]);
+        $code = $this->code();
+        $order = $this->order($code);
+        $info = $this->discountOnOrdersPage($order);
+        $this->assertNull($info['group_plans']['current']);
+        $this->assertSame(4, $info['group_plans']['next']['remaining']);
+        $this->assertSame('pending', $info['group_plans']['linked']['status']);
+
+        for ($i = 0; $i < 4; $i++) {
+            $this->order($code);
+        }
+        $this->assertSame('applied', $this->discountOnOrdersPage($order)['group_plans']['linked']['status']);
+
+        $this->order($code);
+        $info = $this->discountOnOrdersPage($order);
+        $this->assertNull($info['group_plans']['current']);
+        $this->assertSame(5, $info['group_plans']['next']['remaining']);
+        $this->assertSame('passed', $info['group_plans']['linked']['status']);
+
+        for ($i = 0; $i < 5; $i++) {
+            $this->order($code);
+        }
+        $this->assertNull($this->discountOnOrdersPage($order)['group_plans']['next']);
     }
 
     public function test_crossing_ten_reprices_every_member_and_each_code_has_its_own_count(): void
@@ -154,6 +271,35 @@ class GroupPricingTiersTest extends TestCase
             'زاد خصم طلبك من 2.00 إلى 3.00 د.أ لأن عدد طلبات المجموعة وصل إلى 11.',
         ]);
         $this->assertEquals(17, $order->fresh()->final_price_with_discount);
+    }
+
+    public function test_disabling_a_group_code_keeps_saved_prices_and_rejects_new_orders(): void
+    {
+        $code = $this->code('GROUP', $this->large);
+        $order = $this->order($code);
+        DB::table('orders')->where('id', $order->id)->update(['final_price_with_discount' => 17]);
+        $order->refresh();
+        $events = DB::table('group_pricing_events')->count();
+
+        $this->actAsAdmin();
+        $this->put(route('discount-codes.update', $code), [
+            'discount_code' => 'GROUP', 'is_group' => '1', 'is_active' => '0', 'plan_id' => $this->large->id,
+            'user_phone_number' => '0790000000', 'delivery_target' => 'university', 'university_id' => 1,
+        ])->assertRedirect(route('discount-codes.index'));
+
+        $this->assertFalse($code->fresh()->is_active);
+        $this->assertSame($order->getAttributes(), $order->fresh()->getAttributes());
+        $this->assertSame($events, DB::table('group_pricing_events')->count());
+        $this->getJson('/api/v1/discount_codes/check?code=GROUP')
+            ->assertUnprocessable()->assertJsonPath('message', 'كود الخصم غير فعّال.');
+
+        try {
+            $this->order($code);
+            $this->fail('A new order should not be added to a disabled code.');
+        } catch (ValidationException $exception) {
+            $this->assertSame(['كود الخصم غير فعّال.'], $exception->errors()['discount_code_id']);
+        }
+        $this->assertSame(1, $code->orders()->count());
     }
 
     public function test_admin_can_change_the_display_plan_of_a_group_code_with_orders_without_repricing(): void

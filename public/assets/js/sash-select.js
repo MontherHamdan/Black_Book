@@ -4,12 +4,12 @@ const SashSelect = {
             const field = $(select);
             if (field.hasClass('select2-hidden-accessible')) return;
             const options = {
-                dir: 'rtl',
+                dir: document.documentElement.dir,
                 width: '100%',
                 placeholder: select.dataset.searchSelect,
                 minimumResultsForSearch: 0,
                 closeOnSelect: !select.multiple,
-                language: { noResults: () => 'لا توجد نتائج مطابقة' }
+                language: { noResults: () => document.body.dataset.sashNoResults }
             };
             if (select.id === 'stage-users') {
                 options.matcher = (params, entry) => {
@@ -27,8 +27,9 @@ const SashSelect = {
             }
             field.select2(options);
             if (select.id === 'stage-users') {
+                const count = document.getElementById('team-count');
                 const updateTeam = () => {
-                    document.getElementById('team-count').textContent = 'المحدّدون: ' + select.selectedOptions.length;
+                    count.textContent = count.dataset.label.replace(':count', select.selectedOptions.length);
                     const input = field.next().find('.select2-search__field');
                     input.attr({ placeholder: select.dataset.searchSelect, 'aria-label': select.dataset.searchSelect, 'aria-describedby': 'team-hint' });
                 };

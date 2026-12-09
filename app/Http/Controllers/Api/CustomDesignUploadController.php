@@ -17,6 +17,9 @@ class CustomDesignUploadController extends Controller
             'purpose' => 'required|in:decoration,gift',
             'upload_token' => 'required|uuid',
             'file' => 'required|file|mimes:pdf,jpg,jpeg,png,webp|mimetypes:application/pdf,image/jpeg,image/png,image/webp|max:20480',
+        ], [
+            'file.mimes' => 'نوع الملف غير مدعوم. يرجى اختيار ملف آخر.',
+            'file.mimetypes' => 'نوع الملف غير مدعوم. يرجى اختيار ملف آخر.',
         ]);
         $file = $request->file('file');
         $path = $file->store('custom_designs/'.$data['purpose'], 'local');

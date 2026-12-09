@@ -6,22 +6,19 @@ use App\Http\Controllers\Controller;
 use App\Models\Svg;
 use App\Models\SvgCategory;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
 
 class SvgController extends Controller
 {
     public function index(Request $request)
     {
         $perPage = $request->input('per_page', 10);
-        $svgs = Svg::paginate($perPage);
+        $svgs = Svg::inDisplayOrder()->paginate($perPage);
         return response()->json($svgs);
     }
 
     public function getCategoriesWithSvgs()
     {
-        $categories = Cache::remember('svg_categories', 3600, function () {
-            return SvgCategory::with('svgs')->get();
-        });
+        $categories = SvgCategory::with(['svgs' => fn ($query) => $query->inDisplayOrder()])->get();
 
         return response()->json(['success' => true, 'data' => $categories]);
     }

@@ -105,7 +105,8 @@ class CustomerController extends Controller
 
     public function show(Request $request, $id)
     {
-        $order = $this->customer()->orders()->with([
+        $customer = $this->customer();
+        $order = $customer->orders()->with([
             'bookType', 'bookColor', 'bookDesign', 'bookDecoration', 'discountCode',
             'university', 'universityMajor', 'diploma', 'diplomaMajor',
             'governorate', 'city', 'area', 'deliveryUniversity',
@@ -159,7 +160,29 @@ class CustomerController extends Controller
             }
         }
 
-        return response()->json(['order' => array_merge($this->summary($order), ['details' => $details, 'images' => $images,
+        $checkout = null;
+        if ($request->boolean('checkout') && $order->customer_edit_enabled) {
+            $page = \App\Models\PageOption::where('pages', $order->pages_number)->first();
+            $discount = $order->discountCode;
+            $checkout = [
+                'customer' => $customer->only(['name', 'phone']),
+                'product' => $order->bookType?->only(['id', 'name_ar', 'image', 'price', 'question_enabled', 'question_text', 'question_required']),
+                'color' => $order->bookColor?->only(['id', 'name_ar', 'image', 'color_code']),
+                'design' => $order->bookDesign?->only(['id', 'design_name', 'image', 'is_image_required']),
+                'quote' => $order->svg?->only(['id', 'title', 'svg_code']),
+                'decoration' => $order->bookDecoration?->only(['id', 'name', 'image']),
+                'page_label' => $page?->label,
+                'page_extra' => $page?->extra_price,
+                'discount' => $discount ? [
+                    'id' => $discount->id,
+                    'code' => $discount->discount_code,
+                    'is_group' => (bool) $discount->is_group,
+                    ...$discount->effectiveDiscount(),
+                ] : null,
+            ];
+        }
+
+        return response()->json(['order' => array_merge($this->summary($order), ['details' => $details, 'images' => $images, 'edit_checkout' => $checkout,
             'edit_data' => $order->customer_edit_enabled ? app(\App\Services\CustomerOrderEditing::class)->data($order) : null])]);
     }
 

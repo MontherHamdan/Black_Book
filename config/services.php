@@ -31,4 +31,15 @@ return [
         'region' => env('AWS_DEFAULT_REGION', 'us-east-1'),
     ],
 
+    'logestechs' => [
+        'sender_phone' => env('LOGESTECHS_SENDER_PHONE', '0780978370'),
+        'sender_phone_secondary' => env('LOGESTECHS_SENDER_PHONE_SECONDARY', '0780148670'),
+        'origin_address' => [
+            'addressLine1' => env('LOGESTECHS_ORIGIN_ADDRESS', 'الزرقاء'),
+            'regionId' => (int) env('LOGESTECHS_ORIGIN_REGION_ID', 44),
+            'cityId' => (int) env('LOGESTECHS_ORIGIN_CITY_ID', 11804),
+            'villageId' => (int) env('LOGESTECHS_ORIGIN_VILLAGE_ID', 40208),
+        ],
+    ],
+
 ];

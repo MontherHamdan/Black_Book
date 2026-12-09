@@ -49,6 +49,14 @@ document.addEventListener('DOMContentLoaded', function () {
                 })
                 .then(function (data) {
                     if (data.success) {
+                        if (data.status === 'Completed') {
+                            if (typeof window.saveOrderViewState === 'function') {
+                                window.saveOrderViewState();
+                            }
+                            window.location.reload();
+                            return;
+                        }
+
                         // تحديث الحالة الحالية المحفوظة
                         selectElement.dataset.currentStatus = newStatus;
 

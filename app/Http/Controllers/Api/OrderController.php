@@ -10,6 +10,7 @@ use App\Services\CustomDesignOrderService;
 use App\Support\ArabicNameNormalizer;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class OrderController extends Controller
 {
@@ -51,13 +52,19 @@ class OrderController extends Controller
                 : null;
             abort_if($order?->trashed(), 409, 'تم حذف هذا الطلب. ابدأ طلباً جديداً.');
             if (! $order) {
+                if (! empty($data['discount_code_id'])) {
+                    $message = $code ? $code->availabilityError() : 'كود الخصم غير موجود.';
+                    if ($message !== null) {
+                        throw ValidationException::withMessages(['discount_code_id' => $message]);
+                    }
+                }
                 $validation = $this->pricingService->validateFrontendPrices(
                     $data, $data['final_price'] ?? null,
                     $code?->is_group ? null : ($data['final_price_with_discount'] ?? null),
                     true
                 );
                 if (! $validation['is_valid']) {
-                    throw \Illuminate\Validation\ValidationException::withMessages([
+                    throw ValidationException::withMessages([
                         'final_price' => 'تغيّر السعر أو خصم المجموعة. راجع السعر وأعد التحقق من الكود قبل تأكيد الطلب.',
                     ]);
                 }
@@ -66,7 +73,9 @@ class OrderController extends Controller
             }
             $data['customer_edit_enabled'] = true;
             $order ??= app(CustomDesignOrderService::class)->create($data);
-            return [$order, $customer, $accounts->current() ? null : $accounts->token($customer)];
+            $token = $accounts->current()?->is($customer) ? null : $accounts->token($customer);
+
+            return [$order, $customer, $token];
         }, 3);
 
         $firstArabicName = ArabicNameNormalizer::firstArabicName($order->username_ar ?? '');

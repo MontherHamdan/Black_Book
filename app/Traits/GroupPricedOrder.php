@@ -17,6 +17,12 @@ trait GroupPricedOrder
             $codes = DiscountCode::whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get();
             $pricing = app(GroupPricing::class);
             foreach ($codes as $code) {
+                if ($this->isDirty('discount_code_id') && (int) $this->discount_code_id === (int) $code->id) {
+                    $message = $code->availabilityError();
+                    if ($message !== null) {
+                        throw ValidationException::withMessages(['discount_code_id' => $message]);
+                    }
+                }
                 if (! $code->is_group) continue;
                 $savedOrder = $this->exists ? static::withTrashed()->lockForUpdate()->find($this->id) : null;
                 $batchId = $savedOrder?->group_pricing_batch_id;

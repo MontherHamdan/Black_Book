@@ -17,14 +17,11 @@ use App\Http\Controllers\DiplomaController;
 use App\Http\Controllers\DiscountCodeController;
 use App\Http\Controllers\GovernorateController;
 use App\Http\Controllers\InventorySashes\DashboardController as InventorySashesDashboardController;
-<<<<<<< Updated upstream
-=======
-use App\Http\Controllers\InventorySashes\CategoryController;
 use App\Http\Controllers\InventorySashes\BundleController;
+use App\Http\Controllers\InventorySashes\CategoryController;
 use App\Http\Controllers\InventorySashes\ProductController;
-use App\Http\Controllers\InventorySashes\StockController;
 use App\Http\Controllers\InventorySashes\StageController;
->>>>>>> Stashed changes
+use App\Http\Controllers\InventorySashes\StockController;
 use App\Http\Controllers\NotebookBindingController;
 use App\Http\Controllers\OrderWebController;
 use App\Http\Controllers\PageOptionController;
@@ -39,6 +36,7 @@ use App\Http\Controllers\UniversityController;
 use App\Http\Controllers\UserController;
 use App\Http\Controllers\VideoWebController;
 use App\Http\Controllers\WorkspaceController;
+use App\Http\Middleware\SetInventorySashesLocale;
 use Illuminate\Support\Facades\Route;
 
 /* |-------------------------------------------------------------------------- | Web Routes |-------------------------------------------------------------------------- */
@@ -106,6 +104,8 @@ Route::get('/admin/areas/{city_id}', [OrderWebController::class, 'adminGetAreas'
     Route::get('/print-queues', [PrintQueueController::class, 'index'])->name('print-queues.index');
     Route::get('/all-orders', [AllOrdersController::class, 'index'])->name('all-orders.index');
     Route::get('/delivery-dispatch', [DeliveryDispatchController::class, 'index'])->name('delivery-dispatch.index');
+    Route::get('/delivery-dispatch/{order}/shipment-preview', [DeliveryDispatchController::class, 'previewShipment'])
+        ->whereNumber('order')->name('delivery-dispatch.previewShipment');
     Route::post('/delivery-dispatch/clear-cache', [DeliveryDispatchController::class, 'clearCache'])->name('delivery-dispatch.clearCache');
 
     // Notebook Binding (Printer workspace)
@@ -163,6 +163,7 @@ Route::middleware(['auth', 'admin'])->group(function () {
     Route::delete('book-type-colors/{bookTypeColor}', [BookTypeColorController::class, 'destroy'])->name('book-type-colors.destroy');
 
     // Book Decorations
+    Route::put('book-decorations/order', [BookDecorationController::class, 'updateOrder'])->name('book-decorations.update-order');
     Route::resource('book-decorations', BookDecorationController::class);
 
     // Page Options (عدد الأوراق)
@@ -181,6 +182,7 @@ Route::middleware(['auth', 'admin'])->group(function () {
     Route::resource('discount-codes', DiscountCodeController::class);
 
     // Svg
+    Route::put('svgs/order', [SvgController::class, 'updateOrder'])->name('svgs.update-order');
     Route::resource('svgs', SvgController::class);
 
     // Svg Names
@@ -258,10 +260,8 @@ Route::middleware(['auth', 'admin'])->group(function () {
 Route::middleware(['auth', 'strict.admin'])->group(function () {
     Route::get('/select-workspace', [WorkspaceController::class, 'index'])->name('workspace.select');
 
-    Route::prefix('inventory-sashes')->name('inventory-sashes.')->group(function () {
+    Route::prefix('inventory-sashes')->name('inventory-sashes.')->middleware(SetInventorySashesLocale::class)->group(function () {
         Route::get('/', [InventorySashesDashboardController::class, 'index'])->name('dashboard');
-<<<<<<< Updated upstream
-=======
         Route::resource('stages', StageController::class)->only(['index', 'create', 'store', 'edit', 'update', 'destroy']);
         Route::resource('stock', StockController::class)->parameters(['stock' => 'item'])->except('show');
         Route::resource('categories', CategoryController::class)->except('show');
@@ -284,6 +284,5 @@ Route::middleware(['auth', 'strict.admin'])->group(function () {
             Route::put('stages/{step}/materials', 'material')->whereNumber('step')->name('material');
             Route::delete('stages/{step}/materials/{item}', 'removeMaterial')->whereNumber('step')->whereNumber('item')->name('removeMaterial');
         });
->>>>>>> Stashed changes
     });
 });

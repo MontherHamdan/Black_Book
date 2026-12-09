@@ -3,6 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Models\Order;
+use App\Services\GroupDispatch;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -19,7 +22,10 @@ class DeliveryDispatchController extends Controller
             abort(403);
         }
 
-        $deliveryStatuses = ['out_for_delivery', 'Received', 'returned', 'Canceled', 'Printed'];
+        $deliveryStatuses = [
+            Order::STATUS_OUT_FOR_DELIVERY, Order::STATUS_RECEIVED, Order::STATUS_RETURNED,
+            Order::STATUS_CANCELED, Order::STATUS_PRINTED,
+        ];
 
         $baseQuery = Order::whereIn('status', $deliveryStatuses);
         $totalOrdersCount = (clone $baseQuery)->count();
@@ -43,7 +49,21 @@ class DeliveryDispatchController extends Controller
             'individual_parcels' => $individualParcelsCount,
         ];
 
-        $paginatedOrders = Order::with([
+        $activeGroup = "discount_codes.is_group = 1 AND LOWER(orders.status) NOT IN ('canceled', 'cancelled')";
+        $parcelQuery = (clone $baseQuery)
+            ->leftJoin('discount_codes', 'discount_codes.id', '=', 'orders.discount_code_id')
+            ->selectRaw("
+                CASE WHEN {$activeGroup} THEN orders.discount_code_id END AS parcel_code_id,
+                CASE WHEN {$activeGroup} THEN orders.group_pricing_batch_id END AS parcel_batch_id,
+                CASE WHEN {$activeGroup} THEN NULL ELSE orders.id END AS parcel_order_id,
+                MAX(orders.updated_at) AS last_activity,
+                MAX(orders.id) AS last_order_id
+            ")->groupBy('parcel_code_id', 'parcel_batch_id', 'parcel_order_id');
+        $paginatedShipments = DB::query()->fromSub($parcelQuery->toBase(), 'shipments')
+            ->orderByDesc('last_activity')->orderByDesc('last_order_id')->paginate(50);
+
+        $shipments = $paginatedShipments->getCollection();
+        $orders = (clone $baseQuery)->with([
             'bookType',
             'university',
             'diploma',
@@ -55,18 +75,32 @@ class DeliveryDispatchController extends Controller
             'city',
             'area',
         ])
-            ->whereIn('status', $deliveryStatuses)
-            ->orderBy('updated_at', 'desc')
-            ->paginate(50);
+            ->where(function (Builder $query) use ($shipments) {
+                $query->whereKey($shipments->pluck('parcel_order_id')->filter());
+                foreach ($shipments->whereNotNull('parcel_code_id') as $shipment) {
+                    $query->orWhere(fn (Builder $batch) => $batch->notCanceled()
+                        ->where('discount_code_id', $shipment->parcel_code_id)
+                        ->where('group_pricing_batch_id', $shipment->parcel_batch_id));
+                }
+            })
+            ->orderByDesc('updated_at')->orderByDesc('id')->get();
 
         // Keep canceled orders visible as history, outside active shipment groups.
-        $deliveryGroups = $paginatedOrders->getCollection()->groupBy(function ($order) {
+        $deliveryGroups = $orders->groupBy(function ($order) {
             return $order->isGroupOrder() && ! $order->isCanceled()
                 ? 'group_'.$order->discount_code_id.'_'.($order->group_pricing_batch_id ?? 'pending')
                 : 'individual_'.$order->id;
         });
 
-        return view('admin.delivery_dispatch.index', compact('deliveryGroups', 'paginatedOrders', 'deliveryStats'));
+        return view('admin.delivery_dispatch.index', compact('deliveryGroups', 'paginatedShipments', 'deliveryStats'));
+    }
+
+    public function previewShipment(Order $order, GroupDispatch $dispatch): JsonResponse
+    {
+        $user = auth()->user();
+        abort_unless($user->canManageOrders() || $user->isPrinter(), 403);
+
+        return response()->json($dispatch->preview($order))->header('Cache-Control', 'no-store');
     }
 
     /**

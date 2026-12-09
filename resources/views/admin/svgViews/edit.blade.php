@@ -76,11 +76,12 @@
 
                                 <div class="col-md-6">
                                     <label for="category_id"
-                                        class="form-label fw-bold text-muted small text-uppercase">Category <span
-                                            class="text-danger">*</span></label>
+                                        class="form-label fw-bold text-muted small text-uppercase">
+                                        Category @if ($svg->category_id !== null)<span class="text-danger">*</span>@endif
+                                    </label>
                                     <select name="category_id" id="category_id" class="form-select form-control-custom"
-                                        required>
-                                        <option value="" disabled>-- اختر القسم --</option>
+                                        @required($svg->category_id !== null)>
+                                        <option value="" @disabled($svg->category_id !== null)>بدون قسم</option>
                                         @foreach($categories as $category)
                                             <option value="{{ $category->id }}" {{ (old('category_id', $svg->category_id) == $category->id) ? 'selected' : '' }}>
                                                 {{ $category->name }}
@@ -88,6 +89,8 @@
                                         @endforeach
                                     </select>
                                 </div>
+
+                                @include('admin.display-order.position-field')
 
                                 <div class="col-12">
                                     <label for="svg_code" class="form-label fw-bold text-muted small text-uppercase">SVG

@@ -4,6 +4,8 @@ namespace App\Services;
 
 use App\Models\CustomDesignUpload;
 use App\Models\Order;
+use App\Models\OrderEditEvent;
+use App\Models\User;
 use App\Models\UserImage;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -26,6 +28,26 @@ class CustomerOrderEditing
     public function version(Order $order): string
     {
         return hash('sha256', json_encode($order->getRawOriginal()));
+    }
+
+    public function saveWithPermission(Order $order, bool $enabled, User $actor): void
+    {
+        $changed = (bool) $order->customer_edit_enabled !== $enabled;
+        if ($changed) {
+            $order->customer_edit_enabled = $enabled;
+            $order->customer_edit_version++;
+        }
+
+        $order->save();
+
+        if ($changed) {
+            OrderEditEvent::create([
+                'order_id' => $order->id,
+                'user_id' => $actor->id,
+                'actor_name' => $actor->name,
+                'action' => $enabled ? 'editing_opened' : 'editing_closed',
+            ]);
+        }
     }
 
     public function data(Order $order): array

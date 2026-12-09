@@ -14,13 +14,18 @@ use App\Models\SvgName;
 use App\Models\University;
 use App\Models\User;
 use App\Models\UserImage;
+use App\Services\CustomerOrderEditing;
+use App\Services\GroupDispatch;
+use App\Services\OrderDiscountDetails;
 use App\Support\ArabicNameNormalizer;
 use App\Traits\LogesTechsIntegration;
 use ArPHP\I18N\Arabic;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Maatwebsite\Excel\Excel as ExcelFormat;
 use Maatwebsite\Excel\Facades\Excel;
 
@@ -28,7 +33,9 @@ class OrderWebController extends Controller
 {
     use LogesTechsIntegration;
 
-    public function index()
+    public function __construct(private readonly OrderDiscountDetails $discountDetails) {}
+
+    public function index(Request $request)
     {
         $designers = User::whereIn('role', [User::ROLE_DESIGNER, User::ROLE_SUPERVISOR])
             ->orderBy('name')
@@ -36,10 +43,17 @@ class OrderWebController extends Controller
         $discountCodes = DiscountCode::select('id', 'discount_code', 'code_name')
             ->orderBy('code_name')
             ->get();
-        $allowedStatuses = $this->getAllowedStatuses(auth()->user());
-        unset($allowedStatuses['out_for_delivery']);
+        $statusFilters = $this->getAllowedStatuses($request->user());
+        $allowedStatuses = $statusFilters;
+        unset($allowedStatuses[Order::STATUS_OUT_FOR_DELIVERY]);
 
-        return view('admin.order.index', compact('designers', 'allowedStatuses', 'discountCodes'));
+        $status = $request->query('status');
+        $initialStatus = is_string($status) && array_key_exists($status, $statusFilters) ? $status : '';
+        $fromDashboard = $request->query('from') === 'dashboard';
+
+        return view('admin.order.index', compact(
+            'designers', 'allowedStatuses', 'discountCodes', 'statusFilters', 'initialStatus', 'fromDashboard',
+        ));
     }
 
     public function show($id)
@@ -94,10 +108,6 @@ class OrderWebController extends Controller
             ? \App\Models\Area::where('city_id', $order->city_id)->get(['id', 'name_ar', 'name_en'])
             : collect();
 
-        // 🔹 فلاغات عامة عن المستخدم
-        $isAdmin = $authUser->isAdmin();
-        $isDesigner = $authUser->isDesigner();
-
         $designerIsAssigned = ! is_null($order->designer_id);
         $designerIsCurrentUser = $designerIsAssigned && (int) $order->designer_id === (int) $authUser->id;
         $customDesignImages = $order->customDesignImagesFromIds();
@@ -126,15 +136,8 @@ class OrderWebController extends Controller
 
         $canChangeStatusHeader = true;
 
-        $canChangeDesignerHeader =
-            $isAdmin ||
-            (method_exists($authUser, 'isSupervisor') && $authUser->isSupervisor()) ||
-            (
-                $isDesigner
-                && (
-                    ! $order->designer_id || (int) $order->designer_id === (int) $authUser->id
-                )
-            );
+        $canChangeDesignerHeader = $authUser->canManageOrders()
+            || ($authUser->isDesigner() && (! $order->designer_id || $designerIsCurrentUser));
 
         $designerNameHeader = $order->designer->name ?? 'غير معيّن';
 
@@ -176,7 +179,6 @@ class OrderWebController extends Controller
         $hasSvg = (bool) ($svgRecord && $svgRecord->svg_code);
         $svgTitle = $svgRecord->title ?? $order->svg_title ?? null;
 
-        $canEditDesignFollowup = $isAdmin || $isDesigner;
         $designFollowupText = $order->design_followup_note;
 
         // صور الخريج (تصميم آخر + أمامية + خلفيات)
@@ -220,11 +222,6 @@ class OrderWebController extends Controller
         // 🔹 5) تبويب "تجليد الدفتر"
         // =========================
 
-        $isSupervisorAssigned = (method_exists($authUser, 'isSupervisor') && $authUser->isSupervisor() && (int) $order->designer_id === (int) $authUser->id);
-        $canEditBinding = $isAdmin || $isDesigner || $isSupervisorAssigned;
-        $canAddNote = $canEditBinding;
-        $canManageBindingFiles = $canEditBinding;
-
         $bindingInternalImages = $internalImages;
         $internalImagesCountBinding = $internalImagesCount;
 
@@ -239,7 +236,6 @@ class OrderWebController extends Controller
         // 🔹 6) تبويب "معلومات التوصيل"
         // =========================
 
-        $canEditDeliveryFollowup = $isAdmin || $isDesigner;
         $deliveryFollowupText = $order->delivery_followup_note;
 
         // نص الإهداء الموحّد
@@ -252,7 +248,7 @@ class OrderWebController extends Controller
 
         if ($order->discountCode && $order->discountCode->is_group) {
             // Group progress must never recalculate the saved order price.
-            $group = $this->groupStats($order->discountCode);
+            $group = $this->discountDetails->groupStats($order->discountCode);
             if ($group['incomplete'] && $order->group_pricing_batch_id === null) {
                 $groupWarning = array_merge($order->pricingSummary(), [
                     'applied_plan' => $order->discountCode->plan?->title ?? ($order->discountCode->code_name ?: $order->discountCode->discount_code),
@@ -274,8 +270,7 @@ class OrderWebController extends Controller
             'decorations' => $decorations,
             'designers' => $designers,
 
-            'isAdmin' => $isAdmin,
-            'isDesigner' => $isDesigner,
+            'canEditOrderDetails' => $authUser->canEditOrderDetails(),
             'designerIsAssigned' => $designerIsAssigned,
             'designerIsCurrentUser' => $designerIsCurrentUser,
 
@@ -302,7 +297,6 @@ class OrderWebController extends Controller
             'hasSvg' => $hasSvg,
             'svgTitle' => $svgTitle,
             'svgRecord' => $svgRecord ?? null,
-            'canEditDesignFollowup' => $canEditDesignFollowup,
             'designFollowupText' => $designFollowupText,
             'frontSrc' => $frontSrc,
             'anotherSrc' => $anotherSrc,
@@ -323,13 +317,9 @@ class OrderWebController extends Controller
             'giftTitleBinding' => $giftTitleBinding,
             'giftTypeBinding' => $giftTypeBinding,
             'transparentImagePath' => $transparentImagePath,
-            'canEditBinding' => $canEditBinding,
-            'canManageBindingFiles' => $canManageBindingFiles,
-            'canAddNote' => $canAddNote,
             'bindingFollowupText' => $bindingFollowupText,
 
             // تبويب "معلومات التوصيل"
-            'canEditDeliveryFollowup' => $canEditDeliveryFollowup,
             'deliveryFollowupText' => $deliveryFollowupText,
 
             // نص الإهداء الموحّد
@@ -374,32 +364,16 @@ class OrderWebController extends Controller
         return view('admin.order.invoice', compact('order', 'statusLabel', 'statusClass'));
     }
 
-    /**
-     * إعداد كونفيغ حالات الطلب (class + label) للاستخدام في جميع التبويبات.
-     */
-    /**
-     * Where a group code stands: active orders, the current per-order discount, and whether it is
-     * still short of the first plan range that gives a discount. Never changes saved order prices.
-     */
-    private function groupStats(DiscountCode $code): array
-    {
-        $count = $code->orders()->notCanceled()->count();
-        $required = \App\Models\Plan::firstDiscountThreshold($code->plan);
-
-        return [
-            'count' => $count,
-            'required' => $required,
-            'discount' => $code->effectiveDiscount($count)['value'],
-            'incomplete' => $required !== null && $count < $required,
-        ];
-    }
-
     private function statusConfig(): array
     {
         return [
             'new_order' => [
                 'class' => 'status-new-order bg-primary text-white p-1 rounded',
                 'label' => 'طلب جديد',
+            ],
+            Order::STATUS_POSTPONED => [
+                'class' => 'status-postponed',
+                'label' => 'مؤجل',
             ],
             'needs_modification' => [
                 'class' => 'status-needs-modification bg-danger text-white p-1 rounded',
@@ -487,7 +461,7 @@ class OrderWebController extends Controller
         $codeNameFilter = $request->input('code_name');
 
         $query = Order::with([
-            'discountCode',
+            'discountCode.plan',
             'bookType',
             'bookDesign',
             'frontImage',
@@ -500,10 +474,14 @@ class OrderWebController extends Controller
             'city',
         ])->withExists('notes');
 
-        // 🚫 إخفاء طلبات "قيد التجهيز" و "خرج مع التوصيل" عن المصممين
         $authUser = auth()->user();
-        if ($authUser->isDesigner() && ! $authUser->isAdmin() && ! $authUser->isSupervisor()) {
-            $query->whereNotIn('status', ['preparing', 'out_for_delivery']);
+        if ($authUser->isDesigner() && ! $authUser->canManageOrders()) {
+            if ($request->query('from') === 'dashboard' && is_string($statusFilter)
+                && array_key_exists($statusFilter, $this->statusConfig())) {
+                $query->visibleOnDashboard($authUser);
+            } else {
+                $query->whereNotIn('status', [Order::STATUS_PREPARING, Order::STATUS_OUT_FOR_DELIVERY]);
+            }
             if ($authUser->isPenalized()) {
                 $query->where(function ($q) {
                     $q->whereNotNull('designer_id')
@@ -598,8 +576,8 @@ class OrderWebController extends Controller
             ->orderBy($sortColumn, $sortDirection)
             ->paginate($perPage, ['*'], 'page', $page);
 
-        $groupStats = [];
-        $formattedOrders = $orders->getCollection()->map(function ($order) use ($duplicatePhones, $duplicateNames, &$groupStats) {
+        $discountsByOrder = $this->discountDetails->forOrders($orders->getCollection());
+        $formattedOrders = $orders->getCollection()->map(function ($order) use ($duplicatePhones, $duplicateNames, $discountsByOrder) {
             // ⏱️ معالجة التاريخ بأمان
             try {
                 $createdAt = $order->created_at
@@ -618,28 +596,6 @@ class OrderWebController extends Controller
             $statusDiff = $createdAt
                 ? $createdAt->diffForHumans()
                 : '';
-
-            // 🔸 بيانات الخصم
-            $discountInfo = null;
-            if ($order->discountCode) {
-                $dc = $order->discountCode;
-                $isGroup = (bool) $dc->is_group;
-                // One count per code per page, not one per row.
-                $group = $isGroup ? ($groupStats[$dc->id] ??= $this->groupStats($dc)) : null;
-
-                $locked = $order->group_pricing_batch_id !== null;
-                $prices = $order->pricingSummary();
-                $discountInfo = array_merge($prices, [
-                    'code' => $dc->discount_code,
-                    'name' => $dc->code_name,
-                    'is_group' => $isGroup,
-                    'group_count' => $group['count'] ?? null,
-                    'required_count' => $group['required'] ?? null,
-                    'incomplete' => ! $locked && ($group['incomplete'] ?? false),
-                    'group_discount' => $locked ? $prices['discount_amount'] : ($group['discount'] ?? null),
-                    'locked' => $locked,
-                ]);
-            }
 
             // 🎓 الجامعة أو الدبلوم / الكلية (مع دعم جامعة التوصيل)
             $institution = null;
@@ -695,7 +651,7 @@ class OrderWebController extends Controller
                     'name' => $order->designer->name,
                 ] : null,
 
-                'discount_info' => $discountInfo,
+                'discount_info' => $discountsByOrder[$order->id] ?? null,
 
                 'actions' => view('admin.order.partials.actions', compact('order'))->render(),
             ];
@@ -713,7 +669,8 @@ class OrderWebController extends Controller
     {
         $request->validate([
             'id' => 'required|exists:orders,id',
-            'status' => 'required|in:new_order,needs_modification,Pending,preparing,Completed,Printed,out_for_delivery,Received,returned,Canceled',
+            'status' => ['required', Rule::in(array_keys($this->statusConfig()))],
+            'shipment_confirmation' => 'nullable|string|size:64',
         ]);
 
         /** @var \App\Models\User $user */
@@ -730,13 +687,22 @@ class OrderWebController extends Controller
         }
 
         $newStatus = $request->status;
-        if (in_array($newStatus, ['out_for_delivery', 'Received'])) app(\App\Services\GroupPricing::class)->assertDispatchable($order);
+        if ($newStatus === Order::STATUS_RECEIVED) app(\App\Services\GroupPricing::class)->assertDispatchable($order);
 
         if ($newStatus === Order::STATUS_OUT_FOR_DELIVERY && $order->isCanceled()) {
             return response()->json([
                 'success' => false,
                 'message' => 'لا يمكن ترحيل طلب ملغى إلى شركة التوصيل.',
             ], 422);
+        }
+
+        if ($newStatus === Order::STATUS_OUT_FOR_DELIVERY && $order->isGroupOrder()) {
+            abort_unless($user->canManageOrders() || $user->isPrinter(), 403);
+            $shipment = app(GroupDispatch::class)->dispatch($order, $request->input('shipment_confirmation'));
+
+            return response()->json(
+                ['success' => true, 'status' => $newStatus] + $this->statusConfig()[$newStatus] + $shipment
+            );
         }
 
         // 🛡️ حماية: منع المصمم من التغيير إلى "قيد التجهيز" إذا لم يرفع الملفات
@@ -775,7 +741,6 @@ class OrderWebController extends Controller
 
         // ✅ الحالات اللي نعتبر عندها شغل المصمم "منجَز"
         $designerDoneStatuses = [
-            'Completed',        // تم الاعتماد
             'Received',         // تم التسليم
             'out_for_delivery', // خرج مع التوصيل
             'returned',         // مرتجع
@@ -785,7 +750,6 @@ class OrderWebController extends Controller
         ];
 
         // تحديث حالة الطلب وموعد الخروج للتوصيل
-        $oldStatus = $order->status;
         $order->status = $newStatus;
 
         // 🚀 السحر هون: ترحيل الطلب لشركة التوصيل إذا تغيرت الحالة
@@ -799,67 +763,28 @@ class OrderWebController extends Controller
                 ], 422);
             }
 
-            $isGroupOrder = $order->isGroupOrder();
-
-            // نتأكد إنه الطلب مش مترحل من قبل
             if (empty($order->logestechs_order_id)) {
-
-                // 🛡️ فحص المجموعات: هل أحد أفراد المجموعة تم ترحيله مسبقاً؟
-                $alreadyDispatched = false;
-                if ($isGroupOrder) {
-                    app(\App\Services\GroupPricing::class)->prepareDispatch($order);
-                    $sibling = $order->shipmentGroup()
-                        ->whereNotNull('logestechs_order_id')
-                        ->first();
-
-                    if ($sibling) {
-                        // زميله ترحل مسبقاً! ننسخ رقم بوليصة الشحن بدون ضرب الـ API مرة ثانية
-                        $order->logestechs_order_id = $sibling->logestechs_order_id;
-                        $alreadyDispatched = true;
-                    }
+                $shipment = $this->dispatchOrderToLogesTechs($order);
+                if (! $shipment['success']) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => "رفضت شركة التوصيل الطلب، ولم يتم تغيير الحالة.\nالسبب: " . $shipment['message'],
+                    ], 422);
                 }
-
-                // إذا محدش بالمجموعة ترحل، أو إذا كان طلب فردي -> نضرب الـ API
-                if (! $alreadyDispatched) {
-                    $logestechsResponse = $this->dispatchOrderToLogesTechs($order);
-
-                    if (! $logestechsResponse['success']) {
-                        return response()->json([
-                            'success' => false,
-                            'message' => "رفضت شركة التوصيل الطلب، ولم يتم تغيير الحالة.\nالسبب: " . $logestechsResponse['message'],
-                        ], 422);
-                    }
-
-                    $order->logestechs_order_id = $logestechsResponse['data']['id'] ?? null;
-
-                    // 🪄 سحر إضافي: تحديث جميع أفراد المجموعة ليصبحوا Out For Delivery برقم بوليصة واحد!
-                    if ($isGroupOrder && $order->logestechs_order_id) {
-                        $order->shipmentGroup()
-                            ->where('id', '!=', $order->id)
-                            ->update([
-                                'logestechs_order_id' => $order->logestechs_order_id,
-                                'status' => $newStatus,
-                                'dispatched_at' => now(),
-                            ]);
-                    }
-                }
+                $order->logestechs_order_id = $shipment['data']['id'] ?? null;
             }
 
             $order->dispatched_at = now();
         }
 
-        // 💰 حساب العمولة وتأكيد الإنجاز
-        if (in_array($newStatus, $designerDoneStatuses, true)) {
-            // نعتبر الطلب منجز
-            $order->designer_done = true;
-            if (! $order->designer_done_at) {
-                $order->designer_done_at = now();
+        if ($newStatus === Order::STATUS_COMPLETED) {
+            $this->approveOrders([$order->id], $user);
+        } else {
+            if (in_array($newStatus, $designerDoneStatuses, true)) {
+                $this->markDesignerDone($order);
             }
-            // نحسب العمولة دائماً لأي حالة منجزة لضمان التحديث المستمر
-            $order->designer_commission = $this->calculateDesignerCommission($order);
+            $order->save();
         }
-
-        $order->save();
 
         // نستخدم نفس الـ statusConfig عشان الكلاسات تتطابق مع الـ CSS
         $statusConfig = $this->statusConfig();
@@ -875,6 +800,31 @@ class OrderWebController extends Controller
             'label' => $cfg['label'],
             'class' => $cfg['class'],
         ]);
+    }
+
+    private function approveOrders(array $orderIds, User $actor): void
+    {
+        DB::transaction(function () use ($orderIds, $actor) {
+            $codeIds = Order::whereKey($orderIds)->whereNotNull('discount_code_id')->pluck('discount_code_id')->unique();
+            if ($codeIds->isNotEmpty()) {
+                DiscountCode::whereKey($codeIds)->orderBy('id')->lockForUpdate()->get();
+            }
+            $orders = Order::with('designer')->whereKey($orderIds)->orderBy('id')->lockForUpdate()->get();
+            $editing = app(CustomerOrderEditing::class);
+
+            foreach ($orders as $order) {
+                $order->status = Order::STATUS_COMPLETED;
+                $this->markDesignerDone($order);
+                $editing->saveWithPermission($order, false, $actor);
+            }
+        }, 3);
+    }
+
+    private function markDesignerDone(Order $order): void
+    {
+        $order->designer_done = true;
+        $order->designer_done_at ??= now();
+        $order->designer_commission = $this->calculateDesignerCommission($order);
     }
 
     private function calculateDesignerCommission(Order $order): float
@@ -941,6 +891,8 @@ class OrderWebController extends Controller
      */
     public function trashedOrders()
     {
+        abort_unless(auth()->user()->isAdmin(), 403);
+
         return view('admin.order.trashed');
     }
 
@@ -1074,7 +1026,7 @@ class OrderWebController extends Controller
         $user = auth()->user();
 
         // Only admins, supervisors, and printers can do this.
-        if (! $user->isAdmin() && ! $user->isSupervisor() && ! $user->isPrinter()) {
+        if (! $user->canManageOrders() && ! $user->isPrinter()) {
             return response()->json(['success' => false, 'message' => 'غير مصرح لك بتغيير الحالة.'], 403);
         }
 
@@ -1083,6 +1035,7 @@ class OrderWebController extends Controller
             'order_ids.*'      => 'required|exists:orders,id',
             'status'           => 'required|string',
             'skip_logestechs'  => 'sometimes|boolean',
+            'shipment_confirmation' => 'nullable|string|size:64',
         ]);
 
         $status          = $request->input('status');
@@ -1118,18 +1071,33 @@ class OrderWebController extends Controller
             }
         }
 
-        if (in_array($status, ['out_for_delivery', 'Received'])) {
+        if ($status === Order::STATUS_RECEIVED) {
             foreach (Order::whereIn('id', $orderIds)->get() as $candidate) app(\App\Services\GroupPricing::class)->assertDispatchable($candidate);
         }
         $updateData = ['status' => $status];
         if ($status === Order::STATUS_OUT_FOR_DELIVERY) {
-            $orders = Order::whereIn('id', $orderIds)->notCanceled()->get();
+            $orders = Order::with('discountCode')->whereIn('id', $orderIds)->notCanceled()->get();
 
             if ($orders->isEmpty()) {
                 return response()->json([
                     'success' => false,
                     'message' => 'لا توجد طلبات غير ملغاة لترحيلها.',
                 ], 422);
+            }
+
+            if ($orders->contains(fn (Order $order) => $order->isGroupOrder())) {
+                $selected = $orders->find(reset($orderIds)) ?? $orders->first();
+                abort_if($skipLogestechs, 422, 'إرسال دفعة جماعية يتطلب بوليصة من شركة التوصيل.');
+                abort_if($orders->contains(fn (Order $order) => ! $order->isGroupOrder()
+                    || $order->discount_code_id !== $selected->discount_code_id
+                    || $order->group_pricing_batch_id !== $selected->group_pricing_batch_id), 422,
+                    'أكّد إرسال كل دفعة على حدة.');
+                $shipment = app(GroupDispatch::class)->dispatch($selected, $request->input('shipment_confirmation'));
+
+                return response()->json([
+                    'success' => true,
+                    'message' => 'تم ترحيل '.count($shipment['order_ids']).' طلب على نفس البوليصة.',
+                ] + $shipment);
             }
 
             foreach ($orders as $order) {
@@ -1171,26 +1139,6 @@ class OrderWebController extends Controller
                     }
                 }
 
-                // 2. Group check ثانياً
-                $isGroupOrder = $order->isGroupOrder();
-
-                if ($isGroupOrder) {
-                    app(\App\Services\GroupPricing::class)->prepareDispatch($order);
-                    $sibling = $order->shipmentGroup()
-                        ->whereNotNull('logestechs_order_id')
-                        ->first();
-
-                    if ($sibling) {
-                        $order->logestechs_order_id = $sibling->logestechs_order_id;
-                        $order->status              = $status;
-                        $order->dispatched_at       = now();
-                        $order->save();
-
-                        continue;
-                    }
-                }
-
-                // 3. ضرب الـ API مرة وحدة فقط هون
                 $logestechsResponse = $this->dispatchOrderToLogesTechs($order);
 
                 if (! $logestechsResponse['success']) {
@@ -1206,16 +1154,6 @@ class OrderWebController extends Controller
                 $order->status              = $status;
                 $order->dispatched_at       = now();
                 $order->save();
-
-                if ($isGroupOrder && $order->logestechs_order_id) {
-                    $order->shipmentGroup()
-                        ->where('id', '!=', $order->id)
-                        ->update([
-                            'logestechs_order_id' => $order->logestechs_order_id,
-                            'status'              => $status,
-                            'dispatched_at'       => now(),
-                        ]);
-                }
             }
 
             return response()->json([
@@ -1224,15 +1162,13 @@ class OrderWebController extends Controller
             ]);
         }
 
-        if (in_array($status, Order::COMMISSION_EARNED_STATUSES, true)) {
+        if ($status === Order::STATUS_COMPLETED) {
+            $this->approveOrders($orderIds, $user);
+        } elseif (in_array($status, Order::COMMISSION_EARNED_STATUSES, true)) {
             $ordersToComplete = Order::with('designer')->whereIn('id', $orderIds)->get();
             foreach ($ordersToComplete as $targetOrder) {
                 $targetOrder->status = $status;
-                $targetOrder->designer_done = true;
-                if (! $targetOrder->designer_done_at) {
-                    $targetOrder->designer_done_at = now();
-                }
-                $targetOrder->designer_commission = $targetOrder->calculateCommissionAmount();
+                $this->markDesignerDone($targetOrder);
                 $targetOrder->save();
             }
         } else {
@@ -1637,7 +1573,7 @@ class OrderWebController extends Controller
         $order = Order::findOrFail($request->order_id);
         $user = $request->user();
 
-        if ($user->isDesigner() && $user->isPenalized() && ! $user->isAdmin() && ! $user->isSupervisor()) {
+        if ($user->isDesigner() && ! $user->canManageOrders() && $user->isPenalized()) {
             // Prevent them from taking new orders
             if ($request->designer_id == $user->id && $order->designer_id != $user->id) {
                 return response()->json([
@@ -1647,8 +1583,7 @@ class OrderWebController extends Controller
             }
         }
 
-        // ✅ لو مو Admin ومو Supervisor
-        if (! $user->isAdmin() && ! $user->isSupervisor()) {
+        if (! $user->canManageOrders()) {
 
             // لازم يكون Designer أصلاً
             if (! $user->isDesigner()) {
@@ -1702,12 +1637,7 @@ class OrderWebController extends Controller
         $user = $request->user();
         $order = Order::with('bookDecoration')->findOrFail($id);
 
-        $canUpdate = $user->isAdmin()
-            || $user->isDesigner()
-            || (method_exists($user, 'isSupervisor') && $user->isSupervisor() && (int) $order->designer_id === (int) $user->id);
-
-        // 🛡️ فقط أدمن أو ديزاينر أو مشرف مسند له الطلب
-        if (! $canUpdate) {
+        if (! $user->canEditOrderDetails()) {
             if ($request->ajax() || $request->wantsJson()) {
                 return response()->json([
                     'success' => false,
@@ -1821,8 +1751,7 @@ class OrderWebController extends Controller
         /** @var \App\Models\User $user */
         $user = $request->user();
 
-        // 🛡️ فقط أدمن أو ديزاينر
-        if (! $user->isAdmin() && ! $user->isDesigner()) {
+        if (! $user->canEditOrderDetails()) {
             if ($request->expectsJson()) {
                 return response()->json([
                     'success' => false,
@@ -1875,8 +1804,7 @@ class OrderWebController extends Controller
         /** @var \App\Models\User $user */
         $user = $request->user();
 
-        // 🛡️ فقط أدمن أو ديزاينر
-        if (! $user->isAdmin() && ! $user->isDesigner()) {
+        if (! $user->canEditOrderDetails()) {
             if ($request->expectsJson()) {
                 return response()->json([
                     'success' => false,
@@ -2046,7 +1974,7 @@ class OrderWebController extends Controller
     {
         $user = $request->user();
 
-        if (! $user->isAdmin() && ! $user->isDesigner()) {
+        if (! $user->canEditOrderDetails()) {
             if ($request->expectsJson()) {
                 return response()->json([
                     'success' => false,
@@ -2096,7 +2024,7 @@ class OrderWebController extends Controller
     public function updateOrderCoreData(Request $request, Order $order)
     {
         $user = $request->user();
-        if (! $user->isAdmin() && ! $user->isDesigner()) {
+        if (! $user->canEditOrderDetails()) {
             abort(403, 'غير مصرح لك بتعديل بيانات الطلب.');
         }
 
@@ -2121,7 +2049,7 @@ class OrderWebController extends Controller
     public function updateGraduateInfo(Request $request, Order $order)
     {
         $user = $request->user();
-        if (! $user->isAdmin() && ! $user->isDesigner()) {
+        if (! $user->canEditOrderDetails()) {
             abort(403, 'غير مصرح لك بتعديل بيانات الخريج.');
         }
 
@@ -2249,7 +2177,7 @@ class OrderWebController extends Controller
     public function updateInternalBook(Request $request, Order $order)
     {
         $user = $request->user();
-        if (! $user->isAdmin() && ! $user->isDesigner()) {
+        if (! $user->canEditOrderDetails()) {
             abort(403, 'غير مصرح لك بتعديل الدفتر من الداخل.');
         }
 
@@ -2311,11 +2239,7 @@ class OrderWebController extends Controller
     public function updateBindingTab(Request $request, Order $order)
     {
         $user = $request->user();
-        $canUpdate = $user->isAdmin()
-            || $user->isDesigner()
-            || (method_exists($user, 'isSupervisor') && $user->isSupervisor() && (int) $order->designer_id === (int) $user->id);
-
-        if (! $canUpdate) {
+        if (! $user->canEditOrderDetails()) {
             abort(403, 'غير مصرح لك بتعديل التجليد.');
         }
 
@@ -2431,11 +2355,7 @@ class OrderWebController extends Controller
         $user = $request->user();
         $order = Order::findOrFail($id);
 
-        $canDelete = $user->isAdmin()
-            || $user->isDesigner()
-            || (method_exists($user, 'isSupervisor') && $user->isSupervisor() && (int) $order->designer_id === (int) $user->id);
-
-        if (! $canDelete) {
+        if (! $user->canEditOrderDetails()) {
             return response()->json(['success' => false, 'message' => 'غير مصرح لك بحذف الصور.'], 403);
         }
 
@@ -2549,7 +2469,7 @@ class OrderWebController extends Controller
     public function updateDesignImage(Request $request, Order $order)
     {
         $user = $request->user();
-        if (! $user->isAdmin() && ! $user->isDesigner()) {
+        if (! $user->canEditOrderDetails()) {
             abort(403, 'غير مصرح لك بتعديل التصميم.');
         }
 
@@ -2576,7 +2496,7 @@ class OrderWebController extends Controller
     public function updateCustomDesignImage(Request $request, Order $order)
     {
         $user = $request->user();
-        if (! $user->isAdmin() && ! $user->isDesigner()) {
+        if (! $user->canEditOrderDetails()) {
             abort(403, 'غير مصرح لك بتعديل صور تصميم آخر.');
         }
 

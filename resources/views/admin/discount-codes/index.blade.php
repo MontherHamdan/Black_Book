@@ -25,6 +25,8 @@
                                 <th class="text-center">Code Name</th>
                                 <th class="text-center">Discount Code</th>
                                 <th class="text-center">Type </th>
+                                <th class="text-center">حالة الكود</th>
+                                <th class="text-center">فترة الصلاحية</th>
                                 <th class="text-center">Times Used (الاستخدام)</th>
                                 <th class="text-center">Discount Value</th>
                                 <th class="text-center">Discount Type</th>
@@ -61,11 +63,26 @@
                                         @endif
                                     </td>
 
+                                    @php
+                                        $availability = $code->availabilityStatus();
+                                        $availabilityLabel = match ($availability) {
+                                            'inactive' => 'غير فعّال',
+                                            'scheduled' => 'لم يبدأ بعد',
+                                            'expired' => 'منتهي الصلاحية',
+                                            default => 'فعّال',
+                                        };
+                                    @endphp
+                                    <td class="text-center">
+                                        <span class="badge {{ $availability === 'active' ? 'bg-success' : 'bg-secondary' }}">{{ $availabilityLabel }}</span>
+                                    </td>
+                                    <td class="text-center text-nowrap">
+                                        <div>البدء {{ $code->starts_on?->toDateString() ?? '—' }}</div>
+                                        <div>الانتهاء {{ $code->ends_on?->toDateString() ?? '—' }}</div>
+                                    </td>
                                     <td class="text-center">
                                         <a href="{{ route('all-orders.index', ['discount_code_id' => $code->id]) }}">{{ $code->orders_count }} طلب فعّال</a>
                                         @if($code->canceled_orders_count)<div>{{ $code->canceled_orders_count }} ملغي</div>@endif
                                         @if($code->is_group)
-                                            <div class="badge bg-success">الكود متاح</div>
                                             @if($code->pending_group_orders_count)<div>{{ $code->pending_group_orders_count }} بانتظار تثبيت السعر</div>@endif
                                             <a class="btn btn-sm btn-outline-primary mt-2" href="{{ route('discount-codes.group', $code) }}">مراجعة الطلبات وتثبيت الأسعار</a>
                                         @endif
@@ -125,7 +142,7 @@
                                 </tr>
                             @empty
                                 <tr>
-                                    <td colspan="14" class="text-center text-muted">No discount codes found.</td>
+                                    <td colspan="16" class="text-center text-muted">No discount codes found.</td>
                                 </tr>
                             @endforelse
                         </tbody>

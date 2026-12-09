@@ -705,7 +705,7 @@
                     <div class="order-chip-body-row">
                         @if ($canChangeDesignerHeader && $authUser)
                             <div class="order-status-control">
-                                @if ($authUser->isAdmin() || (method_exists($authUser, 'isSupervisor') && $authUser->isSupervisor()))
+                                @if ($authUser->canManageOrders())
                                     {{-- الأدمن أو المشرف: يختار أي مصمم أو مشرف --}}
                                     <select class="order-status-select js-designer-select"
                                         data-order-id="{{ $order->id }}">
@@ -796,7 +796,7 @@
                                 </div>
                                 <span>تفاصيل الطلب</span>
                             </div>
-                            @if ($isAdmin || $isDesigner)
+                            @if ($canEditOrderDetails)
                                 <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal"
                                     data-bs-target="#editOrderDetailsModal">
                                     <i class="fas fa-pencil-alt"></i> تعديل
@@ -923,7 +923,7 @@
                                 </div>
                                 <span>الدفتر من الداخل</span>
                             </div>
-                            @if ($isAdmin || $isDesigner)
+                            @if ($canEditOrderDetails)
                                 <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal"
                                     data-bs-target="#editInternalBookModal">
                                     <i class="fas fa-pencil-alt"></i> تعديل
@@ -958,7 +958,7 @@
                                                 @if ($src)
                                                     <div class="carousel-item {{ $index === 0 ? 'active' : '' }}">
                                                         <div class="image-wrapper-relative mx-auto">
-                                                            @if ($isAdmin || $isDesigner)
+                                                            @if ($canEditOrderDetails)
                                                                 <button type="button" class="delete-image-btn"
                                                                     onclick="deleteOrderImage('additional_image_id', {{ $img->id }})"
                                                                     title="حذف الصورة">
@@ -1021,7 +1021,7 @@
 
                                     @if ($decorationImage)
                                         <div class="image-wrapper-relative mx-auto" style="max-width: 550px; width: fit-content; display: block;">
-                                            @if ($isAdmin || $isDesigner)
+                                            @if ($canEditOrderDetails)
                                                 <button type="button" class="delete-image-btn"
                                                     onclick="deleteOrderImage('book_decorations_id')" title="حذف الصورة">
                                                     <i class="fas fa-trash-alt"></i>
@@ -1110,7 +1110,7 @@
                                     </div>
                                 </div>
 
-                                @if ($canAddNote)
+                                @if ($canEditOrderDetails)
                                     <form id="notebookUpdateForm" class="js-notebook-followup-form" {{-- 🔴 غيرنا اسم الراوت
                                         ليتطابق مع الكونترولر --}}
                                         action="{{ route('orders.updateNotebookFollowup', $order->id) }}" method="POST">
@@ -1141,7 +1141,7 @@
                                 </div>
                                 <span>تجليد الدفتر</span>
                             </div>
-                            @if ($canEditBinding)
+                            @if ($canEditOrderDetails)
                                 <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal"
                                     data-bs-target="#editBindingModal">
                                     <i class="fas fa-pencil-alt"></i> تعديل
@@ -1478,9 +1478,6 @@
                                         $missingBindingFiles[] = "الصور الداخلية ({$designerInternalCount}/{$userInternalCount})";
                                     }
                                     $isBindingReady = empty($missingBindingFiles);
-
-                                    $isSupervisorAssigned = $authUser && method_exists($authUser, 'isSupervisor') && $authUser->isSupervisor() && (int) $order->designer_id === (int) $authUser->id;
-                                    $canManageBindingFiles = $canManageBindingFiles ?? ($isAdmin || $isDesigner || $isSupervisorAssigned);
                                 @endphp
 
                                 <div class="final-files-section"> {{-- العنوان --}}
@@ -1648,7 +1645,7 @@
                                                                         title="تحميل">
                                                                         <i class="fas fa-cloud-download-alt"></i> تحميل
                                                                     </a>
-                                                                    @if ($canManageBindingFiles)
+                                                                    @if ($canEditOrderDetails)
                                                                         <button type="button" class="final-file-dl-btn"
                                                                             style="border:none; cursor:pointer;"
                                                                             onclick="event.stopPropagation(); document.getElementById('{{ $card['fileInputId'] }}').click();"
@@ -1676,7 +1673,7 @@
                                                                     <a href="{{ $cardFileUrl }}" download="{{ $cardFileName }}" class="btn btn-sm btn-outline-primary">
                                                                         <i class="fas fa-download me-1"></i> تحميل
                                                                     </a>
-                                                                    @if ($canManageBindingFiles)
+                                                                    @if ($canEditOrderDetails)
                                                                         <button type="button" class="btn btn-sm btn-outline-danger"
                                                                             onclick="deleteOrderImage('{{ $card['fieldName'] }}')"
                                                                             title="حذف">
@@ -1695,7 +1692,7 @@
                                                 </div>
 
                                                 {{-- Zone 4: Unified Footer Actions --}}
-                                                @if ($card['file'] || $canManageBindingFiles)
+                                                @if ($card['file'] || $canEditOrderDetails)
                                                     <div class="final-file-card-actions">
                                                         @if ($card['file'])
                                                             <button type="button" class="btn btn-sm final-file-preview-btn"
@@ -1703,7 +1700,7 @@
                                                                 <i class="fas fa-eye"></i> معاينة
                                                             </button>
                                                         @endif
-                                                        @if ($canManageBindingFiles)
+                                                        @if ($canEditOrderDetails)
                                                             <button type="button" class="btn btn-sm btn-outline-primary"
                                                                 onclick="document.getElementById('{{ $card['fileInputId'] }}').click();">
                                                                 <i class="fas fa-file-upload"></i> رفع ملف
@@ -1806,7 +1803,7 @@
                                                                     title="تحميل">
                                                                     <i class="fas fa-cloud-download-alt"></i> تحميل
                                                                 </a>
-                                                                @if ($canManageBindingFiles)
+                                                                @if ($canEditOrderDetails)
                                                                     <button type="button" class="final-file-dl-btn"
                                                                         style="border:none; cursor:pointer;"
                                                                         onclick="event.stopPropagation(); document.getElementById('direct_upload_internal_file').click();"
@@ -1834,7 +1831,7 @@
                                                                 <a href="{{ $singleUrl }}" download="{{ $singleName }}" class="btn btn-sm btn-outline-primary">
                                                                     <i class="fas fa-download me-1"></i> تحميل
                                                                 </a>
-                                                                @if ($canManageBindingFiles)
+                                                                @if ($canEditOrderDetails)
                                                                     <button type="button" class="btn btn-sm btn-outline-danger"
                                                                         onclick="deleteOrderImage('designer_internal_files', null, '{{ $singleInternal }}')"
                                                                         title="حذف">
@@ -1891,7 +1888,7 @@
                                                                         title="تحميل {{ $fileName }}">
                                                                         <i class="fas fa-download"></i>
                                                                     </a>
-                                                                    @if ($canManageBindingFiles)
+                                                                    @if ($canEditOrderDetails)
                                                                         <button type="button" class="final-file-thumb-btn final-file-thumb-btn--danger"
                                                                             onclick="event.stopPropagation(); deleteOrderImage('designer_internal_files', null, '{{ $internalFile }}');"
                                                                             title="حذف الملف">
@@ -1915,7 +1912,7 @@
                                             </div>
 
                                             {{-- Zone 4: Unified Footer Actions --}}
-                                            @if ($internalFilesCount > 0 || $canManageBindingFiles)
+                                            @if ($internalFilesCount > 0 || $canEditOrderDetails)
                                                 <div class="final-file-card-actions">
                                                     @if ($internalFilesCount > 0)
                                                         <button type="button" class="btn btn-sm final-file-preview-btn"
@@ -1923,7 +1920,7 @@
                                                             <i class="fas fa-eye"></i> معاينة @if ($internalFilesCount > 1) ({{ $internalFilesCount }}) @endif
                                                         </button>
                                                     @endif
-                                                    @if ($canManageBindingFiles)
+                                                    @if ($canEditOrderDetails)
                                                         <button type="button" class="btn btn-sm btn-outline-primary"
                                                             onclick="document.getElementById('direct_upload_internal_file').click();">
                                                             <i class="fas fa-file-upload"></i> رفع ملف
@@ -2015,13 +2012,13 @@
                                         </div>
                                     </div>
 
-                                    @if ($canAddNote)
+                                    @if ($canEditOrderDetails)
                                         <textarea name="binding_followup_note" class="form-control mt-2 auto-dir" dir="auto" rows="2"
                                             placeholder="اكتب ملاحظة جديدة على التجليد هنا..."></textarea>
                                     @endif
                                 </div>
 
-                                @if ($canEditBinding)
+                                @if ($canEditOrderDetails)
                                     <div class="mt-3 text-end">
                                         <button type="submit" class="btn btn-primary btn-sm">
                                             <i class="fas fa-save me-1"></i> حفظ تعديلات التجليد
@@ -2105,7 +2102,7 @@
                                 </div>
                                 <span>معلومات التوصيل</span>
                             </div>
-                            @if ($isAdmin || $isDesigner)
+                            @if ($canEditOrderDetails)
                                 <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal"
                                     data-bs-target="#editDeliveryModal">
                                     <i class="fas fa-pencil-alt"></i> تعديل
@@ -2195,7 +2192,7 @@
                                     </div>
                                 </div>
 
-                                @if ($canEditDeliveryFollowup)
+                                @if ($canEditOrderDetails)
                                     <form action="{{ route('orders.updateDeliveryFollowup', $order->id) }}"
                                         method="POST" class="mt-2 js-delivery-followup-form">
                                         @csrf
@@ -2229,7 +2226,7 @@
                                 </div>
                                 <span>معلومات الخريج</span>
                             </div>
-                            @if ($isAdmin || $isDesigner)
+                            @if ($canEditOrderDetails)
                                 <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal"
                                     data-bs-target="#editGraduateInfoModal">
                                     <i class="fas fa-pencil-alt"></i> تعديل
@@ -2443,7 +2440,7 @@
                                     </div>
                                 </div>
 
-                                @if ($canEditDesignFollowup)
+                                @if ($canEditOrderDetails)
                                     <form action="{{ route('orders.updateDesignFollowup', $order->id) }}" method="POST"
                                         class="mt-2 js-design-followup-form">
                                         @csrf
@@ -2478,7 +2475,7 @@
 
                                     <div class="graduate-compact-frame mb-3">
                                         <div class="image-wrapper-relative mx-auto">
-                                            @if ($isAdmin || $isDesigner)
+                                            @if ($canEditOrderDetails)
                                                 <button type="button"
                                                     class="btn btn-sm btn-light position-absolute shadow-sm"
                                                     style="top: 10px; right: 10px; border-radius: 50%; width: 35px; height: 35px; padding: 0; z-index: 10;"
@@ -2495,7 +2492,7 @@
                                     </div>
                                 @else
                                     <p class="text-muted mb-0">لا يوجد تصميم محدّد لهذا الطلب.</p>
-                                    @if ($isAdmin || $isDesigner)
+                                    @if ($canEditOrderDetails)
                                         <div class="mt-2">
                                             <button type="button" class="btn btn-sm btn-outline-primary"
                                                 onclick="document.getElementById('direct_upload_book_design').click();">
@@ -2533,7 +2530,7 @@
                                             @foreach ($customDesignImages as $index => $img)
                                                 <div class="carousel-item {{ $index === 0 ? 'active' : '' }}">
                                                     <div class="image-wrapper-relative mx-auto">
-                                                        @if ($isAdmin || $isDesigner)
+                                                        @if ($canEditOrderDetails)
                                                             <button type="button" class="delete-image-btn"
                                                                 onclick="deleteOrderImage('custom_design_image_id', {{ $img->id }})"
                                                                 title="حذف الصورة">
@@ -2577,7 +2574,7 @@
                                             تحميل الصورة الحالية
                                         </button>
 
-                                        @if ($isAdmin || $isDesigner)
+                                        @if ($canEditOrderDetails)
                                             <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-3"
                                                 onclick="document.getElementById('direct_upload_custom_design').click();">
                                                 <i class="fas fa-file-upload me-1"></i> رفع ملف
@@ -2586,7 +2583,7 @@
                                     </div>
                                 @else
                                     <p class="text-muted">لا يوجد تصميم آخر.</p>
-                                    @if ($isAdmin || $isDesigner)
+                                    @if ($canEditOrderDetails)
                                         <div class="mt-2">
                                             <button type="button" class="btn btn-sm btn-outline-primary"
                                                 onclick="document.getElementById('direct_upload_custom_design').click();">
@@ -2614,7 +2611,7 @@
                                 @if ($frontSrc)
                                     <div class="graduate-compact-frame mb-3">
                                         <div class="image-wrapper-relative mx-auto">
-                                            @if ($isAdmin || $isDesigner)
+                                            @if ($canEditOrderDetails)
                                                 <button type="button" class="delete-image-btn"
                                                     onclick="deleteOrderImage('front_image_id')" title="حذف الصورة">
                                                     <i class="fas fa-trash-alt"></i>
@@ -2659,7 +2656,7 @@
                                                 @if ($backSrc)
                                                     <div class="carousel-item {{ $index === 0 ? 'active' : '' }}">
                                                         <div class="image-wrapper-relative mx-auto">
-                                                            @if ($isAdmin || $isDesigner)
+                                                            @if ($canEditOrderDetails)
                                                                 <button type="button" class="delete-image-btn"
                                                                     onclick="deleteOrderImage('back_image_ids', {{ $backImage->id }})"
                                                                     title="حذف الصورة">
@@ -2845,7 +2842,7 @@
         })();
     </script>
 
-    @if ($isAdmin || $isDesigner)
+    @if ($canEditOrderDetails)
         {{-- Modal 1: تفاصيل الطلب --}}
         <div class="modal fade" id="editOrderDetailsModal" tabindex="-1" aria-hidden="true"
             style="direction: rtl; text-align: right;">

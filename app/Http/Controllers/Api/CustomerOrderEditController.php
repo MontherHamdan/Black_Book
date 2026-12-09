@@ -84,6 +84,9 @@ class CustomerOrderEditController extends Controller
             if ($key === 'designs') {
                 $query->where(fn ($query) => $query->where('is_uploaded_by_user', false)->orWhere('id', $order->book_design_id));
             }
+            if (in_array($key, ['decorations', 'quotes'], true)) {
+                $query->inDisplayOrder();
+            }
             $options[$key] = $query->get()->map(fn ($item) => array_merge($item->only([
                 'id', 'book_type_id', 'university_id', 'diploma_id', 'governorate_id', 'city_id', 'pages',
                 'question_enabled', 'question_text', 'question_required', 'is_image_required', 'color_code',

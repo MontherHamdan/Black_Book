@@ -3,6 +3,7 @@
 namespace App\Traits;
 
 use App\Models\Order;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -11,12 +12,16 @@ trait LogesTechsIntegration
     /**
      * Send the order to the delivery company LogesTechs
      */
-    public function dispatchOrderToLogesTechs(Order $order)
+    public function dispatchOrderToLogesTechs(Order $order, ?Collection $groupOrders = null, ?string $invoiceNumber = null)
     {
         app(\App\Services\GroupPricing::class)->assertDispatchable($order);
         if ($order->isCanceled()) {
             return ['success' => false, 'message' => 'لا يمكن ترحيل طلب ملغى إلى شركة التوصيل.'];
         }
+        if ($order->isGroupOrder() && $groupOrders === null) {
+            return ['success' => false, 'message' => 'راجع الدفعة وأكّد إرسالها من صفحة إدارة التوصيل.'];
+        }
+        $invoiceNumber ??= 'ORD-'.$order->id;
 
         $url = 'https://apisv2.logestechs.com/api/ship/request/by-email';
 
@@ -57,8 +62,7 @@ trait LogesTechsIntegration
             ?: (trim((string) $order->bookType?->name_en) ?: 'دفتر تخرج');
 
         // إذا الطلب تابع لمجموعة، نجمع السعر والكمية لكل المجموعة
-        if ($order->isGroupOrder()) {
-            $groupOrders = $order->shipmentGroup()->get();
+        if ($groupOrders !== null) {
             $quantity = $groupOrders->count();
 
             $cod = 0; // نصفر العداد ونجمع أسعار كل زملائه
@@ -89,10 +93,11 @@ trait LogesTechsIntegration
             'pkg' => [
                 'cod' => round($cod, 2),
                 'notes' => '',
-                'invoiceNumber' => 'ORD-'.$order->id,
+                'invoiceNumber' => $invoiceNumber,
                 'senderName' => 'BlackBook',
                 'businessSenderName' => 'BlackBook',
-                'senderPhone' => '0790000000',
+                'senderPhone' => config('services.logestechs.sender_phone'),
+                'senderPhone2' => config('services.logestechs.sender_phone_secondary'),
                 'receiverName' => $order->username_ar,
                 'receiverPhone' => $order->delivery_number_one,
                 'receiverPhone2' => $order->delivery_number_two ?? '',
@@ -107,12 +112,7 @@ trait LogesTechsIntegration
                 'cityId' => optional($city)->logestechs_id,
                 'villageId' => optional($area)->logestechs_id,
             ],
-            'originAddress' => [ // warehouse address from .env
-                'addressLine1' => env('LOGESTECHS_ORIGIN_ADDRESS', 'عمان'),
-                'regionId' => env('LOGESTECHS_ORIGIN_REGION_ID', 33),
-                'cityId' => env('LOGESTECHS_ORIGIN_CITY_ID', 395),
-                'villageId' => env('LOGESTECHS_ORIGIN_VILLAGE_ID', 3353),
-            ],
+            'originAddress' => config('services.logestechs.origin_address'),
         ];
 
         try {
@@ -125,14 +125,7 @@ trait LogesTechsIntegration
 
             // 4. Handle the response
             if ($response->successful()) {
-                $data = $response->json();
-
-                // Save the ID and barcode returned from the delivery company
-                $order->update([
-                    'logestechs_order_id' => $data['id'] ?? null,
-                ]);
-
-                return ['success' => true, 'data' => $data];
+                return ['success' => true, 'data' => $response->json()];
             }
 
             // In case the request failed (wrong data or from their side)
@@ -145,7 +138,7 @@ trait LogesTechsIntegration
                     'company-id' => $companyId,
                     'Accept' => 'application/json',
                 ])->get("https://apisv2.logestechs.com/api/guests/{$companyId}/packages", [
-                    'reference_number' => 'ORD-'.$order->id,
+                    'reference_number' => $invoiceNumber,
                     'email' => $email,
                     'password' => $password,
                 ]);
@@ -155,8 +148,6 @@ trait LogesTechsIntegration
                     $existingId = $packages['data'][0]['id'] ?? ($packages[0]['id'] ?? null);
 
                     if ($existingId) {
-                        $order->update(['logestechs_order_id' => $existingId]);
-
                         return ['success' => true, 'data' => ['id' => $existingId]];
                     }
                 }
@@ -164,8 +155,6 @@ trait LogesTechsIntegration
                 // الـ search API مش شغال أو الـ endpoint مختلف — نعيد الـ ID من الـ error body لو موجود
                 $existingId = $errorData['id'] ?? $errorData['package_id'] ?? null;
                 if ($existingId) {
-                    $order->update(['logestechs_order_id' => $existingId]);
-
                     return ['success' => true, 'data' => ['id' => $existingId]];
                 }
             }

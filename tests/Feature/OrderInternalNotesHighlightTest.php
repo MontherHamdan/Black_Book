@@ -152,6 +152,53 @@ class OrderInternalNotesHighlightTest extends TestCase
         $this->assertTrue($rows[$withFollowup->id]['has_internal_notes']);
     }
 
+    public function test_duplicate_primary_phone_is_highlighted_across_pages_and_filters(): void
+    {
+        $this->createOrdersListCatalog();
+        $first = Order::create([
+            'username_ar' => 'خالد',
+            'user_phone_number' => '0794444444',
+            'status' => Order::STATUS_NEW_ORDER,
+        ]);
+        $second = Order::create([
+            'username_ar' => 'ليان',
+            'user_phone_number' => '0794444444',
+            'status' => Order::STATUS_RECEIVED,
+        ]);
+        $admin = (new User)->forceFill(['id' => 1, 'name' => 'Admin', 'role' => User::ROLE_ADMIN]);
+        $this->actingAs($admin);
+
+        $this->getJson(route('orders.fetch', ['length' => 1, 'start' => 0]))->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $second->id)
+            ->assertJsonPath('data.0.is_duplicate', true);
+        $this->getJson(route('orders.fetch', ['length' => 1, 'start' => 1]))->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $first->id)
+            ->assertJsonPath('data.0.is_duplicate', true);
+        $this->getJson(route('orders.fetch', ['status' => Order::STATUS_NEW_ORDER]))->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $first->id)
+            ->assertJsonPath('data.0.is_duplicate', true);
+    }
+
+    public function test_duplicate_names_secondary_phones_and_empty_primary_phones_are_not_highlighted(): void
+    {
+        $this->createOrdersListCatalog();
+        foreach (['0794444444', '0795555555', '', '', null, null] as $primaryPhone) {
+            Order::create([
+                'username_ar' => 'خالد',
+                'user_phone_number' => $primaryPhone,
+                'delivery_number_two' => '0789999999',
+            ]);
+        }
+        $admin = (new User)->forceFill(['id' => 1, 'name' => 'Admin', 'role' => User::ROLE_ADMIN]);
+        $rows = $this->actingAs($admin)->getJson(route('orders.fetch'))->assertOk()
+            ->assertJsonCount(6, 'data')->json('data');
+
+        $this->assertSame([false, false, false, false, false, false], array_column($rows, 'is_duplicate'));
+    }
+
     public function test_dashboard_status_link_selects_the_filter_and_lists_matching_orders(): void
     {
         $this->createOrdersListCatalog();

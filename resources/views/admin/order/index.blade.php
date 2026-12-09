@@ -1075,7 +1075,7 @@
                         $(row).addClass('order-has-notes');
                     }
 
-                    // 🔴 تلوين السطر بالأحمر إذا كان الاسم أو الرقم مكرر
+                    // 🔴 تلوين السطر بالأحمر إذا كان رقم التواصل الأساسي مكررًا
                     if (data.is_duplicate) {
                         $(row).addClass('order-duplicate');
                     }

@@ -563,21 +563,13 @@ class OrderWebController extends Controller
             ->pluck('user_phone_number')
             ->toArray();
 
-        $duplicateNames = Order::select('username_ar')
-            ->whereNotNull('username_ar')
-            ->where('username_ar', '!=', '')
-            ->groupBy('username_ar')
-            ->havingRaw('COUNT(*) > 1')
-            ->pluck('username_ar')
-            ->toArray();
-
         // ⬇ ترتيب + Pagination
         $orders = $query
             ->orderBy($sortColumn, $sortDirection)
             ->paginate($perPage, ['*'], 'page', $page);
 
         $discountsByOrder = $this->discountDetails->forOrders($orders->getCollection());
-        $formattedOrders = $orders->getCollection()->map(function ($order) use ($duplicatePhones, $duplicateNames, $discountsByOrder) {
+        $formattedOrders = $orders->getCollection()->map(function ($order) use ($duplicatePhones, $discountsByOrder) {
             // ⏱️ معالجة التاريخ بأمان
             try {
                 $createdAt = $order->created_at
@@ -643,7 +635,7 @@ class OrderWebController extends Controller
 
                 'has_notes' => $order->hasInternalNotes(),
                 'has_internal_notes' => $order->hasInternalNotes(),
-                'is_duplicate' => in_array($order->user_phone_number, $duplicatePhones) || in_array($order->username_ar, $duplicateNames),
+                'is_duplicate' => in_array($order->user_phone_number, $duplicatePhones, true),
                 'is_with_additives' => (bool) $order->is_with_additives,
 
                 'designer' => $order->designer ? [

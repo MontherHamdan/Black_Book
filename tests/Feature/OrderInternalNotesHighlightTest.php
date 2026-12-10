@@ -388,6 +388,90 @@ class OrderInternalNotesHighlightTest extends TestCase
         $this->assertSame(2, $order->fresh()->designer_id);
     }
 
+    public function test_admin_and_supervisor_can_edit_or_clear_only_the_decoration_note(): void
+    {
+        $order = $this->signInSupervisorWithOrderAssignedToAnotherDesigner();
+        $this->createOrderDetailsCatalog();
+        $order->update(['decoration_note' => 'ملاحظة الزخرفة الأصلية', 'notebook_followup_note' => 'متابعة الدفتر']);
+        $route = route('orders.updateDecorationNote', $order);
+        $this->get(route('orders.show', $order))->assertOk()
+            ->assertSee('data-order-note-editor', false)
+            ->assertSee('name="decoration_note"', false)
+            ->assertSee('ملاحظة الزخرفة الأصلية')
+            ->assertSee($route);
+        $initialVersion = hash('sha256', $order->decoration_note);
+        $payload = ['decoration_note' => 'ملاحظة الزخرفة الأصلية مع إضافة', 'version' => $initialVersion];
+
+        $this->actingAs(User::findOrFail(2))->patchJson($route, $payload)->assertForbidden();
+        $this->actingAs(User::findOrFail(1))->patchJson($route, $payload)->assertOk()
+            ->assertJsonPath('decoration_note', $payload['decoration_note']);
+        $this->assertSame($payload['decoration_note'], $order->fresh()->decoration_note);
+
+        $admin = (new User)->forceFill(['id' => 3, 'name' => 'Admin', 'role' => User::ROLE_ADMIN]);
+        $this->actingAs($admin)->patchJson($route, ['decoration_note' => null, 'version' => $initialVersion])
+            ->assertConflict();
+        $this->patchJson($route, ['decoration_note' => '', 'version' => hash('sha256', $payload['decoration_note'])])
+            ->assertOk()->assertJsonPath('decoration_note', null);
+        $this->assertNull($order->fresh()->decoration_note);
+        $this->assertSame('متابعة الدفتر', $order->fresh()->notebook_followup_note);
+    }
+
+    public function test_managers_can_save_each_saved_note_in_its_existing_section(): void
+    {
+        $order = $this->signInSupervisorWithOrderAssignedToAnotherDesigner();
+        $this->createOrderDetailsCatalog();
+        $fields = ['note', 'design_followup_note', 'notebook_followup_note', 'binding_followup_note', 'delivery_followup_note'];
+        $order->update(array_fill_keys($fields, 'الملاحظة الأصلية'));
+        $this->get(route('orders.show', $order))->assertOk()->assertSee('order-note-editor.js');
+        $initialVersion = hash('sha256', 'الملاحظة الأصلية');
+
+        foreach ($fields as $field) {
+            $route = route('orders.updateOrderNote', [$order, $field]);
+            $payload = [$field => 'الملاحظة المعدلة', 'version' => $initialVersion];
+            $this->actingAs(User::findOrFail(2))->patchJson($route, $payload)->assertForbidden();
+            $this->actingAs(User::findOrFail(1))->patchJson($route, $payload)->assertOk()
+                ->assertJsonPath($field, $payload[$field]);
+            $this->assertSame($payload[$field], $order->fresh()->{$field});
+        }
+
+        $route = route('orders.updateOrderNote', [$order, 'notebook_followup_note']);
+        $this->actingAs(User::findOrFail(2))->putJson(route('orders.updateNotebookFollowup', $order), [
+            'notebook_followup_note' => 'ملاحظة جديدة من المصمم',
+        ])->assertOk();
+        $newNote = $order->fresh()->notebook_followup_note;
+        $this->assertStringStartsWith('الملاحظة المعدلة', $newNote);
+        $this->assertStringEndsWith('ملاحظة جديدة من المصمم', $newNote);
+        $this->actingAs(User::findOrFail(1))->patchJson($route, [
+            'notebook_followup_note' => null, 'version' => hash('sha256', 'الملاحظة المعدلة'),
+        ])->assertConflict();
+        $this->patchJson($route, ['notebook_followup_note' => '', 'version' => hash('sha256', $newNote)])
+            ->assertOk()->assertJsonPath('notebook_followup_note', null);
+        $this->assertNull($order->fresh()->notebook_followup_note);
+        $this->assertSame('الملاحظة المعدلة', $order->fresh()->binding_followup_note);
+    }
+
+    public function test_internal_comment_inline_editor_is_scoped_and_can_clear_the_text(): void
+    {
+        $order = $this->signInSupervisorWithOrderAssignedToAnotherDesigner();
+        $this->createOrdersListCatalog();
+        $comment = $order->notes()->create(['user_id' => 2, 'content' => 'تعليق داخلي']);
+        $route = route('orders.updateOrderComment', [$order, $comment]);
+        $payload = ['content' => 'تعليق داخلي معدل', 'version' => hash('sha256', $comment->content)];
+
+        $this->get(route('orders.index'))->assertOk()->assertSee('id="orderCommentEditor"', false);
+        $this->getJson(route('orders.getNotes', $order))->assertOk()->assertJsonPath('notes.0.edit_url', $route);
+        $this->actingAs(User::findOrFail(2))->patchJson($route, $payload)->assertForbidden();
+        $this->actingAs(User::findOrFail(1))->patchJson($route, $payload)->assertOk();
+        $other = Order::create(['status' => Order::STATUS_NEW_ORDER]);
+        $clear = ['content' => '', 'version' => hash('sha256', $payload['content'])];
+        $this->patchJson(route('orders.updateOrderComment', [$other, $comment]), $clear)->assertNotFound();
+        $this->patchJson($route, $clear)->assertOk()->assertJsonPath('content', '');
+        $this->assertSame(2, $comment->fresh()->user_id);
+        $this->assertFalse($order->fresh()->hasInternalNotes());
+        $row = collect($this->getJson(route('orders.fetch'))->assertOk()->json('data'))->firstWhere('id', $order->id);
+        $this->assertFalse($row['has_internal_notes']);
+    }
+
     private function signInSupervisorWithOrderAssignedToAnotherDesigner(): Order
     {
         DB::table('users')->insert([

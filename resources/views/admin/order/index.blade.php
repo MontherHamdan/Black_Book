@@ -386,6 +386,8 @@
         }
 
         .chat-content {
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
             color: #334155;
             font-size: 0.95rem;
             line-height: 1.5;
@@ -490,6 +492,19 @@
 
     {{-- Add Notes Modal --}}
     {{-- Add Notes Modal --}}
+    @if(auth()->user()->canManageOrders())
+        <template id="orderCommentEditor">
+            @include('admin.order.partials.inline-note', [
+                'action' => '',
+                'field' => 'content',
+                'label' => 'تعليق الطلب',
+                'value' => '',
+                'version' => '',
+                'limit' => 1000,
+            ])
+        </template>
+        <script src="{{ asset('assets/js/order-note-editor.js') }}" defer></script>
+    @endif
     <div class="modal fade premium-modal" id="addNoteModal" tabindex="-1" aria-labelledby="addNoteModalLabel"
         aria-hidden="true">
         <div class="modal-dialog modal-lg modal-dialog-centered">
@@ -776,6 +791,27 @@
                 Canceled: 'status-soft-maroon',
             };
 
+            function renderOrderComment(note) {
+                const author = $('<span>', { class: 'chat-author' })
+                    .append('<i class="fas fa-user-circle me-1"></i>', document.createTextNode(note.user_name ?? ''));
+                const time = $('<span>', { class: 'chat-time' })
+                    .append('<i class="far fa-clock me-1"></i>', document.createTextNode(note.created_at));
+                const header = $('<div>', { class: 'chat-header' }).append(author, time);
+                const item = $('<li>', { class: 'chat-message' }).append(header);
+                const template = document.getElementById('orderCommentEditor');
+                if (template && note.edit_url) {
+                    const form = template.content.firstElementChild.cloneNode(true);
+                    form.action = note.edit_url;
+                    form.elements.namedItem('version').value = note.version;
+                    form.elements.namedItem('content').value = note.content;
+                    item.append(form);
+                } else {
+                    item.append($('<p>', { class: 'chat-content', text: note.content }));
+                }
+
+                return item;
+            }
+
             function loadNotes(orderId) {
                 $('#notesList').html('<li class="list-group-item text-muted">Loading...</li>');
 
@@ -794,19 +830,7 @@
                             return;
                         }
 
-                        notes.forEach(function(note) {
-                            const itemHtml =
-                                `
-                                                                                                                                                                                                                                                                                                                    <li class="chat-message">
-                                                                                                                                                                                                                                                                                                                        <div class="chat-header">
-                                                                                                                                                                                                                                                                                                                            <span class="chat-author"><i class="fas fa-user-circle me-1"></i>${note.user_name}</span>
-                                                                                                                                                                                                                                                                                                                            <span class="chat-time"><i class="far fa-clock me-1"></i>${note.created_at}</span>
-                                                                                                                                                                                                                                                                                                                        </div>
-                                                                                                                                                                                                                                                                                                                        <p class="chat-content">${note.content}</p>
-                                                                                                                                                                                                                                                                                                                    </li>
-                                                                                                                                                                                                                                                                                                                `;
-                            $list.append(itemHtml);
-                        });
+                        notes.forEach(note => $list.append(renderOrderComment(note)));
                     },
                     error: function() {
                         $('#notesList').html(
@@ -1392,6 +1416,10 @@
                 });
             });
 
+            $('#notesList').on('order-note-saved', function() {
+                table.ajax.reload(null, false);
+            });
+
             // فتح مودال النوتس
             $(document).on('click', '.btn-add-note', function(e) {
                 e.preventDefault();
@@ -1432,17 +1460,7 @@
                         if (response.success) {
                             $('#noteContent').val('');
                             const note = response.note;
-                            const newItem =
-                                `
-                                                                                                                                                                                                                                                                                                            <li class="chat-message">
-                                                                                                                                                                                                                                                                                                                <div class="chat-header">
-                                                                                                                                                                                                                                                                                                                    <span class="chat-author"><i class="fas fa-user-circle me-1"></i>${note.user_name}</span>
-                                                                                                                                                                                                                                                                                                                    <span class="chat-time"><i class="far fa-clock me-1"></i>${note.created_at}</span>
-                                                                                                                                                                                                                                                                                                                </div>
-                                                                                                                                                                                                                                                                                                                <p class="chat-content">${note.content}</p>
-                                                                                                                                                                                                                                                                                                            </li>
-                                                                                                                                                                                                                                                                                                        `;
-                            $('#notesList').prepend(newItem);
+                            $('#notesList').prepend(renderOrderComment(note));
                             // Remove empty indicator if exists
                             $('#notesList').find('.text-muted.text-center').remove();
                             table.ajax.reload(null, false);

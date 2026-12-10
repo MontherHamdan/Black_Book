@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\DiscountCode;
 use App\Models\Order;
 use App\Models\Plan;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -58,17 +59,27 @@ class GroupPricing
         // Locking reads avoid using an older MySQL repeatable-read snapshot.
         $orders = $code->orders()->notCanceled()->orderBy('id')->lockForUpdate()->get();
         $discount = Plan::groupDiscountFor($orders->count(), $code->plan);
+        $changes = $this->priceChanges($orders, $discount);
+        foreach ($changes as $id => $change) {
+            // Query update deliberately bypasses model hooks to avoid recursion.
+            Order::whereKey($id)->update(['final_price_with_discount' => $change['after'],
+                'customer_edit_version' => DB::raw('customer_edit_version + 1'), 'updated_at' => now()]);
+        }
+        if ($changes) $this->record($code, 'repriced', $orders->count(), $discount, $changes);
+    }
+
+    /** @param Collection<int, Order> $orders */
+    public function priceChanges(Collection $orders, float $discount): array
+    {
         $changes = [];
         foreach ($orders as $order) {
             if ($order->group_pricing_batch_id !== null || $order->hasEnteredShipping()) continue;
             $total = round(max(0, (float) $order->final_price - $discount), 2);
             if (abs($total - (float) $order->final_price_with_discount) < 0.001) continue;
             $changes[$order->id] = ['before' => (float) $order->final_price_with_discount, 'after' => $total];
-            // Query update deliberately bypasses model hooks to avoid recursion.
-            Order::whereKey($order->id)->update(['final_price_with_discount' => $total,
-                'customer_edit_version' => DB::raw('customer_edit_version + 1'), 'updated_at' => now()]);
         }
-        if ($changes) $this->record($code, 'repriced', $orders->count(), $discount, $changes);
+
+        return $changes;
     }
 
     public function close(DiscountCode $code, ?string $revision = null): void

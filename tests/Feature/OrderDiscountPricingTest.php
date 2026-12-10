@@ -383,6 +383,22 @@ class OrderDiscountPricingTest extends TestCase
     }
 
     #[DataProvider('dispatchRoutes')]
+    public function test_dispatch_collects_the_recalculated_price_after_a_coupon_change(string $route): void
+    {
+        $this->admin();
+        $order = $this->shipmentOrder($this->ordinaryCode());
+        $percent = DiscountCode::create(['discount_code' => 'PERCENT', 'is_group' => false, 'discount_type' => 'percentage', 'discount_value' => 10]);
+        $this->putJson(route('orders.updateCoreData', $order), ['discount_code_id' => $percent->id])->assertOk();
+        $this->assertEquals(27, $order->fresh()->final_price_with_discount);
+
+        $this->dispatch($route, [$order->id])->assertOk();
+        Http::assertSent(fn ($request) => (float) $request['pkg']['cod'] === 27.0);
+        $this->assertSame('1234', $order->fresh()->logestechs_order_id);
+        $this->putJson(route('orders.updateCoreData', $order), ['discount_code_id' => null])
+            ->assertUnprocessable()->assertJsonValidationErrors('discount_code_id');
+    }
+
+    #[DataProvider('dispatchRoutes')]
     public function test_shipment_sends_blackbook_empty_notes_and_the_product_name(string $route): void
     {
         Schema::table('orders', fn (Blueprint $table) => $table->text('note')->nullable());

@@ -341,7 +341,7 @@ class Order extends Model
         $hasNotesTableEntry = $notesRelationExists
             ?? (array_key_exists('notes_exists', $this->attributes)
                 ? (bool) $this->attributes['notes_exists']
-                : $this->notes()->exists());
+                : $this->notes()->where('content', '<>', '')->exists());
 
         if ($hasNotesTableEntry) {
             return true;

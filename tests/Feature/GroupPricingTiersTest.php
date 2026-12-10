@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Validation\ValidationException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\CustomDesignTestSchema;
 use Tests\TestCase;
 
@@ -32,6 +33,7 @@ class GroupPricingTiersTest extends TestCase
         Schema::create('notes', function (Blueprint $table) {
             $table->id();
             $table->unsignedBigInteger('order_id');
+            $table->text('content');
         });
         (require database_path('migrations/2026_02_19_205151_create_plans_table.php'))->up();
         Schema::create('discount_codes', function (Blueprint $table) {
@@ -385,6 +387,151 @@ class GroupPricingTiersTest extends TestCase
         app(GroupPricing::class)->assertDispatchable($order->refresh());
         $order->refresh()->update(['status' => 'out_for_delivery']);
         $this->assertSame('out_for_delivery', $order->fresh()->status);
+    }
+
+    public static function discountChanges(): array
+    {
+        return [
+            'add individual' => [null, 'percent', 30, 27, false, false],
+            'add group' => [null, 'groupB', 30, 27, false, true],
+            'individual to group' => ['percent', 'groupB', 27, 27, false, true],
+            'remove individual' => ['percent', null, 27, 30, false, false],
+            'replace individual' => ['percent', 'fixed', 27, 25, false, false],
+            'group to individual' => ['groupA', 'percent', 28, 27, true, false],
+            'remove group' => ['groupA', null, 28, 30, true, false],
+            'move between groups' => ['groupA', 'groupB', 28, 27, true, true],
+        ];
+    }
+
+    #[DataProvider('discountChanges')]
+    public function test_admin_can_change_a_discount_with_automatic_pricing_and_group_confirmation(
+        ?string $source, ?string $target, int $before, int $after, bool $leavesGroup, bool $joinsGroup,
+    ): void {
+        $this->actAsAdmin();
+        $codes = [
+            'percent' => DiscountCode::create(['discount_code' => 'PERCENT', 'is_group' => false, 'discount_type' => 'percentage', 'discount_value' => 10]),
+            'fixed' => DiscountCode::create(['discount_code' => 'FIXED', 'is_group' => false, 'discount_type' => 'byJd', 'discount_value' => 5]),
+            'groupA' => $this->code('GROUP-A'),
+            'groupB' => $this->code('GROUP-B'),
+        ];
+        for ($i = 0; $i < ($leavesGroup ? 4 : 5); $i++) {
+            $this->order($codes['groupA'], ['final_price' => 30]);
+        }
+        for ($i = 0; $i < 10; $i++) {
+            $this->order($codes['groupB'], ['final_price' => 30]);
+        }
+        $sourceId = $source === null ? null : $codes[$source]->id;
+        $targetId = $target === null ? null : $codes[$target]->id;
+        $order = Order::create([
+            'status' => Order::STATUS_NEW_ORDER,
+            'discount_code_id' => $sourceId,
+            'final_price' => 30,
+            'final_price_with_discount' => $before,
+            'delivery_target' => 'home',
+            'delivery_number_one' => '0791234567',
+        ]);
+        $version = $order->customer_edit_version;
+        $payload = ['original_discount_code_id' => $sourceId, 'discount_code_id' => $targetId];
+        $preview = $this->postJson(route('orders.previewDiscountChange', $order), $payload)->assertOk()
+            ->assertJsonPath('price_before', $before)->assertJsonPath('price_after', $after)
+            ->assertJsonCount((int) $leavesGroup + (int) $joinsGroup, 'groups');
+        $confirmation = $preview->json('confirmation');
+        $this->assertSame($sourceId, $order->fresh()->discount_code_id);
+        $this->assertEquals([28], $this->prices($codes['groupA']));
+        $this->assertEquals([28], $this->prices($codes['groupB']));
+
+        if ($leavesGroup || $joinsGroup) {
+            $this->putJson(route('orders.updateCoreData', $order), $payload)
+                ->assertUnprocessable()->assertJsonValidationErrors('discount_confirmation');
+            $preview->assertJsonPath('order_delivery', '0791234567');
+            $this->assertNotNull($confirmation);
+        } else {
+            $this->assertNull($confirmation);
+        }
+        if ($leavesGroup) {
+            $preview->assertJsonPath('groups.0.count_before', 5)
+                ->assertJsonPath('groups.0.count_after', 4)
+                ->assertJsonPath('groups.0.other_prices_changed', 4);
+        }
+        if ($joinsGroup) {
+            $index = $leavesGroup ? 1 : 0;
+            $preview->assertJsonPath("groups.{$index}.count_before", 10)
+                ->assertJsonPath("groups.{$index}.count_after", 11)
+                ->assertJsonPath("groups.{$index}.other_prices_changed", 10);
+        }
+
+        $this->putJson(route('orders.updateCoreData', $order), $payload + [
+            'discount_confirmation' => $confirmation, 'final_price' => 1, 'final_price_with_discount' => 1,
+        ])->assertOk();
+        $order->refresh();
+        $this->assertSame($targetId, $order->discount_code_id);
+        $this->assertEquals(30, $order->final_price);
+        $this->assertEquals($after, $order->final_price_with_discount);
+        $this->assertGreaterThan((int) $version, $order->customer_edit_version);
+        $this->assertSame('0791234567', $order->delivery_number_one);
+        $this->assertSame($leavesGroup ? 4 : 5, $codes['groupA']->activeOrderCount());
+        $this->assertEquals($leavesGroup ? [30] : [28], $this->prices($codes['groupA']));
+        $this->assertSame($joinsGroup ? 11 : 10, $codes['groupB']->activeOrderCount());
+        $this->assertEquals($joinsGroup ? [27] : [28], $this->prices($codes['groupB']));
+    }
+
+    public function test_a_group_discount_change_requires_a_fresh_preview_and_preserves_approved_prices(): void
+    {
+        $this->actAsAdmin();
+        $code = $this->code();
+        $approved = $this->order($code);
+        app(GroupPricing::class)->close($code);
+        $order = Order::create(['status' => Order::STATUS_NEW_ORDER, 'final_price' => 20, 'final_price_with_discount' => 20]);
+        for ($i = 0; $i < 2; $i++) {
+            $this->order($code);
+        }
+        $payload = ['discount_code_id' => $code->id];
+        $previewRoute = route('orders.previewDiscountChange', $order);
+        $saveRoute = route('orders.updateCoreData', $order);
+        $confirmation = $this->postJson($previewRoute, $payload)->assertOk()->assertJsonPath('price_after', 20)->json('confirmation');
+        $this->order($code);
+
+        $this->putJson($saveRoute, $payload + ['discount_confirmation' => $confirmation])
+            ->assertUnprocessable()->assertJsonValidationErrors('discount_confirmation');
+        $this->assertNull($order->fresh()->discount_code_id);
+        $this->assertEquals([20], $this->prices($code));
+        $confirmation = $this->postJson($previewRoute, $payload)->assertOk()
+            ->assertJsonPath('price_after', 18)->assertJsonPath('groups.0.other_prices_changed', 3)->json('confirmation');
+        $this->putJson($saveRoute, $payload + ['discount_confirmation' => $confirmation])->assertOk();
+        $this->assertEquals(18, $order->fresh()->final_price_with_discount);
+        $this->assertEquals(20, $approved->fresh()->final_price_with_discount);
+        $this->putJson(route('orders.updateCoreData', $approved), ['discount_code_id' => null])
+            ->assertUnprocessable()->assertJsonValidationErrors('discount_code_id');
+    }
+
+    public function test_discount_changes_reject_unavailable_codes_and_shipped_orders(): void
+    {
+        $this->actAsAdmin();
+        $code = $this->code();
+        $code->update(['is_active' => false]);
+        $order = Order::create(['status' => Order::STATUS_NEW_ORDER, 'final_price' => 20]);
+        $this->postJson(route('orders.previewDiscountChange', $order), ['discount_code_id' => $code->id])
+            ->assertUnprocessable()->assertJsonValidationErrors('discount_code_id');
+
+        $individual = DiscountCode::create(['discount_code' => 'FIXED', 'is_group' => false, 'discount_type' => 'byJd', 'discount_value' => 5]);
+        $order->update(['logestechs_order_id' => '12345']);
+        $this->putJson(route('orders.updateCoreData', $order), ['discount_code_id' => $individual->id])
+            ->assertUnprocessable()->assertJsonValidationErrors('discount_code_id');
+        $this->assertNull($order->fresh()->discount_code_id);
+    }
+
+    public function test_a_flat_group_discount_is_used_when_no_plans_have_ranges(): void
+    {
+        $this->actAsAdmin();
+        Plan::query()->update(['min_orders' => null, 'max_orders' => null]);
+        $code = $this->code('FLAT', $this->large);
+        $order = Order::create(['status' => Order::STATUS_NEW_ORDER, 'final_price' => 20, 'final_price_with_discount' => 20]);
+        $payload = ['discount_code_id' => $code->id];
+        $preview = $this->postJson(route('orders.previewDiscountChange', $order), $payload)->assertOk()
+            ->assertJsonPath('price_after', 17)->assertJsonPath('groups.0.count_after', 1);
+        $this->putJson(route('orders.updateCoreData', $order), $payload + ['discount_confirmation' => $preview->json('confirmation')])
+            ->assertOk();
+        $this->assertEquals(17, $order->fresh()->final_price_with_discount);
     }
 
     public function test_coupon_preview_includes_the_joining_order(): void

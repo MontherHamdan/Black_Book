@@ -16,10 +16,13 @@ use App\Models\User;
 use App\Models\UserImage;
 use App\Services\CustomerOrderEditing;
 use App\Services\GroupDispatch;
+use App\Services\OrderDiscountChange;
 use App\Services\OrderDiscountDetails;
 use App\Support\ArabicNameNormalizer;
 use App\Traits\LogesTechsIntegration;
 use ArPHP\I18N\Arabic;
+use Closure;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -32,6 +35,11 @@ use Maatwebsite\Excel\Facades\Excel;
 class OrderWebController extends Controller
 {
     use LogesTechsIntegration;
+
+    private const ORDER_NOTE_FIELDS = [
+        'note', 'decoration_note', 'design_followup_note', 'notebook_followup_note',
+        'binding_followup_note', 'delivery_followup_note',
+    ];
 
     public function __construct(private readonly OrderDiscountDetails $discountDetails) {}
 
@@ -183,8 +191,6 @@ class OrderWebController extends Controller
         $hasSvg = (bool) ($svgRecord && $svgRecord->svg_code);
         $svgTitle = $svgRecord->title ?? $order->svg_title ?? null;
 
-        $designFollowupText = $order->design_followup_note;
-
         // صور الخريج (تصميم آخر + أمامية + خلفيات)
         $frontSrc = $this->resolveImageUrl(optional($order->frontImage)->image_path);
         $anotherSrc = $customDesignImages->first()->resolved_url ?? null;
@@ -233,14 +239,6 @@ class OrderWebController extends Controller
         $giftTitleBinding = $order->gift_title;
         $giftTypeBinding = $order->gift_type ?? 'default';
         $transparentImagePath = $transparentImage;
-
-        $bindingFollowupText = $order->binding_followup_note;
-
-        // =========================
-        // 🔹 6) تبويب "معلومات التوصيل"
-        // =========================
-
-        $deliveryFollowupText = $order->delivery_followup_note;
 
         // نص الإهداء الموحّد
         $defaultGiftText = config('app.default_gift_text', 'نص الإهداء الموحّد يوضع هنا...');
@@ -301,7 +299,6 @@ class OrderWebController extends Controller
             'hasSvg' => $hasSvg,
             'svgTitle' => $svgTitle,
             'svgRecord' => $svgRecord ?? null,
-            'designFollowupText' => $designFollowupText,
             'frontSrc' => $frontSrc,
             'anotherSrc' => $anotherSrc,
             'backImages' => $backImages,
@@ -321,10 +318,6 @@ class OrderWebController extends Controller
             'giftTitleBinding' => $giftTitleBinding,
             'giftTypeBinding' => $giftTypeBinding,
             'transparentImagePath' => $transparentImagePath,
-            'bindingFollowupText' => $bindingFollowupText,
-
-            // تبويب "معلومات التوصيل"
-            'deliveryFollowupText' => $deliveryFollowupText,
 
             // نص الإهداء الموحّد
             'defaultGiftText' => $defaultGiftText,
@@ -477,7 +470,7 @@ class OrderWebController extends Controller
             'diploma',
             'governorate',
             'city',
-        ])->withExists('notes');
+        ])->withExists(['notes' => fn ($notes) => $notes->where('content', '<>', '')]);
 
         $authUser = auth()->user();
         if ($authUser->isDesigner() && ! $authUser->canManageOrders()) {
@@ -754,31 +747,35 @@ class OrderWebController extends Controller
         $order->status = $newStatus;
 
         // 🚀 السحر هون: ترحيل الطلب لشركة التوصيل إذا تغيرت الحالة
-        if ($newStatus === \App\Models\Order::STATUS_OUT_FOR_DELIVERY) {
-
-            // 🛡️ حماية قبل إرسال الريكويست
-            if (! $order->governorate_id || ! $order->city_id || ! $order->area_id) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'لا يمكن ترحيل الطلب! يرجى تحديث "معلومات التوصيل" (المحافظة، المدينة، المنطقة) أولاً.',
-                ], 422);
-            }
-
-            if (empty($order->logestechs_order_id)) {
-                $shipment = $this->dispatchOrderToLogesTechs($order);
-                if (! $shipment['success']) {
+        if ($newStatus === Order::STATUS_OUT_FOR_DELIVERY) {
+            $failure = $this->withLockedIndividualShipment($order, function (Order $current) {
+                if (! $current->governorate_id || ! $current->city_id || ! $current->area_id) {
                     return response()->json([
                         'success' => false,
-                        'message' => "رفضت شركة التوصيل الطلب، ولم يتم تغيير الحالة.\nالسبب: " . $shipment['message'],
+                        'message' => 'لا يمكن ترحيل الطلب! يرجى تحديث "معلومات التوصيل" (المحافظة، المدينة، المنطقة) أولاً.',
                     ], 422);
                 }
-                $order->logestechs_order_id = $shipment['data']['id'] ?? null;
-            }
 
-            $order->dispatched_at = now();
-        }
+                if (empty($current->logestechs_order_id)) {
+                    $shipment = $this->dispatchOrderToLogesTechs($current);
+                    if (! $shipment['success']) {
+                        return response()->json([
+                            'success' => false,
+                            'message' => "رفضت شركة التوصيل الطلب، ولم يتم تغيير الحالة.\nالسبب: " . $shipment['message'],
+                        ], 422);
+                    }
+                    $current->logestechs_order_id = $shipment['data']['id'] ?? null;
+                }
 
-        if ($newStatus === Order::STATUS_COMPLETED) {
+                $current->status = Order::STATUS_OUT_FOR_DELIVERY;
+                $current->dispatched_at = now();
+                $this->markDesignerDone($current);
+                $current->save();
+
+                return null;
+            });
+            if ($failure) return $failure;
+        } elseif ($newStatus === Order::STATUS_COMPLETED) {
             $this->approveOrders([$order->id], $user);
         } else {
             if (in_array($newStatus, $designerDoneStatuses, true)) {
@@ -801,6 +798,25 @@ class OrderWebController extends Controller
             'label' => $cfg['label'],
             'class' => $cfg['class'],
         ]);
+    }
+
+    private function withLockedIndividualShipment(Order $order, Closure $dispatch): ?JsonResponse
+    {
+        // Keep the coupon and amount stable until the carrier response is recorded.
+        return DB::transaction(function () use ($order, $dispatch) {
+            $discount = $order->discount_code_id
+                ? DiscountCode::lockForUpdate()->find($order->discount_code_id)
+                : null;
+            $current = Order::lockForUpdate()->findOrFail($order->id);
+            abort_if((int) $current->discount_code_id !== (int) $order->discount_code_id || $discount?->is_group, 409,
+                'تغيّر كود خصم الطلب. حدّث الصفحة وراجع بيانات الشحن.');
+            $current->setRelation('discountCode', $discount);
+            if ($current->isCanceled()) {
+                return response()->json(['success' => false, 'message' => 'لا يمكن ترحيل طلب ملغى إلى شركة التوصيل.'], 422);
+            }
+
+            return $dispatch($current);
+        });
     }
 
     private function approveOrders(array $orderIds, User $actor): void
@@ -1102,59 +1118,64 @@ class OrderWebController extends Controller
             }
 
             foreach ($orders as $order) {
-                // إذا الطلب عنده logestechs_order_id مسبقاً — تجاوز الـ API وحدّث مباشرة
-                if (! empty($order->logestechs_order_id)) {
-                    $order->status       = $status;
-                    $order->dispatched_at = now();
-                    $order->save();
-                    continue;
-                }
+                $failure = $this->withLockedIndividualShipment($order, function (Order $order) use ($status, $skipLogestechs, $user, $orderIds) {
+                    // إذا الطلب عنده logestechs_order_id مسبقاً — تجاوز الـ API وحدّث مباشرة
+                    if (! empty($order->logestechs_order_id)) {
+                        $order->status       = $status;
+                        $order->dispatched_at = now();
+                        $order->save();
+                        return null;
+                    }
 
-                // 🚪 Admin bypass: تجاوز شركة التوصيل بالكامل
-                if ($skipLogestechs) {
-                    $order->status       = $status;
-                    $order->dispatched_at = now();
-                    $order->save();
-                    Log::info('LogesTechs Bypassed by admin', ['order_id' => $order->id, 'admin_id' => $user->id]);
-                    continue;
-                }
+                    // 🚪 Admin bypass: تجاوز شركة التوصيل بالكامل
+                    if ($skipLogestechs) {
+                        $order->status       = $status;
+                        $order->dispatched_at = now();
+                        $order->save();
+                        Log::info('LogesTechs Bypassed by admin', ['order_id' => $order->id, 'admin_id' => $user->id]);
+                        return null;
+                    }
 
-                // 1. Validation أولاً
-                if ($order->delivery_target === 'university') {
-                    $institution = $order->diploma_id
-                        ? \App\Models\Diploma::find($order->diploma_id)
-                        : \App\Models\University::find($order->university_id);
-                    if (! $institution?->city_id) {
-                        $label = $order->diploma_id ? 'الكلية' : 'الجامعة';
+                    // 1. Validation أولاً
+                    if ($order->delivery_target === 'university') {
+                        $institution = $order->diploma_id
+                            ? \App\Models\Diploma::find($order->diploma_id)
+                            : \App\Models\University::find($order->university_id);
+                        if (! $institution?->city_id) {
+                            $label = $order->diploma_id ? 'الكلية' : 'الجامعة';
+                            return response()->json([
+                                'success' => false,
+                                'message' => "الطلب #{$order->id}: {$label} المحددة ليس لها موقع محدد، يرجى إضافة موقعها أولاً.",
+                            ], 422);
+                        }
+                    } else {
+                        if (! $order->governorate_id || ! $order->city_id || ! $order->area_id) {
+                            return response()->json([
+                                'success' => false,
+                                'message' => "الطلب #{$order->id}: يرجى تحديث معلومات التوصيل (المحافظة، المدينة، المنطقة) أولاً.",
+                            ], 422);
+                        }
+                    }
+
+                    $logestechsResponse = $this->dispatchOrderToLogesTechs($order);
+
+                    if (! $logestechsResponse['success']) {
                         return response()->json([
-                            'success' => false,
-                            'message' => "الطلب #{$order->id}: {$label} المحددة ليس لها موقع محدد، يرجى إضافة موقعها أولاً.",
+                            'success'          => false,
+                            'message'          => "فشل ترحيل الطلب #{$order->id}: " . $logestechsResponse['message'],
+                            'can_skip'         => $user->isAdmin(),  // 🔑 علّم الـ frontend إنه في bypass
+                            'failed_order_ids' => $orderIds,
                         ], 422);
                     }
-                } else {
-                    if (! $order->governorate_id || ! $order->city_id || ! $order->area_id) {
-                        return response()->json([
-                            'success' => false,
-                            'message' => "الطلب #{$order->id}: يرجى تحديث معلومات التوصيل (المحافظة، المدينة، المنطقة) أولاً.",
-                        ], 422);
-                    }
-                }
 
-                $logestechsResponse = $this->dispatchOrderToLogesTechs($order);
+                    $order->logestechs_order_id = $logestechsResponse['data']['id'] ?? null;
+                    $order->status              = $status;
+                    $order->dispatched_at       = now();
+                    $order->save();
 
-                if (! $logestechsResponse['success']) {
-                    return response()->json([
-                        'success'          => false,
-                        'message'          => "فشل ترحيل الطلب #{$order->id}: " . $logestechsResponse['message'],
-                        'can_skip'         => $user->isAdmin(),  // 🔑 علّم الـ frontend إنه في bypass
-                        'failed_order_ids' => $orderIds,
-                    ], 422);
-                }
-
-                $order->logestechs_order_id = $logestechsResponse['data']['id'] ?? null;
-                $order->status              = $status;
-                $order->dispatched_at       = now();
-                $order->save();
+                    return null;
+                });
+                if ($failure) return $failure;
             }
 
             return response()->json([
@@ -1311,12 +1332,7 @@ class OrderWebController extends Controller
         if ($note->save()) {
             return response()->json([
                 'success' => true,
-                'note' => [
-                    'id' => $note->id,
-                    'content' => $note->content,
-                    'created_at' => $note->created_at->format('d M Y h:i A'),
-                    'user_name' => $note->user->name,
-                ],
+                'note' => $this->commentData($note, 'd M Y h:i A'),
             ]);
         }
 
@@ -1326,20 +1342,47 @@ class OrderWebController extends Controller
     public function getNotes($orderId)
     {
         $notes = Note::where('order_id', $orderId)
+            ->when(! auth()->user()->canManageOrders(), fn ($notes) => $notes->where('content', '<>', ''))
             ->with('user:id,name')
             ->latest()
-            ->get(['id', 'content', 'created_at', 'user_id']);
+            ->get(['id', 'order_id', 'content', 'created_at', 'user_id']);
 
         return response()->json([
-            'notes' => $notes->map(function ($note) {
-                return [
-                    'id' => $note->id,
-                    'content' => $note->content,
-                    'created_at' => $note->created_at->format('d M Y , h:i A'),
-                    'user_name' => $note->user->name,
-                ];
-            }),
+            'notes' => $notes->map(fn (Note $note) => $this->commentData($note, 'd M Y , h:i A')),
         ]);
+    }
+
+    private function commentData(Note $note, string $dateFormat): array
+    {
+        $data = [
+            'id' => $note->id,
+            'content' => $note->content,
+            'created_at' => $note->created_at->format($dateFormat),
+            'user_name' => $note->user?->name,
+        ];
+        if (auth()->user()->canManageOrders()) {
+            $data['edit_url'] = route('orders.updateOrderComment', [$note->order_id, $note]);
+            $data['version'] = hash('sha256', $note->content);
+        }
+
+        return $data;
+    }
+
+    public function updateOrderComment(Request $request, Order $order, int $note): JsonResponse
+    {
+        abort_unless($request->user()->canManageOrders(), 403);
+        $data = $request->validate(['content' => 'present|nullable|string|max:1000', 'version' => 'required|string|size:64']);
+        $content = $data['content'] ?? '';
+
+        DB::transaction(function () use ($order, $note, $content, $data) {
+            $currentOrder = Order::lockForUpdate()->findOrFail($order->id);
+            $current = $currentOrder->notes()->lockForUpdate()->findOrFail($note);
+            abort_unless(hash_equals(hash('sha256', $current->content), $data['version']), 409,
+                'تغيّرت الملاحظة. حدّث الصفحة قبل الحفظ.');
+            $current->update(['content' => $content]);
+        }, 3);
+
+        return response()->json(['content' => $content, 'version' => hash('sha256', $content)]);
     }
 
     public function downloadAllBackImages($orderId)
@@ -1707,23 +1750,10 @@ class OrderWebController extends Controller
             $order->transparent_printing_id = $userImage->id;
         }
 
-        // 📝 ملاحظات المتابعة على التجليد
-        // 📝 ملاحظات المتابعة على التجليد (إضافة تراكمية)
-        if ($request->filled('binding_followup_note')) {
-            $newNote = trim($request->input('binding_followup_note'));
-            $timestamp = now()->format('Y-m-d h:i A');
-            $formattedNote = "--- {$timestamp} ---\n{$newNote}";
-
-            if (empty($order->binding_followup_note)) {
-                $order->binding_followup_note = $formattedNote;
-            } else {
-                $order->binding_followup_note = $order->binding_followup_note . "\n\n" . $formattedNote;
-            }
-
-            // عشان تبين عند المصمم كـ غير مقروءة
-            $order->designer_read_notes = false;
-        }
-        $order->save();
+        DB::transaction(function () use ($order, $validated) {
+            $order->save();
+            $this->appendFollowupNote($order, 'binding_followup_note', $validated['binding_followup_note'] ?? null);
+        }, 3);
 
         // ⚡ لو الطلب جاينا بـ AJAX → نرجّع JSON ونترك الصفحة زي ما هي
         if ($request->ajax() || $request->wantsJson()) {
@@ -1771,19 +1801,7 @@ class OrderWebController extends Controller
 
         $order = Order::findOrFail($id);
 
-        // 📝 ملاحظات التوصيل (إضافة تراكمية)
-        if ($request->filled('delivery_followup_note')) {
-            $newNote = trim($request->input('delivery_followup_note'));
-            $timestamp = now()->format('Y-m-d h:i A');
-            $formattedNote = "--- {$timestamp} ---\n{$newNote}";
-
-            if (empty($order->delivery_followup_note)) {
-                $order->delivery_followup_note = $formattedNote;
-            } else {
-                $order->delivery_followup_note = $order->delivery_followup_note . "\n\n" . $formattedNote;
-            }
-        }
-        $order->save();
+        $this->appendFollowupNote($order, 'delivery_followup_note', $request->input('delivery_followup_note'));
 
         // 👇 لو الطلب من AJAX (fetch) نرجع JSON
         if ($request->expectsJson()) {
@@ -1823,21 +1841,7 @@ class OrderWebController extends Controller
             'design_followup_note' => ['nullable', 'string', 'max:5000'],
         ]);
 
-        if (! empty($data['design_followup_note'])) {
-            $newNote = trim($data['design_followup_note']);
-            $timestamp = now()->format('Y-m-d h:i A');
-
-            $formattedNote = "--- {$timestamp} ---\n{$newNote}";
-
-            if (empty($order->design_followup_note)) {
-                $order->design_followup_note = $formattedNote;
-            } else {
-                $order->design_followup_note = $order->design_followup_note . "\n\n" . $formattedNote;
-            }
-
-            $order->designer_read_notes = false;
-        }
-        $order->save();
+        $this->appendFollowupNote($order, 'design_followup_note', $data['design_followup_note'] ?? null);
 
         if ($request->expectsJson()) {
             $html = $order->design_followup_note
@@ -1992,22 +1996,7 @@ class OrderWebController extends Controller
             'notebook_followup_note' => ['nullable', 'string', 'max:5000'],
         ]);
 
-        if (! empty($data['notebook_followup_note'])) {
-            $newNote = trim($data['notebook_followup_note']);
-            $timestamp = now()->format('Y-m-d h:i A');
-
-            $formattedNote = "--- {$timestamp} ---\n{$newNote}";
-
-            if (empty($order->notebook_followup_note)) {
-                $order->notebook_followup_note = $formattedNote;
-            } else {
-                $order->notebook_followup_note = $order->notebook_followup_note . "\n\n" . $formattedNote;
-            }
-
-            $order->designer_read_notes = false;
-        }
-
-        $order->save();
+        $this->appendFollowupNote($order, 'notebook_followup_note', $data['notebook_followup_note'] ?? null);
 
         if ($request->expectsJson()) {
             $html = $order->notebook_followup_note
@@ -2024,7 +2013,33 @@ class OrderWebController extends Controller
         return back()->with('success', 'تم حفظ ملاحظات الدفتر بنجاح.');
     }
 
-    public function updateOrderCoreData(Request $request, Order $order)
+    private function appendFollowupNote(Order $order, string $field, ?string $content): void
+    {
+        if (blank($content)) return;
+
+        DB::transaction(function () use ($order, $field, $content) {
+            $current = Order::lockForUpdate()->findOrFail($order->id);
+            $entry = '--- '.now()->format('Y-m-d h:i A')." ---\n".$content;
+            $note = filled($current->{$field}) ? $current->{$field}."\n\n".$entry : $entry;
+            $values = [$field => $note];
+            if ($field !== 'delivery_followup_note') $values['designer_read_notes'] = false;
+            Order::whereKey($current->id)->update($values);
+            $order->{$field} = $note;
+        }, 3);
+    }
+
+    public function previewOrderDiscountChange(Request $request, Order $order, OrderDiscountChange $discountChange)
+    {
+        abort_unless($request->user()->canEditOrderDetails(), 403);
+        $validated = $request->validate([
+            'discount_code_id' => 'present|nullable|integer|exists:discount_codes,id',
+            'original_discount_code_id' => 'nullable|integer',
+        ]);
+
+        return response()->json($discountChange->update($order, $validated, preview: true));
+    }
+
+    public function updateOrderCoreData(Request $request, Order $order, OrderDiscountChange $discountChange)
     {
         $user = $request->user();
         if (! $user->canEditOrderDetails()) {
@@ -2037,16 +2052,25 @@ class OrderWebController extends Controller
             'user_gender' => 'nullable|in:male,female',
             'final_price' => 'nullable|numeric',
             'final_price_with_discount' => 'nullable|numeric',
-            'discount_code_id' => 'nullable|exists:discount_codes,id',
+            'discount_code_id' => 'nullable|integer|exists:discount_codes,id',
+            'original_discount_code_id' => 'nullable|integer',
+            'discount_confirmation' => 'nullable|string|size:64',
             'is_with_additives' => 'nullable',
         ]);
 
         // Handle checkbox — not sent when unchecked
         $validated['is_with_additives'] = $request->boolean('is_with_additives');
 
-        $order->update($validated);
+        $discountChange->update($order, $validated);
 
-        return back()->with('success', 'تم تحديث تفاصيل الطلب بنجاح.');
+        $message = 'تم تحديث تفاصيل الطلب بنجاح.';
+        if ($request->expectsJson()) {
+            $request->session()->flash('success', $message);
+
+            return response()->json(['message' => $message]);
+        }
+
+        return back()->with('success', $message);
     }
 
     public function updateGraduateInfo(Request $request, Order $order)
@@ -2064,7 +2088,7 @@ class OrderWebController extends Controller
             'university_major_id' => 'nullable|exists:majors,id',
             'diploma_id' => 'nullable|exists:diplomas,id',
             'diploma_major_id' => 'nullable|exists:diploma_majors,id',
-            'note' => 'nullable|string',
+            'note' => 'prohibited',
             'front_image' => 'nullable|image|mimes:jpg,jpeg,png,webp,gif|max:20480',
             'back_images' => 'nullable|array',
             'back_images.*' => 'image|mimes:jpg,jpeg,png,webp,gif|max:20480',
@@ -2099,9 +2123,6 @@ class OrderWebController extends Controller
         }
         if (array_key_exists('username_en', $validated)) {
             $order->username_en = $validated['username_en'];
-        }
-        if (array_key_exists('note', $validated)) {
-            $order->note = $validated['note'];
         }
         if (array_key_exists('user_phone_number', $validated)) {
             $order->user_phone_number = $validated['user_phone_number'];
@@ -2177,6 +2198,36 @@ class OrderWebController extends Controller
         return back()->with('success', 'تم تحديث معلومات الخريج بنجاح.');
     }
 
+    public function updateOrderNote(Request $request, Order $order, string $field = 'decoration_note'): JsonResponse
+    {
+        abort_unless($request->user()->canManageOrders(), 403);
+        abort_unless(in_array($field, self::ORDER_NOTE_FIELDS, true), 404);
+        $data = $request->validate([
+            $field => $field === 'decoration_note' ? 'present|nullable|string|max:255' : 'present|nullable|string',
+            'version' => 'required|string|size:64',
+        ]);
+        $note = $data[$field];
+        if ($field === 'notebook_followup_note' && strlen($note ?? '') > 65535) {
+            throw \Illuminate\Validation\ValidationException::withMessages([$field => 'نص ملاحظات الدفتر أطول من الحد المسموح.']);
+        }
+
+        DB::transaction(function () use ($order, $data, $note, $field) {
+            $current = Order::lockForUpdate()->findOrFail($order->id);
+            abort_unless(hash_equals(hash('sha256', (string) $current->{$field}), $data['version']), 409,
+                'تغيّرت الملاحظة. حدّث الصفحة قبل الحفظ.');
+
+            if ($current->{$field} !== $note) {
+                $values = [$field => $note];
+                if ($note !== null && in_array($field, ['design_followup_note', 'notebook_followup_note', 'binding_followup_note'], true)) {
+                    $values['designer_read_notes'] = false;
+                }
+                Order::whereKey($current->id)->update($values);
+            }
+        }, 3);
+
+        return response()->json([$field => $note, 'version' => hash('sha256', (string) $note)]);
+    }
+
     public function updateInternalBook(Request $request, Order $order)
     {
         $user = $request->user();
@@ -2187,7 +2238,7 @@ class OrderWebController extends Controller
         $validated = $request->validate([
             'gift_type' => 'nullable|string',
             'gift_title' => 'nullable|string',
-            'notebook_followup_note' => 'nullable|string',
+            'notebook_followup_note' => 'prohibited',
             'internal_images.*' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:10240',
             'transparent_image' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:10240',
             'decoration_image' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:10240',
@@ -2196,7 +2247,6 @@ class OrderWebController extends Controller
         $order->fill([
             'gift_type' => $validated['gift_type'] ?? $order->gift_type,
             'gift_title' => $validated['gift_title'] ?? $order->gift_title,
-            'notebook_followup_note' => $validated['notebook_followup_note'] ?? $order->notebook_followup_note,
         ]);
 
         if ($request->hasFile('transparent_image')) {

@@ -27,7 +27,8 @@ trait GroupPricedOrder
                 $savedOrder = $this->exists ? static::withTrashed()->lockForUpdate()->find($this->id) : null;
                 $batchId = $savedOrder?->group_pricing_batch_id;
                 if ($batchId === null && ! $pricing->managed($code)) continue;
-                if ($this->exists && $this->isDirty('discount_code_id')) {
+                if ($this->exists && $this->isDirty('discount_code_id')
+                    && (! ($options['confirmed_discount_change'] ?? false) || $batchId !== null || $savedOrder?->hasEnteredShipping())) {
                     throw ValidationException::withMessages(['discount_code_id' => 'لا يمكن نقل طلب المجموعة إلى كود آخر.']);
                 }
                 if ($batchId !== null) {

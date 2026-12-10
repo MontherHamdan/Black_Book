@@ -552,6 +552,9 @@
 
         {{-- 🔹 Header --}}
         @include('admin.order.customer-editing')
+        @if($authUser->canManageOrders())
+            <script src="{{ asset('assets/js/order-note-editor.js') }}" defer></script>
+        @endif
         <div class="order-page-header" style="direction: rtl; text-align: right;">
             {{-- 🌟 الشريط العلوي للهيدر: العنوان + إجراءات الفاتورة والطباعة --}}
             <div class="order-page-header-top-bar">
@@ -1054,13 +1057,10 @@
                                     <p class="text-muted">لا توجد زخرفة محددة.</p>
                                 @endif
 
-                                @if (filled($order->decoration_note))
+                                @if ($authUser->canManageOrders() || filled($order->decoration_note))
                                     <div class="mt-3" style="text-align: right;">
-                                        <strong class="d-block mb-1">ملاحظة الزخرفة:</strong>
-                                        <div class="note-box auto-dir" dir="auto"
-                                            @if (function_exists('detectLang')) lang="{{ detectLang($order->decoration_note) }}" @endif>
-                                            {!! nl2br(e($order->decoration_note)) !!}
-                                        </div>
+                                        <strong class="d-block mb-1">ملاحظة الزخرفة</strong>
+                                        @include('admin.order.partials.note-field', ['field' => 'decoration_note', 'label' => 'ملاحظة الزخرفة'])
                                     </div>
                                 @endif
                             </div>
@@ -1100,14 +1100,8 @@
                             <div class="mb-3">
                                 <div class="section-label">ملاحظات الدفتر</div>
 
-                                <div class="note-box auto-dir mt-2" dir="auto" style="cursor: default;">
-                                    <div id="notebook-followup-box">
-                                        @if ($order->notebook_followup_note)
-                                            <div>{!! nl2br(e($order->notebook_followup_note)) !!}</div>
-                                        @else
-                                            <span class="text-muted">لا توجد ملاحظات حتى الآن.</span>
-                                        @endif
-                                    </div>
+                                <div id="notebook-followup-box" class="mt-2">
+                                    @include('admin.order.partials.note-field', ['field' => 'notebook_followup_note', 'label' => 'ملاحظات الدفتر'])
                                 </div>
 
                                 @if ($canEditOrderDetails)
@@ -1411,13 +1405,12 @@
                                                     <p class="text-muted mb-0">لا توجد زخرفة محددة.</p>
                                                 @endif
 
-                                                @if (filled($order->decoration_note))
-                                                    <div class="mt-3" style="text-align: right;">
+                                                @if (filled($order->decoration_note) || $authUser->canManageOrders())
+                                                    <div class="mt-3" style="text-align: right;" data-decoration-note-copy
+                                                        @if (blank($order->decoration_note)) hidden @endif>
                                                         <strong class="d-block mb-1">ملاحظة الزخرفة:</strong>
-                                                        <div class="note-box auto-dir" dir="auto"
-                                                            @if (function_exists('detectLang')) lang="{{ detectLang($order->decoration_note) }}" @endif>
-                                                            {!! nl2br(e($order->decoration_note)) !!}
-                                                        </div>
+                                                        <div class="note-box auto-dir" dir="auto" style="white-space: pre-wrap;"
+                                                            @if (filled($order->decoration_note) && function_exists('detectLang')) lang="{{ detectLang($order->decoration_note) }}" @endif>{{ $order->decoration_note }}</div>
                                                     </div>
                                                 @endif
                                             </div>
@@ -1997,35 +1990,26 @@
                                 </div>
 
                                 <div class="section-separator"></div>
-
-                                {{-- 🔹 ملاحظات المتابعة على التجليد --}}
-                                <div class="mb-3">
-                                    <div class="section-label">ملاحظات المتابعة على التجليد</div>
-
-                                    <div class="note-box auto-dir mt-2" dir="auto" style="cursor: default;">
-                                        <div id="binding-followup-box">
-                                            @if ($bindingFollowupText)
-                                                <div>{!! nl2br(e($bindingFollowupText)) !!}</div>
-                                            @else
-                                                <span class="text-muted">لا توجد ملاحظات حتى الآن.</span>
-                                            @endif
-                                        </div>
-                                    </div>
-
-                                    @if ($canEditOrderDetails)
-                                        <textarea name="binding_followup_note" class="form-control mt-2 auto-dir" dir="auto" rows="2"
-                                            placeholder="اكتب ملاحظة جديدة على التجليد هنا..."></textarea>
-                                    @endif
-                                </div>
-
-                                @if ($canEditOrderDetails)
-                                    <div class="mt-3 text-end">
-                                        <button type="submit" class="btn btn-primary btn-sm">
-                                            <i class="fas fa-save me-1"></i> حفظ تعديلات التجليد
-                                        </button>
-                                    </div>
-                                @endif
                             </form>
+
+                            <div class="mb-3">
+                                <div class="section-label">ملاحظات المتابعة على التجليد</div>
+                                <div id="binding-followup-box" class="mt-2">
+                                    @include('admin.order.partials.note-field', ['field' => 'binding_followup_note', 'label' => 'ملاحظات المتابعة على التجليد'])
+                                </div>
+                                @if ($canEditOrderDetails)
+                                    <textarea form="bindingUpdateForm" name="binding_followup_note" class="form-control mt-2 auto-dir" dir="auto" rows="2"
+                                        placeholder="اكتب ملاحظة جديدة على التجليد هنا..."></textarea>
+                                @endif
+                            </div>
+
+                            @if ($canEditOrderDetails)
+                                <div class="mt-3 text-end">
+                                    <button form="bindingUpdateForm" type="submit" class="btn btn-primary btn-sm">
+                                        <i class="fas fa-save me-1"></i> حفظ تعديلات التجليد
+                                    </button>
+                                </div>
+                            @endif
 
                             {{-- Hidden forms for direct upload (Moved outside of the main form to prevent nested form HTML
                             issue) --}}
@@ -2182,14 +2166,8 @@
                             <div class="mb-2 mt-3">
                                 <strong>ملاحظات المتابعة على التوصيل:</strong>
 
-                                <div class="note-box auto-dir mt-2" dir="auto">
-                                    <div id="delivery-followup-box">
-                                        @if ($deliveryFollowupText)
-                                            <div>{!! nl2br(e($deliveryFollowupText)) !!}</div>
-                                        @else
-                                            <span class="text-muted">لا توجد ملاحظات حتى الآن.</span>
-                                        @endif
-                                    </div>
+                                <div id="delivery-followup-box" class="mt-2">
+                                    @include('admin.order.partials.note-field', ['field' => 'delivery_followup_note', 'label' => 'ملاحظات المتابعة على التوصيل'])
                                 </div>
 
                                 @if ($canEditOrderDetails)
@@ -2199,7 +2177,7 @@
                                         @method('PUT')
 
                                         <textarea name="delivery_followup_note" class="form-control auto-dir" dir="auto" rows="3"
-                                            placeholder="اكتب ملاحظات المتابعة على التوصيل هنا...">{{ $deliveryFollowupText }}</textarea>
+                                            placeholder="اكتب ملاحظة جديدة على التوصيل هنا...">{{ old('delivery_followup_note') }}</textarea>
 
                                         <div class="text-end mt-2">
                                             <button type="submit" class="btn btn-outline-primary btn-sm">
@@ -2429,15 +2407,8 @@
                             <div class="mb-3">
                                 <div class="section-label">ملاحظات المتابعة على التصميم</div>
 
-                                <div class="note-box auto-dir mb-2" dir="auto"
-                                    style="min-height: 80px; cursor: default;">
-                                    <div id="design-followup-box">
-                                        @if ($designFollowupText)
-                                            <div>{!! nl2br(e($designFollowupText)) !!}</div>
-                                        @else
-                                            <span class="text-muted">لا توجد ملاحظات متابعة حتى الآن.</span>
-                                        @endif
-                                    </div>
+                                <div id="design-followup-box" class="mb-2">
+                                    @include('admin.order.partials.note-field', ['field' => 'design_followup_note', 'label' => 'ملاحظات المتابعة على التصميم'])
                                 </div>
 
                                 @if ($canEditOrderDetails)
@@ -2750,16 +2721,7 @@
                             <div class="mb-3">
                                 <div class="section-label">ملاحظات المستخدم على التصميم</div>
 
-                                @if ($order->note)
-                                    <div class="note-box auto-dir" dir="auto" style="min-height: 80px;"
-                                        @if (function_exists('detectLang')) lang="{{ detectLang($order->note) }}" @endif>
-                                        {!! nl2br(e($order->note)) !!}
-                                    </div>
-                                @else
-                                    <div class="note-box-light text-muted" style="min-height: 80px;">
-                                        لا توجد ملاحظات مضافة من المستخدم.
-                                    </div>
-                                @endif
+                                @include('admin.order.partials.note-field', ['field' => 'note', 'label' => 'ملاحظات المستخدم على التصميم'])
                             </div>
 
                         </div>
@@ -2848,15 +2810,17 @@
             style="direction: rtl; text-align: right;">
             <div class="modal-dialog">
                 <div class="modal-content">
-                    <form action="{{ route('orders.updateCoreData', $order->id) }}" method="POST">
+                    <form action="{{ route('orders.updateCoreData', $order->id) }}" method="POST"
+                        data-discount-preview-url="{{ route('orders.previewDiscountChange', $order->id) }}">
                         @csrf
                         @method('PUT')
+                        <input type="hidden" name="original_discount_code_id" value="{{ $order->discount_code_id }}">
                         <div class="modal-header">
                             <h5 class="modal-title">تعديل تفاصيل الطلب</h5>
                             <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"
                                 style="margin: 0 auto 0 0;"></button>
                         </div>
-                        <div class="modal-body">
+                        <fieldset class="modal-body">
                             <div class="mb-3">
                                 <label class="form-label">نوع المنتج (Book Type)</label>
                                 <select name="book_type_id" id="modal_book_type_select" class="form-select">
@@ -2905,7 +2869,8 @@
                             </div>
                             <div class="mb-3">
                                 <label class="form-label">كود الخصم</label>
-                                <select name="discount_code_id" class="form-select">
+                                @php($discountLocked = $order->group_pricing_batch_id !== null || $order->hasEnteredShipping())
+                                <select name="discount_code_id" class="form-select" @disabled($discountLocked)>
                                     <option value="">بدون كود خصم</option>
                                     @foreach ($discountCodes as $dc)
                                         <option value="{{ $dc->id }}"
@@ -2916,6 +2881,11 @@
                                         </option>
                                     @endforeach
                                 </select>
+                                @if ($discountLocked)
+                                    <div class="form-text">كود الخصم مثبت بعد اعتماد الدفعة أو خروج الطلب للتوصيل.</div>
+                                @else
+                                    <div class="form-text d-none" data-discount-price-hint>يُحسب السعر تلقائيًا من الإجمالي المحفوظ عند تغيير الكود.</div>
+                                @endif
                             </div>
                             <div class="mb-3 form-check">
                                 <input type="checkbox" class="form-check-input" name="is_with_additives"
@@ -2923,7 +2893,17 @@
                                     {{ $order->is_with_additives ? 'checked' : '' }}>
                                 <label class="form-check-label" for="modal_is_with_additives">مع إضافات</label>
                             </div>
-                        </div>
+                            <div class="alert alert-danger mt-3 mb-0 d-none" role="alert" data-discount-error></div>
+                            <section class="border rounded p-3 mt-3 d-none" aria-labelledby="discount-review-title"
+                                tabindex="-1" data-discount-review>
+                                <h6 id="discount-review-title" class="fw-bold">معاينة تغيير كود الخصم</h6>
+                                <p class="mb-2" data-discount-review-price></p>
+                                <ul class="ps-3 mb-2" data-discount-review-groups></ul>
+                                <p class="small mb-1" data-discount-review-delivery></p>
+                                <p class="small mb-1" data-discount-review-group-delivery></p>
+                                <p class="small text-muted mb-0">راجع بيانات التوصيل قبل شحن الطلب.</p>
+                            </section>
+                        </fieldset>
                         <div class="modal-footer">
                             <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">إلغاء</button>
                             <button type="submit" class="btn btn-primary">حفظ التعديلات</button>
@@ -2932,6 +2912,7 @@
                 </div>
             </div>
         </div>
+        <script src="{{ asset('assets/js/order-discount-change.js') }}" defer></script>
 
         {{-- Modal 2: معلومات الخريج --}}
         <div class="modal fade" id="editGraduateInfoModal" tabindex="-1" aria-hidden="true"
@@ -3002,11 +2983,6 @@
                                     <option value="">اختر التخصص</option>
                                 </select>
                             </div>
-                            <div class="mb-3">
-                                <label class="form-label">ملاحظات المستخدم على التصميم</label>
-                                <textarea name="note" class="form-control" rows="3">{{ $order->note }}</textarea>
-                            </div>
-
                             <hr>
                             <h6 class="fw-bold mb-3">صور الخريج</h6>
 

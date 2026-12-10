@@ -64,6 +64,8 @@ Route::middleware(['auth'])->group(function () {
     Route::post('/orders/bulk-delete', [OrderWebController::class, 'bulkDelete'])->name('orders.bulkDelete');
     Route::post('orders/add-note', [OrderWebController::class, 'addNote'])->name('orders.addNote');
     Route::get('/orders/{order}/notes', [OrderWebController::class, 'getNotes'])->name('orders.getNotes');
+    Route::patch('/orders/{order}/notes/fields/{field}', [OrderWebController::class, 'updateOrderNote'])->name('orders.updateOrderNote');
+    Route::patch('/orders/{order}/notes/{note}', [OrderWebController::class, 'updateOrderComment'])->whereNumber('note')->name('orders.updateOrderComment');
     Route::put('/orders/{order}/update-notebook-followup', [OrderWebController::class, 'updateNotebookFollowup'])->name('orders.updateNotebookFollowup');
     Route::get('/orders/trashed', [OrderWebController::class, 'trashedOrders'])->name('orders.trashed')->middleware('admin');
     Route::get('/orders/trashed/fetch', [OrderWebController::class, 'fetchTrashedOrders'])->name('orders.trashed.fetch')->middleware('admin');
@@ -89,8 +91,10 @@ Route::get('/admin/areas/{city_id}', [OrderWebController::class, 'adminGetAreas'
 
     // New editable order routes
     Route::put('/orders/{order}/core-data', [OrderWebController::class, 'updateOrderCoreData'])->name('orders.updateCoreData');
+    Route::post('/orders/{order}/core-data/discount-preview', [OrderWebController::class, 'previewOrderDiscountChange'])->name('orders.previewDiscountChange');
     Route::put('/orders/{order}/graduate-info', [OrderWebController::class, 'updateGraduateInfo'])->name('orders.updateGraduateInfo');
     Route::put('/orders/{order}/internal-book', [OrderWebController::class, 'updateInternalBook'])->name('orders.updateInternalBook');
+    Route::patch('/orders/{order}/decoration-note', [OrderWebController::class, 'updateOrderNote'])->name('orders.updateDecorationNote');
     Route::put('/orders/{order}/binding-tab', [OrderWebController::class, 'updateBindingTab'])->name('orders.updateBindingTab');
     Route::put('/orders/{order}/design-image', [OrderWebController::class, 'updateDesignImage'])->name('orders.updateDesignImage');
     Route::put('/orders/{order}/custom-design-image', [OrderWebController::class, 'updateCustomDesignImage'])->name('orders.updateCustomDesignImage');

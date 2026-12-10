@@ -97,6 +97,26 @@ class CustomerAccountTest extends TestCase
         $this->assertSame(1, Customer::count());
     }
 
+    public function test_checkout_name_and_phone_can_be_used_to_access_the_customer_account(): void
+    {
+        $created = $this->postJson('/api/v1/orders', $this->payload([
+            'customer_name' => 'أمل  محمد',
+            'customer_phone' => '0781234567',
+        ]))->assertCreated();
+
+        $this->postJson('/api/v1/customer/login', ['name' => 'ليان', 'phone' => '0781234567'])
+            ->assertUnprocessable()->assertJsonValidationErrors('name');
+        $this->postJson('/api/v1/customer/login', ['phone' => '0781234567'])
+            ->assertUnprocessable()->assertJsonValidationErrors('name');
+
+        $login = $this->postJson('/api/v1/customer/login', ['name' => 'أمل محمد', 'phone' => '+٩٦٢ ٧٨ ١٢٣ ٤٥٦٧'])
+            ->assertOk()->assertJsonPath('customer.id', $created->json('customer.id'));
+
+        $this->token($login->json('customer_token'));
+        $this->getJson('/api/v1/customer/orders')->assertOk()
+            ->assertJsonPath('data.0.id', $created->json('order.id'));
+    }
+
     public function test_changed_password_cannot_be_bypassed_via_login_or_checkout(): void
     {
         $created = $this->postJson('/api/v1/orders', $this->payload())->assertCreated();
@@ -108,7 +128,11 @@ class CustomerAccountTest extends TestCase
         $this->token($oldToken);
         $this->getJson('/api/v1/customer/profile')->assertUnauthorized();
         $this->token(null);
+        $this->travel(1)->minutes();
+        $this->postJson('/api/v1/customer/login', ['name' => 'ليان', 'phone' => '0791234567'])
+            ->assertUnprocessable()->assertJsonValidationErrors('name');
         $this->postJson('/api/v1/customer/login', ['phone' => '0791234567', 'password' => '0791234567'])->assertUnprocessable();
+        $this->postJson('/api/v1/customer/login', ['phone' => '0791234567', 'password' => 'new-secret'])->assertOk();
         $this->postJson('/api/v1/orders', $this->payload(['submission_key' => null]))->assertUnprocessable()->assertJsonValidationErrors('customer_password');
         $this->assertSame(1, Order::count());
         $next = $this->postJson('/api/v1/orders', $this->payload(['submission_key' => null, 'customer_password' => 'new-secret']))->assertCreated();

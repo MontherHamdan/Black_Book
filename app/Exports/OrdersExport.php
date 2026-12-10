@@ -31,6 +31,10 @@ class OrdersExport implements FromQuery, WithHeadings, WithMapping, WithCustomCs
             $q->where('status', $this->filters['status']);
         }
 
+        if (isset($this->filters['book_type_id'])) {
+            $q->where('book_type_id', $this->filters['book_type_id']);
+        }
+
         // ✅ فلتر الإضافات (ملاحظات)
         if (!empty($this->filters['additives'])) {
             if ($this->filters['additives'] === 'with_additives') {

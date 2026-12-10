@@ -66,6 +66,8 @@ class SupervisorCommissionDashboardTest extends TestCase
             if (! Schema::hasColumn('orders', 'diploma_id')) {
                 $table->unsignedBigInteger('diploma_id')->nullable();
             }
+            $table->string('logestechs_order_id')->nullable();
+            $table->timestamp('dispatched_at')->nullable();
             foreach ([
                 'design_followup_note',
                 'binding_followup_note',
@@ -181,6 +183,42 @@ class SupervisorCommissionDashboardTest extends TestCase
             'preparing', 'out_for_delivery', 'Received', 'returned', 'Canceled'] as $status) {
             $dashboard->assertSee(route('orders.index', ['status' => $status, 'from' => 'dashboard']));
         }
+    }
+
+    public function test_dashboard_hides_followup_notes_after_an_order_goes_out_for_delivery(): void
+    {
+        $designer = User::create([
+            'name' => 'Designer',
+            'email' => 'designer@example.com',
+            'password' => Hash::make('password'),
+            'role' => User::ROLE_DESIGNER,
+        ]);
+        $order = Order::create([
+            'designer_id' => $designer->id,
+            'status' => Order::STATUS_PREPARING,
+            'design_followup_note' => 'ملاحظة للمراجعة',
+        ]);
+        $admin = (new User)->forceFill(['name' => 'Admin', 'role' => User::ROLE_ADMIN]);
+        $supervisor = $this->createSupervisor();
+        $modalId = 'id="notesModal-'.$order->id.'"';
+
+        $this->actingAs($designer)->get(route('admin.dashboard'))->assertOk()
+            ->assertViewHas('designerNotes', fn ($notes) => $notes->modelKeys() === [$order->id])
+            ->assertSee($modalId, false);
+
+        $order->update(['status' => Order::STATUS_OUT_FOR_DELIVERY]);
+
+        foreach ([$designer, $admin, $supervisor] as $user) {
+            $this->actingAs($user)->get(route('admin.dashboard'))->assertOk()
+                ->assertViewHas('designerNotes', fn ($notes) => $notes->isEmpty())
+                ->assertDontSee($modalId, false);
+        }
+
+        $order->update(['status' => Order::STATUS_RECEIVED]);
+
+        $this->get(route('admin.dashboard'))->assertOk()
+            ->assertViewHas('designerNotes', fn ($notes) => $notes->isEmpty());
+        $this->assertSame('ملاحظة للمراجعة', $order->fresh()->design_followup_note);
     }
 
     public function test_assigning_supervisor_and_settling_commission_in_accounting_works_end_to_end(): void

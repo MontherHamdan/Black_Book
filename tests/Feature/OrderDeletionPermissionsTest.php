@@ -37,6 +37,12 @@ class OrderDeletionPermissionsTest extends TestCase
             $table->string('discount_code');
             $table->string('code_name')->nullable();
         });
+        Schema::create('book_types', function (Blueprint $table) {
+            $table->id();
+            $table->string('name_ar')->nullable();
+            $table->string('name_en')->nullable();
+            $table->softDeletes();
+        });
         Schema::create('settings', function (Blueprint $table) {
             $table->id();
             $table->string('key');
@@ -157,7 +163,7 @@ class OrderDeletionPermissionsTest extends TestCase
         $order = $this->createOrder();
         $order->delete();
 
-        $this->get(route('orders.index'))->assertDontSee(route('orders.trashed'), false);
+        $this->get(route('orders.index'))->assertOk()->assertDontSee(route('orders.trashed'), false);
         $this->get(route('orders.trashed'))->assertForbidden();
         $this->getJson(route('orders.trashed.fetch'))->assertForbidden();
         $this->deleteJson(route('orders.forceDestroy', $order->id))->assertForbidden();

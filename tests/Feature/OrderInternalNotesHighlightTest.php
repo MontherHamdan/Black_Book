@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Exports\OrdersExport;
+use App\Models\BookType;
 use App\Models\Note;
 use App\Models\Order;
 use App\Models\User;
@@ -10,6 +12,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
+use Maatwebsite\Excel\Facades\Excel;
 use Tests\Support\CustomDesignTestSchema;
 use Tests\TestCase;
 
@@ -197,6 +200,37 @@ class OrderInternalNotesHighlightTest extends TestCase
             ->assertJsonCount(6, 'data')->json('data');
 
         $this->assertSame([false, false, false, false, false, false], array_column($rows, 'is_duplicate'));
+    }
+
+    public function test_product_filter_combines_with_status_for_the_order_table_and_csv(): void
+    {
+        $this->createOrdersListCatalog();
+        $book = BookType::create(['name_ar' => 'دفتر تخرج', 'price' => 10]);
+        $otherBook = BookType::create(['name_ar' => 'دفتر ذكريات', 'price' => 15]);
+        $order = Order::create(['book_type_id' => $book->id, 'status' => Order::STATUS_NEW_ORDER]);
+        Order::create(['book_type_id' => $book->id, 'status' => Order::STATUS_RECEIVED]);
+        Order::create(['book_type_id' => $otherBook->id, 'status' => Order::STATUS_NEW_ORDER]);
+        $book->delete();
+
+        $filters = ['book_type_id' => $book->id, 'status' => Order::STATUS_NEW_ORDER];
+        $admin = (new User)->forceFill(['id' => 1, 'name' => 'Admin', 'role' => User::ROLE_ADMIN]);
+        $this->actingAs($admin)->get(route('orders.index', $filters))->assertOk()
+            ->assertViewHas('initialBookType', $book->id)
+            ->assertViewHas('bookTypes', fn ($bookTypes) => $bookTypes->contains('id', $book->id))
+            ->assertSee('تصفية حسب المنتج');
+
+        $this->getJson(route('orders.fetch', $filters))->assertOk()
+            ->assertJsonPath('recordsTotal', 3)
+            ->assertJsonPath('recordsFiltered', 1)
+            ->assertJsonPath('data.0.id', $order->id);
+        $this->getJson(route('orders.fetch', ['status' => Order::STATUS_NEW_ORDER]))->assertOk()
+            ->assertJsonPath('recordsFiltered', 2);
+
+        Excel::fake();
+        $this->freezeTime();
+        $this->get(route('orders.exportExcel', $filters))->assertOk();
+        Excel::assertDownloaded('orders-'.now()->format('Y-m-d_H-i-s').'.csv',
+            fn (OrdersExport $export) => $export->query()->pluck('id')->all() === [$order->id]);
     }
 
     public function test_dashboard_status_link_selects_the_filter_and_lists_matching_orders(): void

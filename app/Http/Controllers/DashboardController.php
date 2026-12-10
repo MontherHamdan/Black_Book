@@ -146,7 +146,8 @@ class DashboardController extends Controller
 
         // 🟢 1. إذا كان المستخدم مصمم: يرى فقط ملاحظات متابعة طلباته
         if (!$authUser->isAdmin() && $authUser->isDesigner()) {
-            $designerNotes = Order::where('designer_id', $authUser->id)
+            $designerNotes = Order::notDispatched()
+                ->where('designer_id', $authUser->id)
                 ->where(function ($q) {
                     $q->where('designer_read_notes', false)
                         ->orWhereNull('designer_read_notes');
@@ -162,10 +163,11 @@ class DashboardController extends Controller
         // 🟢 2. إذا كان المستخدم آدمن أو مشرف: يرى كل الملاحظات + إحصائيات العقوبات
         elseif ($authUser->isAdmin() || $isSupervisor) {
 
-            $designerNotes = Order::where(function ($q) {
-                $q->where('designer_read_notes', false)
-                    ->orWhereNull('designer_read_notes');
-            })
+            $designerNotes = Order::notDispatched()
+                ->where(function ($q) {
+                    $q->where('designer_read_notes', false)
+                        ->orWhereNull('designer_read_notes');
+                })
                 ->where(function ($q) {
                     $q->whereNotNull('design_followup_note')->where('design_followup_note', '!=', '')
                         ->orWhereNotNull('binding_followup_note')->where('binding_followup_note', '!=', '')

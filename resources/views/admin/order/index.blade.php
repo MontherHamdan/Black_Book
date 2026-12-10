@@ -819,6 +819,7 @@
             // متغير اسم المجموعة المختارة (خارج DataTable حتى تقدر الـ ajax data function تقرأها)
             let selectedGroupName = '';
             const initialStatus = @json($initialStatus);
+            const initialBookType = @json($initialBookType);
             const fromDashboard = @json($fromDashboard);
 
             const table = $('#orders-table').DataTable({
@@ -834,6 +835,7 @@
                     url: '{{ route('orders.fetch') }}',
                     data: function(d) {
                         d.status = $('#statusFilter').val() ?? initialStatus;
+                        d.book_type_id = $('#bookTypeFilter').val() ?? initialBookType;
                         if (fromDashboard) d.from = 'dashboard';
                         d.additives = $('#additivesFilter').val();
                         d.date_from = $('#dateFrom').val();
@@ -1084,7 +1086,7 @@
                 initComplete: function() {
                     // 1. فلتر الحالة
                     const statusDropdown = $(`
-                        <select id="statusFilter" class="form-select" aria-label="تصفية حسب الحالة"
+                        <select id="statusFilter" name="status" class="form-select" aria-label="تصفية حسب الحالة"
                             style="width: 230px; height: 34px;">
                             <option value="">تصفية حسب الحالة</option>
                             @foreach ($statusFilters as $status => $filter)
@@ -1092,6 +1094,19 @@
                             @endforeach
                         </select>
                     `).val(initialStatus);
+
+                    const bookTypeDropdown = $('<select>', {
+                        id: 'bookTypeFilter',
+                        name: 'book_type_id',
+                        class: 'form-select',
+                        'aria-label': 'تصفية حسب المنتج',
+                        css: { width: '215px', height: '34px' }
+                    }).append(new Option('كل المنتجات', ''));
+                    const bookTypes = @js($bookTypes);
+                    bookTypes.forEach(product => {
+                        bookTypeDropdown.append(new Option(product.name_ar || product.name_en || '#' + product.id, product.id));
+                    });
+                    bookTypeDropdown.val(initialBookType);
 
                     // 2. فلتر الإضافات
                     const additivesDropdown = $(
@@ -1145,7 +1160,7 @@
                                                                                                                 </div>
                                                                                                             `);
 
-                    $('#orders-table_filter').append(designerDropdown, statusDropdown, additivesDropdown, groupSearchWidget);
+                    $('#orders-table_filter').append(designerDropdown, statusDropdown, bookTypeDropdown, additivesDropdown, groupSearchWidget);
 
                     // ---- Logic: Group Autocomplete ----
                     function renderGroupList(filter) {
@@ -1213,13 +1228,13 @@
                     // (already wired via d.code_name below — update the DataTable data fn)
 
                     // 5. تفعيل التحديث التلقائي عند تغيير أي فلتر
-                    $('#statusFilter, #additivesFilter, #designerFilter').on('change', function() {
-                        if (this.id === 'statusFilter') {
+                    $('#statusFilter, #bookTypeFilter, #additivesFilter, #designerFilter').on('change', function() {
+                        if (this.name) {
                             const url = new URL(window.location.href);
                             if (this.value) {
-                                url.searchParams.set('status', this.value);
+                                url.searchParams.set(this.name, this.value);
                             } else {
-                                url.searchParams.delete('status');
+                                url.searchParams.delete(this.name);
                             }
                             window.history.replaceState(window.history.state, '', url);
                         }
@@ -1248,6 +1263,7 @@
 
                 const params = new URLSearchParams({
                     status: status,
+                    book_type_id: $('#bookTypeFilter').val() || '',
                     additives: additives,
                     search: search,
                     date_from: dateFrom,

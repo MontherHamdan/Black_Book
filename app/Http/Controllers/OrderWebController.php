@@ -43,16 +43,20 @@ class OrderWebController extends Controller
         $discountCodes = DiscountCode::select('id', 'discount_code', 'code_name')
             ->orderBy('code_name')
             ->get();
+        $bookTypes = BookType::withTrashed()->orderBy('name_ar')->get(['id', 'name_ar', 'name_en']);
         $statusFilters = $this->getAllowedStatuses($request->user());
         $allowedStatuses = $statusFilters;
         unset($allowedStatuses[Order::STATUS_OUT_FOR_DELIVERY]);
 
         $status = $request->query('status');
         $initialStatus = is_string($status) && array_key_exists($status, $statusFilters) ? $status : '';
+        $bookTypeId = filter_var($request->query('book_type_id'), FILTER_VALIDATE_INT);
+        $initialBookType = $bookTypeId && $bookTypes->contains('id', $bookTypeId) ? $bookTypeId : null;
         $fromDashboard = $request->query('from') === 'dashboard';
 
         return view('admin.order.index', compact(
             'designers', 'allowedStatuses', 'discountCodes', 'statusFilters', 'initialStatus', 'fromDashboard',
+            'bookTypes', 'initialBookType',
         ));
     }
 
@@ -427,6 +431,7 @@ class OrderWebController extends Controller
      */
     public function fetchOrders(Request $request)
     {
+        $filters = $request->validate(['book_type_id' => 'nullable|integer|min:1']);
         $perPage = $request->input('length', 100);
         $page = ($request->input('start', 0) / max($perPage, 1)) + 1;
 
@@ -530,6 +535,10 @@ class OrderWebController extends Controller
         // 🎯 فلتر الحالة
         if (! empty($statusFilter)) {
             $query->where('status', $statusFilter);
+        }
+
+        if (isset($filters['book_type_id'])) {
+            $query->where('book_type_id', $filters['book_type_id']);
         }
 
         // 🟡 فلتر الإضافات
@@ -1452,8 +1461,10 @@ class OrderWebController extends Controller
      */
     public function exportExcel(Request $request)
     {
+        $productFilter = $request->validate(['book_type_id' => 'nullable|integer|min:1']);
         $filters = [
             'status' => $request->get('status'),
+            'book_type_id' => $productFilter['book_type_id'] ?? null,
             'additives' => $request->get('additives'),
             'search' => $request->get('search'),
             'date_from' => $request->get('date_from'),

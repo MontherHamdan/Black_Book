@@ -12,27 +12,43 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\URL;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class CustomerController extends Controller
 {
     public function login(Request $request, CustomerAccountService $accounts)
     {
-        $data = $request->validate(['phone' => 'required|string|max:30', 'password' => 'required|string|max:255']);
+        $data = $request->validate([
+            'phone' => 'required|string|max:30',
+            'name' => 'required_without:password|nullable|string|max:255',
+            'password' => 'nullable|string|max:255',
+        ], ['name.required_without' => 'أدخل الاسم الذي استخدمته عند الطلب.']);
         $phone = CustomerPhone::normalize($data['phone']);
-        $customer = Customer::where('phone', $phone)->first();
-        $password = $data['password'];
-        if ($customer && $customer->password_changed_at === null) {
-            try {
-                $password = CustomerPhone::normalize($password);
-            } catch (ValidationException $e) { /* Check the supplied password below. */
-            }
-        }
-        if (! $customer || ! Hash::check($password, $customer->password)) {
-            throw ValidationException::withMessages(['phone' => 'رقم الهاتف أو كلمة السر غير صحيحة.']);
-        }
 
-        return response()->json(['customer' => $customer, 'customer_token' => $accounts->token($customer)]);
+        return DB::transaction(function () use ($accounts, $data, $phone) {
+            $customer = Customer::where('phone', $phone)->lockForUpdate()->first();
+            $password = $data['password'] ?? null;
+
+            if ($password === null) {
+                if (! $customer || $customer->password_changed_at !== null
+                    || Str::squish($data['name']) !== Str::squish($customer->name)
+                    || ! Hash::check($phone, $customer->password)) {
+                    throw ValidationException::withMessages(['name' => 'تعذّر تسجيل الدخول. تأكد من الاسم ورقم الهاتف المستخدمين عند الطلب.']);
+                }
+            } else {
+                if ($customer && $customer->password_changed_at === null) {
+                    try {
+                        $password = CustomerPhone::normalize($password);
+                    } catch (ValidationException $e) { /* Check the supplied password below. */ }
+                }
+                if (! $customer || ! Hash::check($password, $customer->password)) {
+                    throw ValidationException::withMessages(['phone' => 'رقم الهاتف أو كلمة السر غير صحيحة.']);
+                }
+            }
+
+            return response()->json(['customer' => $customer, 'customer_token' => $accounts->token($customer)]);
+        }, 3);
     }
 
     private function customer(): Customer

@@ -28,6 +28,9 @@ class CustomerOrderEditingTest extends TestCase
             $table->boolean('is_group')->default(false);
             $table->string('discount_type')->nullable();
             $table->decimal('discount_value', 10, 2)->nullable();
+            $table->string('user_phone_number')->nullable();
+            $table->string('delivery_number_two')->nullable();
+            $table->unsignedBigInteger('university_id')->nullable();
         });
         Schema::create('plans', function ($table) {
             $table->id();
@@ -149,7 +152,10 @@ class CustomerOrderEditingTest extends TestCase
     public function test_group_order_keeps_its_delivery_details_when_the_customer_edits_other_fields(): void
     {
         DB::table('plans')->insert(['title' => 'Group', 'min_orders' => 1, 'discount_price' => 2]);
-        $codeId = DB::table('discount_codes')->insertGetId(['is_group' => true]);
+        $codeId = DB::table('discount_codes')->insertGetId([
+            'is_group' => true, 'university_id' => 1,
+            'user_phone_number' => '0791234567', 'delivery_number_two' => '0781234567',
+        ]);
         $order = $this->checkout(['discount_code_id' => $codeId, 'delivery_number_two' => '0781234567']);
 
         $deliveryChanges = [

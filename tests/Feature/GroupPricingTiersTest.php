@@ -51,6 +51,8 @@ class GroupPricingTiersTest extends TestCase
         });
         Schema::table('orders', function (Blueprint $table) {
             $table->unsignedBigInteger('discount_code_id')->nullable();
+            foreach (['governorate_id', 'city_id', 'area_id'] as $field) $table->unsignedBigInteger($field)->nullable();
+            $table->string('delivery_number_two')->nullable();
             $table->string('logestechs_order_id')->nullable();
             $table->timestamp('dispatched_at')->nullable();
         });
@@ -653,6 +655,7 @@ class GroupPricingTiersTest extends TestCase
         Plan::create(['title' => 'Three to ten', 'book_price' => 20, 'min_orders' => 3, 'max_orders' => 10, 'discount_price' => 3]);
         $this->large->update(['discount_price' => 5]);
         $code = $this->code('CHECKOUT', $this->large);
+        $code->update(['university_id' => 1, 'user_phone_number' => '0790000000']);
         DB::table('book_types')->where('id', 1)->update(['price' => 20]);
         DB::table('page_options')->insert(['pages' => 150, 'extra_price' => 0]);
         $payload = ['user_gender' => 'female', 'book_type_id' => 1, 'book_design_id' => 1,

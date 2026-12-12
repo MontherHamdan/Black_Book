@@ -38,6 +38,12 @@ class DiscountCodeController extends Controller
         $effectiveDiscount = $discount->effectiveDiscount($count === null ? null : $count + 1);
         // Open ladder-priced groups change price as members join; the code's own plan is only shown to the customer.
         $provisional = app(\App\Services\GroupPricing::class)->managed($discount);
+        $deliveryTarget = $discount->deliveryTarget();
+        $deliveryLocation = match ($deliveryTarget) {
+            'university' => $discount->university?->name,
+            'home' => implode(' - ', array_filter([$discount->governorate?->name_ar, $discount->city?->name_ar, $discount->area?->name_ar])),
+            default => null,
+        };
 
         return response()->json([
             'success' => true,
@@ -56,7 +62,8 @@ class DiscountCodeController extends Controller
             'is_group' => (bool) $discount->is_group,
             'user_phone_number' => $discount->user_phone_number,
             'delivery_number_two' => $discount->delivery_number_two,
-            'delivery_target' => $discount->university_id ? 'university' : ($discount->governorate_id ? 'home' : null),
+            'delivery_target' => $deliveryTarget,
+            'delivery_location' => $deliveryLocation,
             'university_id' => $discount->university_id,
             'governorate_id' => $discount->governorate_id,
             'city_id' => $discount->city_id,

@@ -70,6 +70,11 @@ class DiscountCode extends Model
         return $this->belongsTo(Plan::class);
     }
 
+    public function deliveryTarget(): ?string
+    {
+        return $this->university_id ? 'university' : ($this->governorate_id ? 'home' : null);
+    }
+
     public function university()
     {
         return $this->belongsTo(University::class);

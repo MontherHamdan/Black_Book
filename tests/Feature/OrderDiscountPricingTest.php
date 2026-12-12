@@ -94,6 +94,7 @@ class OrderDiscountPricingTest extends TestCase
 
         return DiscountCode::create([
             'discount_code' => 'GROUP5', 'is_group' => true, 'plan_id' => $plan->id,
+            'user_phone_number' => '0790000000', 'university_id' => 1,
         ]);
     }
 
@@ -204,6 +205,39 @@ class OrderDiscountPricingTest extends TestCase
         $this->getJson($check)->assertUnprocessable()->assertJsonPath('message', 'انتهت صلاحية كود الخصم.');
         $this->postJson('/api/v1/orders', $checkout)->assertUnprocessable()->assertJsonValidationErrors('discount_code_id');
         $this->assertDatabaseCount('orders', 1);
+    }
+
+    public function test_checkout_copies_group_delivery_from_the_code(): void
+    {
+        $code = $this->groupCode();
+        DB::table('universities')->insert(['id' => 2]);
+        $code->update(['university_id' => 2, 'user_phone_number' => '0781234567', 'delivery_number_two' => '0771234567']);
+        $payload = $this->payload(['discount_code_id' => $code->id, 'delivery_number_two' => '0791234567']);
+
+        $this->postJson('/api/v1/orders', $payload)->assertCreated()
+            ->assertJsonPath('order.delivery_target', 'university')
+            ->assertJsonPath('order.delivery_university_id', 2)
+            ->assertJsonPath('order.university_id', 1)
+            ->assertJsonPath('order.governorate_id', null)
+            ->assertJsonPath('order.delivery_number_one', '0781234567')
+            ->assertJsonPath('order.delivery_number_two', '0771234567')
+            ->assertJsonPath('order.user_phone_number', '0790000000');
+
+        $code->update(['university_id' => null, 'governorate_id' => 1, 'city_id' => 1, 'area_id' => 1, 'delivery_number_two' => null]);
+        $this->postJson('/api/v1/orders', array_replace($payload, [
+            'delivery_target' => 'university', 'delivery_university_id' => 999,
+            'governorate_id' => 999, 'city_id' => 999, 'area_id' => 999,
+        ]))->assertCreated()
+            ->assertJsonPath('order.delivery_target', 'home')
+            ->assertJsonPath('order.delivery_university_id', null)
+            ->assertJsonPath('order.governorate_id', 1)
+            ->assertJsonPath('order.city_id', 1)
+            ->assertJsonPath('order.area_id', 1)
+            ->assertJsonPath('order.delivery_number_two', null);
+
+        $code->update(['area_id' => null]);
+        $this->postJson('/api/v1/orders', $payload)->assertUnprocessable()->assertJsonValidationErrors('discount_code_id');
+        $this->assertDatabaseCount('orders', 2);
     }
 
     #[DataProvider('individualDiscounts')]

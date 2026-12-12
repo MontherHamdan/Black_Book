@@ -3,8 +3,10 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\DiscountCode;
 use App\Models\Order;
 use App\Models\SvgName;
+use App\Services\OrderInput;
 use App\Services\OrderPricingService;
 use App\Services\CustomDesignOrderService;
 use App\Support\ArabicNameNormalizer;
@@ -28,22 +30,17 @@ class OrderController extends Controller
      */
     public function store(Request $request)
     {
-        $data = app(\App\Services\OrderInput::class)->validate($request);
-
-        // default متوافق مع الداتا الحالية
-        $data['status'] = $data['status'] ?? Order::STATUS_NEW_ORDER;
-
-        $data['back_image_ids'] = json_encode($data['back_image_ids'] ?? []);
-        $data['transparent_printing_ids'] = json_encode($data['transparent_printing_ids'] ?? []);
-
-        
-
-        $data['address'] = $data['address'] ?? '';
-
+        $discountId = $request->validate(['discount_code_id' => 'nullable|integer'])['discount_code_id'] ?? null;
+        $input = app(OrderInput::class);
         $accounts = app(\App\Services\CustomerAccountService::class);
-        [$order, $customer, $token] = DB::transaction(function () use ($request, $data, $accounts) {
-            $code = empty($data['discount_code_id']) ? null
-                : \App\Models\DiscountCode::lockForUpdate()->find($data['discount_code_id']);
+        [$order, $customer, $token] = DB::transaction(function () use ($request, $discountId, $input, $accounts) {
+            $code = $discountId === null ? null : DiscountCode::lockForUpdate()->find($discountId);
+            $data = $input->validate($request, validateDelivery: ! $code?->is_group);
+            $data['status'] = Order::STATUS_NEW_ORDER;
+            $data['back_image_ids'] = json_encode($data['back_image_ids'] ?? []);
+            $data['transparent_printing_ids'] = json_encode($data['transparent_printing_ids'] ?? []);
+            $data['address'] = '';
+
             $customer = $accounts->forCheckout($request, $data);
             unset($data['customer_password']);
             $data['customer_id'] = $customer->id;
@@ -57,6 +54,9 @@ class OrderController extends Controller
                     if ($message !== null) {
                         throw ValidationException::withMessages(['discount_code_id' => $message]);
                     }
+                }
+                if ($code?->is_group) {
+                    $data += $input->groupDelivery($code);
                 }
                 $validation = $this->pricingService->validateFrontendPrices(
                     $data, $data['final_price'] ?? null,

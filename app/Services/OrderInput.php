@@ -2,13 +2,48 @@
 
 namespace App\Services;
 
+use App\Models\DiscountCode;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class OrderInput
 {
+    private const DELIVERY_RULES = [
+        'delivery_number_one' => 'required|string|max:20',
+        'delivery_number_two' => 'nullable|string|max:20',
+        'delivery_target' => 'required|in:home,university',
+        'governorate_id' => 'required_if:delivery_target,home|nullable|exists:governorates,id',
+        'city_id' => 'required_if:delivery_target,home|nullable|exists:cities,id',
+        'area_id' => 'required_if:delivery_target,home|nullable|exists:areas,id',
+        'delivery_university_id' => 'required_if:delivery_target,university|nullable|exists:universities,id',
+    ];
+
+    public function groupDelivery(DiscountCode $code): array
+    {
+        $target = $code->deliveryTarget();
+        $home = $target === 'home';
+        $delivery = [
+            'delivery_number_one' => $code->user_phone_number,
+            'delivery_number_two' => filled($code->delivery_number_two) ? $code->delivery_number_two : null,
+            'delivery_target' => $target,
+            'governorate_id' => $home ? $code->governorate_id : null,
+            'city_id' => $home ? $code->city_id : null,
+            'area_id' => $home ? $code->area_id : null,
+            'delivery_university_id' => $target === 'university' ? $code->university_id : null,
+        ];
+        $validator = Validator::make($delivery, self::DELIVERY_RULES);
+        if ($validator->fails()) {
+            throw ValidationException::withMessages([
+                'discount_code_id' => 'معلومات التوصيل لكود المجموعة غير مكتملة. تواصل معنا لإكمالها.',
+            ]);
+        }
+
+        return $validator->validated();
+    }
+
     public function validate(Request $request, bool $validateDelivery = true): array
     {
         $validator = Validator::make($request->all(), [
@@ -55,15 +90,7 @@ class OrderInput
             // 🔥 تصحيح 2: تعديل الاسم والنوع (مفرد وليس مصفوفة لأنه BigInt)
             'transparent_printing_id' => 'nullable|exists:user_images,id',
 
-            ...($validateDelivery ? [
-                'delivery_number_one' => 'required|string|max:20',
-                'delivery_number_two' => 'nullable|string|max:20',
-                'delivery_target' => 'required|in:home,university',
-                'governorate_id' => 'nullable|exists:governorates,id',
-                'city_id' => 'nullable|exists:cities,id',
-                'area_id' => 'nullable|exists:areas,id',
-                'delivery_university_id' => 'nullable|exists:universities,id',
-            ] : []),
+            ...($validateDelivery ? self::DELIVERY_RULES : []),
 
             'final_price' => 'nullable|numeric|min:0',
             'final_price_with_discount' => 'nullable|numeric|min:0',
@@ -80,9 +107,13 @@ class OrderInput
             'diploma_major_id' => 'required_if:user_type,diploma|prohibited_if:user_type,university|exists:diploma_majors,id',
         ], [
             'svg_title.max' => 'عبارة الدفتر لازم تكون :max حرف أو أقل.',
+            'governorate_id.required_if' => 'The governorate is required when delivery target is home.',
+            'city_id.required_if' => 'The city is required when delivery target is home.',
+            'area_id.required_if' => 'The area is required when delivery target is home.',
+            'delivery_university_id.required_if' => 'The delivery university is required when delivery target is university.',
         ]);
 
-        $validator->after(function ($validator) use ($request, $validateDelivery) {
+        $validator->after(function ($validator) use ($request) {
             $bookDesignId = $request->input('book_design_id');
 
             $customDesignImageIds = $request->input('custom_design_image_id', []);
@@ -97,25 +128,7 @@ class OrderInput
                 $validator->errors()->add('custom_design_image_id', $msg);
             }
 
-            // 1) منطق وجهة التوصيل
-            $deliveryTarget = $validateDelivery ? $request->input('delivery_target') : null;
-            if ($deliveryTarget === 'home') {
-                if (empty($request->input('governorate_id'))) {
-                    $validator->errors()->add('governorate_id', 'The governorate is required when delivery target is home.');
-                }
-                if (empty($request->input('city_id'))) {
-                    $validator->errors()->add('city_id', 'The city is required when delivery target is home.');
-                }
-                if (empty($request->input('area_id'))) {
-                    $validator->errors()->add('area_id', 'The area is required when delivery target is home.');
-                }
-            } elseif ($deliveryTarget === 'university') {
-                if (empty($request->input('delivery_university_id'))) {
-                    $validator->errors()->add('delivery_university_id', 'The delivery university is required when delivery target is university.');
-                }
-            }
-
-            // 2) منطق university / diploma + majors
+            // منطق university / diploma + majors
             $userType = $request->input('user_type');
 
             if ($userType === 'university') {

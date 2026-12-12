@@ -81,7 +81,8 @@ class CustomerOrderEditing
         if ($input['user_type'] === 'university') unset($input['diploma_id'], $input['diploma_major_id']);
         else unset($input['university_id'], $input['university_major_id']);
         if ($input['gift_type'] !== 'custom') $input['custom_gift_upload_id'] = null;
-        $data = app(OrderInput::class)->validate(new Request($input));
+        $deliveryLocked = $order->isGroupOrder();
+        $data = app(OrderInput::class)->validate(new Request($input), validateDelivery: ! $deliveryLocked);
 
         if (! empty($data['book_design_id'])) {
             $design = \App\Models\BookDesign::find($data['book_design_id']);
@@ -113,7 +114,11 @@ class CustomerOrderEditing
         $data['final_price_with_discount'] = $prices['price_with_discount'];
         // Clear selections that no longer apply after changing delivery or study type.
         foreach ($data['user_type'] === 'university' ? ['diploma_id', 'diploma_major_id'] : ['university_id', 'university_major_id'] as $field) $data[$field] = null;
-        foreach ($data['delivery_target'] === 'home' ? ['delivery_university_id'] : ['governorate_id', 'city_id', 'area_id'] as $field) $data[$field] = null;
+        if (! $deliveryLocked) {
+            foreach ($data['delivery_target'] === 'home' ? ['delivery_university_id'] : ['governorate_id', 'city_id', 'area_id'] as $field) {
+                $data[$field] = null;
+            }
+        }
         return $data;
     }
 

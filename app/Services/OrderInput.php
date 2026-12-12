@@ -9,7 +9,7 @@ use Illuminate\Validation\Rule;
 
 class OrderInput
 {
-    public function validate(Request $request): array
+    public function validate(Request $request, bool $validateDelivery = true): array
     {
         $validator = Validator::make($request->all(), [
             'customer_password' => 'nullable|string|max:255',
@@ -55,19 +55,15 @@ class OrderInput
             // 🔥 تصحيح 2: تعديل الاسم والنوع (مفرد وليس مصفوفة لأنه BigInt)
             'transparent_printing_id' => 'nullable|exists:user_images,id',
 
-            'delivery_number_one' => 'required|string|max:20',
-            'delivery_number_two' => 'nullable|string|max:20',
-
-            // 🚚 وجهة التوصيل
-            'delivery_target' => 'required|in:home,university',
-
-            // إذا كانت الوجهة بيت → محافظة / مدينة / منطقة مطلوبة
-            'governorate_id' => 'nullable|exists:governorates,id',
-            'city_id' => 'nullable|exists:cities,id',
-            'area_id' => 'nullable|exists:areas,id',
-
-            // إذا كانت الوجهة جامعة → جامعة التوصيل مطلوبة
-            'delivery_university_id' => 'nullable|exists:universities,id',
+            ...($validateDelivery ? [
+                'delivery_number_one' => 'required|string|max:20',
+                'delivery_number_two' => 'nullable|string|max:20',
+                'delivery_target' => 'required|in:home,university',
+                'governorate_id' => 'nullable|exists:governorates,id',
+                'city_id' => 'nullable|exists:cities,id',
+                'area_id' => 'nullable|exists:areas,id',
+                'delivery_university_id' => 'nullable|exists:universities,id',
+            ] : []),
 
             'final_price' => 'nullable|numeric|min:0',
             'final_price_with_discount' => 'nullable|numeric|min:0',
@@ -86,7 +82,7 @@ class OrderInput
             'svg_title.max' => 'عبارة الدفتر لازم تكون :max حرف أو أقل.',
         ]);
 
-        $validator->after(function ($validator) use ($request) {
+        $validator->after(function ($validator) use ($request, $validateDelivery) {
             $bookDesignId = $request->input('book_design_id');
 
             $customDesignImageIds = $request->input('custom_design_image_id', []);
@@ -102,7 +98,7 @@ class OrderInput
             }
 
             // 1) منطق وجهة التوصيل
-            $deliveryTarget = $request->input('delivery_target');
+            $deliveryTarget = $validateDelivery ? $request->input('delivery_target') : null;
             if ($deliveryTarget === 'home') {
                 if (empty($request->input('governorate_id'))) {
                     $validator->errors()->add('governorate_id', 'The governorate is required when delivery target is home.');

@@ -23,7 +23,18 @@ class CustomerOrderEditingTest extends TestCase
     {
         parent::setUp();
         $this->createDesignTestSchema();
-        Schema::create('discount_codes', fn ($table) => $table->id());
+        Schema::create('discount_codes', function ($table) {
+            $table->id();
+            $table->boolean('is_group')->default(false);
+            $table->string('discount_type')->nullable();
+            $table->decimal('discount_value', 10, 2)->nullable();
+        });
+        Schema::create('plans', function ($table) {
+            $table->id();
+            $table->string('title');
+            $table->unsignedInteger('min_orders');
+            $table->decimal('discount_price', 10, 2);
+        });
         (require database_path('migrations/2026_12_05_120000_add_display_order_to_book_decorations.php'))->up();
         Schema::table('book_designs', function ($table) {
             $table->softDeletes();
@@ -133,6 +144,53 @@ class CustomerOrderEditingTest extends TestCase
         $this->get($links->json('preview'))->assertOk()->assertSee('ليان المعدّل')->assertSee('15.00');
         // Reusing the old editor cannot overwrite the just-saved order.
         $this->patchJson('/api/v1/customer/orders/'.$order->id, $payload)->assertConflict();
+    }
+
+    public function test_group_order_keeps_its_delivery_details_when_the_customer_edits_other_fields(): void
+    {
+        DB::table('plans')->insert(['title' => 'Group', 'min_orders' => 1, 'discount_price' => 2]);
+        $codeId = DB::table('discount_codes')->insertGetId(['is_group' => true]);
+        $order = $this->checkout(['discount_code_id' => $codeId, 'delivery_number_two' => '0781234567']);
+
+        $deliveryChanges = [
+            'delivery_target' => 'home',
+            'delivery_university_id' => null,
+            'governorate_id' => 999,
+            'city_id' => 999,
+            'area_id' => 999,
+            'delivery_number_one' => '0771234567',
+            'delivery_number_two' => null,
+        ];
+        $deliveryFields = array_keys($deliveryChanges);
+        $originalDelivery = $order->only($deliveryFields);
+        $payload = $this->payload($order, $deliveryChanges + [
+            'pages_number' => 200, 'expected_base_price' => 15, 'expected_total' => 13,
+        ]);
+        $endpoint = '/api/v1/customer/orders/'.$order->id;
+
+        $this->postJson($endpoint.'/quote', $payload)->assertOk()->assertJsonPath('total', 13);
+        $this->patchJson($endpoint, $payload)->assertOk();
+
+        $order->refresh();
+        $this->assertSame($originalDelivery, $order->only($deliveryFields));
+        $this->assertEquals(200, $order->pages_number);
+        $this->assertEquals(13, $order->final_price_with_discount);
+        $this->assertSame([], array_intersect($deliveryFields, array_keys(OrderEditEvent::firstOrFail()->changes)));
+    }
+
+    public function test_individual_discount_order_allows_the_customer_to_edit_delivery_phones(): void
+    {
+        $codeId = DB::table('discount_codes')->insertGetId(['discount_type' => 'byJd', 'discount_value' => 1]);
+        $order = $this->checkout(['discount_code_id' => $codeId]);
+        $this->patchJson('/api/v1/customer/orders/'.$order->id, $this->payload($order, [
+            'delivery_number_one' => '0771234567',
+            'delivery_number_two' => '0781234567',
+            'expected_total' => 12,
+        ]))->assertOk();
+
+        $order->refresh();
+        $this->assertSame('0771234567', $order->delivery_number_one);
+        $this->assertSame('0781234567', $order->delivery_number_two);
     }
 
     public function test_admin_can_close_and_reopen_editing_and_stale_customer_cannot_save(): void

@@ -39,6 +39,7 @@ class OrderDiscountDetails
                 'group_discount' => $locked ? $prices['discount_amount'] : ($group['discount'] ?? null),
                 'locked' => $locked,
                 'group_plans' => $group['plans'] ?? null,
+                'group_target' => $group['target'] ?? null,
             ];
         }
 
@@ -49,6 +50,7 @@ class OrderDiscountDetails
     {
         $ladder ??= Plan::ladder();
         $count = $code->activeOrderCount();
+        $expectedCount = $code->expected_order_count;
         $linkedPlan = $code->plan;
         $required = Plan::firstDiscountThreshold($linkedPlan, $ladder);
         $currentPlan = Plan::groupPlanFor($count, $linkedPlan, $ladder);
@@ -70,6 +72,10 @@ class OrderDiscountDetails
             'required' => $required,
             'discount' => max(0, (float) ($currentPlan?->discount_price ?? 0)),
             'incomplete' => $required !== null && $count < $required,
+            'target' => $expectedCount === null ? null : [
+                'count' => $expectedCount,
+                'remaining' => max(0, $expectedCount - $count),
+            ],
             'plans' => [
                 'current' => $currentPlan ? $planDetails($currentPlan) : null,
                 'next' => $nextPlan ? $planDetails($nextPlan) + ['remaining' => $nextPlan->min_orders - $count] : null,

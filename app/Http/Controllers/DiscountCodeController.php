@@ -18,6 +18,7 @@ class DiscountCodeController extends Controller
         'starts_on' => 'nullable|date_format:Y-m-d',
         'ends_on' => 'nullable|date_format:Y-m-d',
     ];
+    private const EXPECTED_ORDER_COUNT_RULE = 'nullable|integer|min:1|max:1000000';
 
     public function __construct()
     {
@@ -65,6 +66,7 @@ class DiscountCodeController extends Controller
 
         if ($isGroup) {
             $rules['plan_id'] = 'required|exists:plans,id';
+            $rules['expected_order_count'] = self::EXPECTED_ORDER_COUNT_RULE;
             $data['discount_value'] = null;
             $data['discount_type'] = null;
             $rules['user_phone_number'] = 'required|string|max:20';
@@ -86,6 +88,7 @@ class DiscountCodeController extends Controller
 
         if ($isGroup) {
             $data['plan_id'] = $request->plan_id;
+            $data['expected_order_count'] = $validated['expected_order_count'] ?? null;
             $data['discount_value'] = null;
             $data['discount_type'] = null;
             $data['user_phone_number'] = $request->user_phone_number;
@@ -136,6 +139,7 @@ class DiscountCodeController extends Controller
 
         if ($isGroup) {
             $rules['plan_id'] = 'required|exists:plans,id';
+            $rules['expected_order_count'] = self::EXPECTED_ORDER_COUNT_RULE;
             $rules['user_phone_number'] = 'required|string|max:20';
             $rules['delivery_number_two'] = 'nullable|string|max:20';
 
@@ -165,6 +169,9 @@ class DiscountCodeController extends Controller
 
         if ($isGroup) {
             $data['plan_id'] = $request->plan_id;
+            if (array_key_exists('expected_order_count', $validated)) {
+                $data['expected_order_count'] = $validated['expected_order_count'];
+            }
             $data['discount_value'] = null;
             $data['discount_type'] = null;
 
@@ -184,6 +191,7 @@ class DiscountCodeController extends Controller
             }
         } else {
             $data['plan_id'] = null;
+            $data['expected_order_count'] = null;
             $data['discount_value'] = $request->discount_value;
             $data['discount_type'] = $request->discount_type;
 

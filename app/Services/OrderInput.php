@@ -82,6 +82,8 @@ class OrderInput
 
             'diploma_id' => 'required_if:user_type,diploma|prohibited_if:user_type,university|exists:diplomas,id',
             'diploma_major_id' => 'required_if:user_type,diploma|prohibited_if:user_type,university|exists:diploma_majors,id',
+        ], [
+            'svg_title.max' => 'عبارة الدفتر لازم تكون :max حرف أو أقل.',
         ]);
 
         $validator->after(function ($validator) use ($request) {

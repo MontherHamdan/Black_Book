@@ -6,13 +6,17 @@ use Illuminate\Validation\ValidationException;
 
 class CustomerPhone
 {
-    public static function normalize(string $value, string $field = 'phone'): string
+    public static function asciiDigits(string $value): string
     {
-        $value = strtr($value, array_combine(
+        return strtr($value, array_combine(
             preg_split('//u', '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹', -1, PREG_SPLIT_NO_EMPTY),
             str_split('01234567890123456789')
         ));
-        $phone = preg_replace('/[\s().-]/u', '', $value) ?? '';
+    }
+
+    public static function normalize(string $value, string $field = 'phone'): string
+    {
+        $phone = preg_replace('/[\s().-]/u', '', self::asciiDigits($value)) ?? '';
         if (str_starts_with($phone, '00')) {
             $phone = '+'.substr($phone, 2);
         }

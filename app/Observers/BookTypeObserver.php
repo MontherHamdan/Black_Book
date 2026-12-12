@@ -12,9 +12,9 @@ class BookTypeObserver
         Cache::forget('book_types');
     }
 
-    public function deleted(BookType $_bookType): void
+    public function deleted(BookType $bookType): void
     {
-        Cache::forget('book_types');
+        $bookType->getConnection()->afterCommit(fn () => Cache::forget('book_types'));
     }
 
     public function restored(BookType $_bookType): void

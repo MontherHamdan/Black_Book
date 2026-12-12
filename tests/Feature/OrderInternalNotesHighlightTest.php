@@ -210,14 +210,20 @@ class OrderInternalNotesHighlightTest extends TestCase
         $order = Order::create(['book_type_id' => $book->id, 'status' => Order::STATUS_NEW_ORDER]);
         Order::create(['book_type_id' => $book->id, 'status' => Order::STATUS_RECEIVED]);
         Order::create(['book_type_id' => $otherBook->id, 'status' => Order::STATUS_NEW_ORDER]);
-        $book->delete();
+        $otherBook->delete();
 
         $filters = ['book_type_id' => $book->id, 'status' => Order::STATUS_NEW_ORDER];
         $admin = (new User)->forceFill(['id' => 1, 'name' => 'Admin', 'role' => User::ROLE_ADMIN]);
         $this->actingAs($admin)->get(route('orders.index', $filters))->assertOk()
             ->assertViewHas('initialBookType', $book->id)
-            ->assertViewHas('bookTypes', fn ($bookTypes) => $bookTypes->contains('id', $book->id))
+            ->assertViewHas('bookTypes', fn ($bookTypes) => $bookTypes->contains('id', $book->id)
+                && ! $bookTypes->contains('id', $otherBook->id))
             ->assertSee('تصفية حسب المنتج');
+
+        $archivedFilter = ['book_type_id' => $otherBook->id];
+        $this->get(route('orders.index', $archivedFilter))->assertOk()->assertViewHas('initialBookType', null);
+        $this->getJson(route('orders.fetch', $archivedFilter))->assertUnprocessable()->assertJsonValidationErrors('book_type_id');
+        $this->getJson(route('orders.exportExcel', $archivedFilter))->assertUnprocessable()->assertJsonValidationErrors('book_type_id');
 
         $this->getJson(route('orders.fetch', $filters))->assertOk()
             ->assertJsonPath('recordsTotal', 3)

@@ -3,11 +3,12 @@
 namespace App\Http\Controllers;
 
 use App\Models\Order;
+use App\Support\OrderSearch;
 use Illuminate\Http\Request;
 
 class NotebookBindingController extends Controller
 {
-    public function index()
+    public function index(Request $request)
     {
         $user = auth()->user();
 
@@ -15,13 +16,19 @@ class NotebookBindingController extends Controller
             abort(403, 'غير مصرح لك بدخول هذه الصفحة.');
         }
 
-        $orders = Order::with(['bookType', 'designer', 'discountCode'])
-            ->where('status', 'preparing')
-            ->whereNotNull('designer_design_file')
-            ->orderBy('updated_at', 'desc')
-            ->paginate(12);
+        $search = $request->query('search');
+        $search = is_string($search) ? trim($search) : '';
+        $query = Order::with(['bookType', 'designer', 'discountCode'])
+            ->where('status', Order::STATUS_PREPARING)
+            ->whereNotNull('designer_design_file');
+        if ($search !== '') {
+            OrderSearch::apply($query, $search);
+        }
 
-        return view('admin.binding.index', compact('orders'));
+        $orders = $query->orderByDesc('updated_at')->orderByDesc('id')->paginate(12)
+            ->appends(['search' => $search === '' ? null : $search]);
+
+        return view('admin.binding.index', compact('orders', 'search'));
     }
 
     /**

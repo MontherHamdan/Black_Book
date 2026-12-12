@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Http\Controllers\DeliveryDispatchController;
 use App\Http\Controllers\DiscountCodeController;
+use App\Models\Customer;
 use App\Models\DiscountCode;
 use App\Models\Order;
 use App\Models\Plan;
@@ -48,6 +49,7 @@ class OrderDiscountPricingTest extends TestCase
                 $table->unsignedBigInteger($field)->nullable();
             }
             $table->string('logestechs_order_id')->nullable();
+            $table->string('delivery_number_two')->nullable();
             $table->timestamp('dispatched_at')->nullable();
             $table->boolean('designer_done')->default(false);
             $table->timestamp('designer_done_at')->nullable();
@@ -59,6 +61,7 @@ class OrderDiscountPricingTest extends TestCase
         (require database_path('migrations/2026_12_05_090000_give_each_group_plan_its_own_range.php'))->up();
         (require database_path('migrations/2026_12_05_100000_allow_reusing_group_discount_codes.php'))->up();
         (require database_path('migrations/2026_12_05_110000_add_availability_to_discount_codes.php'))->up();
+        (require database_path('migrations/2026_12_12_000000_add_expected_order_count_to_discount_codes.php'))->up();
         foreach (['governorates', 'cities', 'areas'] as $name) {
             Schema::create($name, function (Blueprint $table) {
                 $table->id();
@@ -460,7 +463,7 @@ class OrderDiscountPricingTest extends TestCase
         $individual = $this->shipmentOrder($individualCode);
         $other = $this->shipmentOrder($individualCode);
 
-        $viewData = app(DeliveryDispatchController::class)->index()->getData();
+        $viewData = app(DeliveryDispatchController::class)->index(request())->getData();
         $groups = $viewData['deliveryGroups'];
         $stats = $viewData['deliveryStats'];
 
@@ -490,7 +493,7 @@ class OrderDiscountPricingTest extends TestCase
             $this->shipmentOrder($individualCode);
         }
 
-        $stats = app(DeliveryDispatchController::class)->index()->getData()['deliveryStats'];
+        $stats = app(DeliveryDispatchController::class)->index(request())->getData()['deliveryStats'];
         $this->assertSame([
             'total_orders' => 55,
             'total_parcels' => 52,
@@ -575,6 +578,58 @@ class OrderDiscountPricingTest extends TestCase
         }
         $this->assertSame($batchId, $second->refresh()->group_pricing_batch_id);
         $this->assertSame('1234', $second->logestechs_order_id);
+    }
+
+    public function test_delivery_search_keeps_the_full_matching_parcel_and_supports_coupon_lookup(): void
+    {
+        $this->admin();
+        $code = $this->groupCode();
+        $code->update(['code_name' => 'دفعة الجامعة']);
+        $customer = Customer::create(['name' => 'سمر الخطيب', 'phone' => '0771234567', 'password' => 'unused']);
+        $first = $this->shipmentOrder($code, [
+            'customer_id' => $customer->id, 'username_ar' => 'ليان الحسن', 'delivery_number_two' => '0781234567',
+        ]);
+        $second = $this->shipmentOrder($code, ['username_ar' => 'مريم']);
+        app(\App\Services\GroupPricing::class)->close($code);
+        $batchKey = 'group_'.$code->id.'_'.$first->fresh()->group_pricing_batch_id;
+        $later = $this->shipmentOrder($code, ['username_ar' => 'رانيا']);
+        $individual = $this->shipmentOrder($this->ordinaryCode());
+        $outside = $this->shipmentOrder($code, ['status' => Order::STATUS_PREPARING]);
+
+        foreach (['#'.$first->id, 'ليان الحسن', 'سمر الخطيب', '0771234567', '+٩٦٢ ٧٨ ١٢٣ ٤٥٦٧'] as $search) {
+            $page = $this->get(route('delivery-dispatch.index', ['search' => $search]))->assertOk();
+            $this->assertSame(1, $page->viewData('paginatedShipments')->total());
+            $this->assertEqualsCanonicalizing([$first->id, $second->id], $page->viewData('deliveryGroups')[$batchKey]->modelKeys());
+        }
+
+        foreach (['group5', 'دفعة الجامعة'] as $search) {
+            $page = $this->get(route('delivery-dispatch.index', ['search' => $search]))->assertOk()->assertSee('مسح البحث');
+            $this->assertSame(2, $page->viewData('paginatedShipments')->total());
+            $this->assertEqualsCanonicalizing([$first->id, $second->id, $later->id], $page->viewData('deliveryGroups')->collapse()->pluck('id')->all());
+        }
+
+        $page = $this->get(route('delivery-dispatch.index', ['search' => 'save']))->assertOk();
+        $this->assertSame([$individual->id], $page->viewData('deliveryGroups')->collapse()->pluck('id')->all());
+        $this->get(route('delivery-dispatch.index', ['search' => '#'.$outside->id]))->assertOk()
+            ->assertSee('ما في شحنات مطابقة للبحث');
+    }
+
+    public function test_delivery_search_filters_before_paginating_and_keeps_the_search_in_links(): void
+    {
+        $this->admin();
+        $target = $this->ordinaryCode();
+        $oldest = $this->shipmentOrder($target);
+        for ($i = 0; $i < 50; $i++) {
+            $this->shipmentOrder($target);
+        }
+        $this->shipmentOrder($this->groupCode());
+
+        $page = $this->get(route('delivery-dispatch.index', ['search' => 'save']))->assertOk();
+        $paginator = $page->viewData('paginatedShipments');
+        $this->assertSame(51, $paginator->total());
+        $this->assertStringContainsString('search=save', $paginator->nextPageUrl());
+        $this->get($paginator->nextPageUrl())->assertOk()->assertViewHas('deliveryGroups',
+            fn ($groups) => $groups->collapse()->pluck('id')->all() === [$oldest->id]);
     }
 
     public function test_delivery_dispatch_shows_all_members_of_a_batch_on_one_page(): void

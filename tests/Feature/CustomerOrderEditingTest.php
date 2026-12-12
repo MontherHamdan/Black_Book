@@ -53,14 +53,19 @@ class CustomerOrderEditingTest extends TestCase
 
     private ?string $customerToken = null;
 
-    private function checkout(): Order
+    private function checkoutData(array $extra = []): array
     {
-        $response = $this->postJson('/api/v1/orders', [
+        return $extra + [
             'book_type_id' => 1, 'book_design_id' => 1, 'user_gender' => 'female', 'user_type' => 'university',
             'username_ar' => 'ليان', 'username_en' => 'Layan', 'user_phone_number' => '0791234567',
             'is_sponge' => false, 'pages_number' => 100, 'gift_type' => 'none', 'delivery_target' => 'university',
             'delivery_university_id' => 1, 'delivery_number_one' => '0791234567', 'university_id' => 1, 'university_major_id' => 1,
-        ])->assertCreated();
+        ];
+    }
+
+    private function checkout(array $extra = []): Order
+    {
+        $response = $this->postJson('/api/v1/orders', $this->checkoutData($extra))->assertCreated();
         Auth::forgetGuards();
         $this->customerToken = $response->json('customer_token') ?: $this->customerToken;
         $this->withHeader('Authorization', 'Bearer '.$this->customerToken);
@@ -71,6 +76,22 @@ class CustomerOrderEditingTest extends TestCase
     {
         return array_merge(['version' => app(CustomerOrderEditing::class)->version($order->fresh()),
             'expected_total' => 13, 'expected_base_price' => 13], $extra);
+    }
+
+    public function test_the_book_quote_length_limit_is_explained_in_arabic_at_checkout_and_during_editing(): void
+    {
+        $quote = str_repeat('ع', 254).'🎓';
+        $overlengthQuote = $quote.'ب';
+        $message = 'عبارة الدفتر لازم تكون 255 حرف أو أقل.';
+
+        $this->postJson('/api/v1/orders', $this->checkoutData(['svg_title' => $overlengthQuote]))
+            ->assertUnprocessable()->assertJsonPath('errors.svg_title.0', $message);
+        $this->assertDatabaseCount('orders', 0);
+
+        $order = $this->checkout(['svg_title' => $quote]);
+        $this->assertSame($quote, $order->svg_title);
+        $this->postJson('/api/v1/customer/orders/'.$order->id.'/quote', $this->payload($order, ['svg_title' => $overlengthQuote]))
+            ->assertUnprocessable()->assertJsonPath('errors.svg_title.0', $message);
     }
 
     public function test_migration_locks_existing_orders_and_new_checkout_opens_editing(): void

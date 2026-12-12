@@ -148,6 +148,42 @@
             margin-top: 2px !important;
         }
 
+        .nb-search {
+            position: relative;
+            z-index: 2;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 8px;
+            width: 100%;
+            max-width: 560px;
+            margin-top: 18px;
+        }
+
+        .nb-search input {
+            flex: 1 1 240px;
+            min-width: 0;
+            min-height: 40px;
+            padding: 8px 12px;
+            color: #fff;
+            background: rgba(15, 23, 42, 0.55);
+            border: 1px solid #a5b4fc;
+            border-radius: 12px;
+        }
+
+        .nb-search input::placeholder {
+            color: #c7d2fe;
+        }
+
+        .nb-search input:focus-visible {
+            outline: 2px solid #e0e7ff;
+            outline-offset: 2px;
+        }
+
+        .nb-search .nb-bulk-btn {
+            min-height: 40px;
+        }
+
         /* ── Bulk Download Bar ── */
         .nb-bulk-bar {
             position: relative !important;
@@ -958,7 +994,7 @@
                 <div class="nb-hero-stats">
                     <div class="nb-stat-card">
                         <span class="nb-stat-number">{{ $orders->total() }}</span>
-                        <span class="nb-stat-label">إجمالي الطلبات</span>
+                        <span class="nb-stat-label">{{ $search === '' ? 'إجمالي الطلبات' : 'نتائج البحث' }}</span>
                     </div>
                     <div class="nb-stat-card">
                         <span class="nb-stat-number">{{ $orders->count() }}</span>
@@ -966,6 +1002,16 @@
                     </div>
                 </div>
             </div>
+
+            <form class="nb-search" action="{{ route('notebook-binding.index') }}" method="GET" role="search">
+                <input type="search" name="search" value="{{ $search }}" dir="auto"
+                    aria-label="بحث برقم الطلب أو رقم الهاتف أو اسم العميل"
+                    placeholder="رقم الطلب، رقم الهاتف أو اسم العميل">
+                <button class="nb-bulk-btn" type="submit"><i class="fas fa-search" aria-hidden="true"></i> بحث</button>
+                @if($search !== '')
+                    <a class="nb-bulk-btn" href="{{ route('notebook-binding.index') }}">مسح البحث</a>
+                @endif
+            </form>
 
             {{-- ── Bulk Download Bar ── --}}
             <div class="nb-bulk-bar">
@@ -998,8 +1044,12 @@
                 <div class="nb-empty-visual">
                     <i class="fas fa-inbox"></i>
                 </div>
-                <h5>لا يوجد طلبات قيد التجهيز حالياً</h5>
-                <p>ستظهر الطلبات هنا عند تحويل حالتها إلى "قيد التجهيز".</p>
+                @if($search !== '')
+                    <h5>ما في طلبات مطابقة للبحث</h5>
+                @else
+                    <h5>لا يوجد طلبات قيد التجهيز حالياً</h5>
+                    <p>ستظهر الطلبات هنا عند تحويل حالتها إلى "قيد التجهيز".</p>
+                @endif
             </div>
         @else
 

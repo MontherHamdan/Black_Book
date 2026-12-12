@@ -83,6 +83,7 @@
                                 </select>
                                 <div class="form-text">الخطة تظهر للعميل فقط. الخصم الفعلي يتغير تلقائياً حسب عدد طلبات الكود ومدى كل خطة في صفحة الخطط.</div>
                             </div>
+                            @include('admin.discount-codes.expected-order-count', ['expectedOrderCount' => $discountCode->expected_order_count])
                         </div>
 
                         {{-- ═══ Contact & Delivery Info (Group ONLY) ═══ --}}
@@ -273,8 +274,10 @@
             const discountValueInput = document.getElementById('discount_value');
             const discountTypeSelect = document.getElementById('discount_type');
             const planSelect = document.getElementById('plan_id');
+            const expectedOrderCount = document.getElementById('expected_order_count');
 
             function toggleFields(isGroup) {
+                expectedOrderCount.disabled = !isGroup;
                 if (isGroup) {
                     individualFields.forEach(el => el.style.display = 'none');
                     groupFields.forEach(el => el.style.display = 'block');

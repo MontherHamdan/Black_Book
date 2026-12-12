@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\BookType;
 use App\Models\BookTypeSubMedia;
+use App\Models\Order;
 use App\Models\User;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\UploadedFile;
@@ -55,7 +56,7 @@ class BookTypeSubMediaUploadTest extends TestCase
 
         Schema::create('book_type_sub_media', function (Blueprint $table) {
             $table->id();
-            $table->unsignedBigInteger('book_type_id');
+            $table->foreignId('book_type_id')->constrained('book_types')->cascadeOnDelete();
             $table->string('media');
             $table->string('type');
             $table->timestamps();
@@ -134,5 +135,34 @@ class BookTypeSubMediaUploadTest extends TestCase
 
         $this->assertSame(0, BookTypeSubMedia::count());
         $this->assertCount(0, Storage::disk('public')->allFiles('book_types/sub_media'));
+    }
+
+    public function test_deletion_removes_unused_products_and_preserves_products_referenced_by_orders(): void
+    {
+        Schema::create('orders', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('book_type_id')->constrained('book_types');
+            $table->timestamps();
+            $table->softDeletes();
+        });
+        Schema::create('book_type_colors', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('book_type_id')->constrained('book_types')->cascadeOnDelete();
+            $table->integer('order_display')->nullable();
+        });
+        $unused = BookType::create(['name_ar' => 'منتج تجريبي', 'price' => 10]);
+        $unused->subMedia()->create(['type' => 'image', 'media' => 'edit.png']);
+        $orderId = DB::table('orders')->insertGetId(['book_type_id' => $this->bookType->id, 'deleted_at' => now()]);
+        $this->getJson('/api/v1/book_type')->assertOk()->assertJsonCount(2, 'data');
+
+        $this->actingAs($this->admin)->delete(route('book-types.destroy', $unused))->assertRedirect(route('book-types.index'));
+        $this->assertDatabaseMissing('book_types', ['id' => $unused->id]);
+        $this->assertDatabaseMissing('book_type_sub_media', ['book_type_id' => $unused->id]);
+        $this->getJson('/api/v1/book_type')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $this->bookType->id);
+
+        $this->delete(route('book-types.destroy', $this->bookType))->assertRedirect(route('book-types.index'));
+        $this->assertSoftDeleted('book_types', ['id' => $this->bookType->id]);
+        $this->assertSame($this->bookType->id, Order::withTrashed()->findOrFail($orderId)->bookType->id);
+        $this->getJson('/api/v1/book_type')->assertOk()->assertJsonCount(0, 'data');
     }
 }

@@ -121,6 +121,11 @@
                     </dl>
 
                     <dl class="mb-3">
+                        <div class="border-bottom py-2" id="groupDiscountTargetRow" hidden>
+                            <dt>العدد المتوقع للطلبات</dt>
+                            <dd class="mb-0 mt-1" id="groupDiscountTarget"></dd>
+                            <dd class="small fw-bold text-primary mb-0" id="groupDiscountTargetRemaining"></dd>
+                        </div>
                         <div class="border-bottom py-2">
                             <dt>الخطة التالية</dt>
                             <dd class="mb-0 mt-1" id="groupDiscountNextPlan"></dd>

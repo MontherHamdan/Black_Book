@@ -3,7 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Models\BookType;
+use App\Models\Order;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class BookTypeController extends Controller
 {
@@ -152,11 +154,23 @@ class BookTypeController extends Controller
      */
     public function destroy(BookType $bookType)
     {
-        // the record and its relationship logic stay mostly intact, just soft deleting the record
-        $bookType->delete();
+        $archived = DB::transaction(function () use ($bookType) {
+            $product = BookType::lockForUpdate()->findOrFail($bookType->id);
+            // Existing orders and invoices use the original product, including orders in the trash.
+            if (Order::withTrashed()->where('book_type_id', $product->id)->exists()) {
+                $product->delete();
 
-        // Redirect to the index page with a success message
-        return redirect()->route('book-types.index')->with('success', 'Book Type deleted successfully.');
+                return true;
+            }
+
+            $product->forceDelete();
+
+            return false;
+        }, 3);
+
+        return redirect()->route('book-types.index')->with('success', $archived
+            ? 'تمت إزالة المنتج من القوائم. بقيت بياناته في الطلبات المرتبطة.'
+            : 'تم حذف المنتج نهائيًا.');
     }
 
     public function storeSubMedia(Request $request, BookType $bookType)

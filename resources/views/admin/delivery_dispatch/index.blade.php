@@ -89,12 +89,29 @@
                                 </div>
                             </div>
                         </div>
+                        <form class="d-flex flex-wrap align-items-center gap-2 mt-4 position-relative"
+                            action="{{ route('delivery-dispatch.index') }}" method="GET" role="search"
+                            style="max-width: 620px;">
+                            <input class="form-control w-auto flex-grow-1 rounded-3" type="search" name="search"
+                                value="{{ $search }}" dir="auto" style="flex-basis: 240px; min-width: 0;"
+                                aria-label="بحث برقم الطلب أو رقم الهاتف أو اسم العميل أو كود الخصم"
+                                placeholder="رقم الطلب، رقم الهاتف، اسم العميل أو كود الخصم">
+                            <button class="btn btn-primary fw-bold rounded-3" type="submit">
+                                <i class="fas fa-search ms-1" aria-hidden="true"></i> بحث
+                            </button>
+                            @if($search !== '')
+                                <a class="btn btn-outline-light rounded-3" href="{{ route('delivery-dispatch.index') }}">مسح البحث</a>
+                            @endif
+                        </form>
                     </div>
                 </div>
 
                 {{-- 📦 Delivery Grid - Ultra Modern Floating UI 📦 --}}
                 <div class="d-flex justify-content-between align-items-center mb-3 px-2 mt-4 flex-wrap gap-2">
                     <h5 class="fw-bold text-slate-700 m-0"><i class="fas fa-list-ul me-2 text-primary"></i> قائمة الشحنات
+                        @if($search !== '')
+                            <span class="small text-muted">({{ $paginatedShipments->total() }} نتيجة)</span>
+                        @endif
                     </h5>
                     <div class="d-flex align-items-center gap-2 flex-wrap">
                         <form action="{{ route('delivery-dispatch.clearCache') }}" method="POST" class="d-inline m-0" id="clearCacheForm">
@@ -448,8 +465,12 @@
                                                 style="width: 100px; height: 100px; background: #f8fafc; border-radius: 50%;">
                                                 <i class="fas fa-box-open fs-1 text-slate-400"></i>
                                             </div>
-                                            <h3 class="text-dark fw-bolder mb-2">لا توجد طلبات للتوصيل</h3>
-                                            <p class="text-muted fs-6 mb-0">قائمة التوصيل فارغة حالياً.</p>
+                                            @if($search !== '')
+                                                <h3 class="text-dark fw-bolder mb-2">ما في شحنات مطابقة للبحث</h3>
+                                            @else
+                                                <h3 class="text-dark fw-bolder mb-2">لا توجد طلبات للتوصيل</h3>
+                                                <p class="text-muted fs-6 mb-0">قائمة التوصيل فارغة حالياً.</p>
+                                            @endif
                                         </div>
                                     </td>
                                 </tr>

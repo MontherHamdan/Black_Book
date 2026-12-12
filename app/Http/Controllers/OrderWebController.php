@@ -40,6 +40,7 @@ class OrderWebController extends Controller
         'note', 'decoration_note', 'design_followup_note', 'notebook_followup_note',
         'binding_followup_note', 'delivery_followup_note',
     ];
+    private const PRODUCT_FILTER_RULES = 'nullable|integer|min:1|exists:book_types,id,deleted_at,NULL';
 
     public function __construct(private readonly OrderDiscountDetails $discountDetails) {}
 
@@ -51,7 +52,7 @@ class OrderWebController extends Controller
         $discountCodes = DiscountCode::select('id', 'discount_code', 'code_name')
             ->orderBy('code_name')
             ->get();
-        $bookTypes = BookType::withTrashed()->orderBy('name_ar')->get(['id', 'name_ar', 'name_en']);
+        $bookTypes = BookType::orderBy('name_ar')->get(['id', 'name_ar', 'name_en']);
         $statusFilters = $this->getAllowedStatuses($request->user());
         $allowedStatuses = $statusFilters;
         unset($allowedStatuses[Order::STATUS_OUT_FOR_DELIVERY]);
@@ -424,7 +425,7 @@ class OrderWebController extends Controller
      */
     public function fetchOrders(Request $request)
     {
-        $filters = $request->validate(['book_type_id' => 'nullable|integer|min:1']);
+        $filters = $request->validate(['book_type_id' => self::PRODUCT_FILTER_RULES]);
         $perPage = $request->input('length', 100);
         $page = ($request->input('start', 0) / max($perPage, 1)) + 1;
 
@@ -1504,7 +1505,7 @@ class OrderWebController extends Controller
      */
     public function exportExcel(Request $request)
     {
-        $productFilter = $request->validate(['book_type_id' => 'nullable|integer|min:1']);
+        $productFilter = $request->validate(['book_type_id' => self::PRODUCT_FILTER_RULES]);
         $filters = [
             'status' => $request->get('status'),
             'book_type_id' => $productFilter['book_type_id'] ?? null,

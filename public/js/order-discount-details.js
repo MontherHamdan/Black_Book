@@ -60,6 +60,12 @@
         };
 
         field('groupDiscountCount').textContent = discount.group_count;
+        const target = discount.group_target;
+        field('groupDiscountTargetRow').hidden = !target;
+        field('groupDiscountTarget').textContent = target ? `${target.count} طلب` : '';
+        field('groupDiscountTargetRemaining').textContent = target
+            ? (target.remaining > 0 ? `${remainingLabel(target.remaining)} للوصول للعدد المتوقع` : 'تم الوصول للعدد المتوقع')
+            : '';
         field('groupDiscountCurrentPlan').textContent = planLabel(current, 'لا توجد خطة مطبّقة عند العدد الحالي');
         field('groupDiscountNextPlan').textContent = planLabel(next, 'لا توجد خطة تالية');
         field('groupDiscountNextRemaining').textContent = next ? remainingLabel(next.remaining) : '';

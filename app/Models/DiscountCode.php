@@ -12,12 +12,13 @@ class DiscountCode extends Model
     protected $fillable = [
         'discount_code', 'discount_value', 'discount_type', 'code_name', 'is_group', 'plan_id',
         'user_phone_number', 'delivery_number_two', 'university_id', 'governorate_id', 'city_id', 'area_id',
-        'is_active', 'starts_on', 'ends_on',
+        'is_active', 'starts_on', 'ends_on', 'expected_order_count',
     ];
 
     protected $casts = [
         'is_group' => 'boolean', 'group_locked_at' => 'datetime',
         'is_active' => 'boolean', 'starts_on' => 'date', 'ends_on' => 'date',
+        'expected_order_count' => 'integer',
     ];
 
     public function availabilityStatus(): string

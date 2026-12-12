@@ -58,6 +58,7 @@ class GroupPricingTiersTest extends TestCase
         (require database_path('migrations/2026_12_05_090000_give_each_group_plan_its_own_range.php'))->up();
         (require database_path('migrations/2026_12_05_100000_allow_reusing_group_discount_codes.php'))->up();
         (require database_path('migrations/2026_12_05_110000_add_availability_to_discount_codes.php'))->up();
+        (require database_path('migrations/2026_12_12_000000_add_expected_order_count_to_discount_codes.php'))->up();
         // The ladder: each range is its own plan. Fewer than 5 orders = no discount.
         $this->small = Plan::create(['title' => 'Five to ten', 'discount_price' => 2, 'book_price' => 20, 'min_orders' => 5, 'max_orders' => 10]);
         $this->large = Plan::create(['title' => 'Eleven plus', 'discount_price' => 3, 'book_price' => 20, 'min_orders' => 11]);
@@ -129,6 +130,58 @@ class GroupPricingTiersTest extends TestCase
         $this->assertSame(3.0, $discounts[$individualOrder->id]['discount_amount']);
         $this->assertEquals($this->discountOnOrdersPage($groupOrder), $discounts[$groupOrder->id]);
         $this->assertEquals($this->discountOnOrdersPage($individualOrder), $discounts[$individualOrder->id]);
+    }
+
+    public function test_expected_order_count_tracks_active_orders_without_changing_group_prices(): void
+    {
+        $this->actAsAdmin();
+        foreach (['governorates', 'cities', 'areas'] as $table) {
+            Schema::create($table, fn (Blueprint $table) => $table->id());
+        }
+        $form = [
+            'discount_code' => 'GROUP-TARGET', 'is_group' => '1', 'plan_id' => $this->small->id,
+            'user_phone_number' => '0790000000', 'delivery_target' => 'university', 'university_id' => 1,
+        ];
+        $this->get(route('discount-codes.create'))->assertOk()->assertSee('name="expected_order_count"', false);
+        $this->postJson(route('discount-codes.store'), $form + ['expected_order_count' => 0])
+            ->assertUnprocessable()->assertJsonValidationErrors('expected_order_count');
+        $this->post(route('discount-codes.store'), $form + ['expected_order_count' => 15])
+            ->assertRedirect(route('discount-codes.index'));
+        $code = DiscountCode::where('discount_code', 'GROUP-TARGET')->firstOrFail();
+        $this->assertSame(15, $code->expected_order_count);
+        $this->get(route('discount-codes.edit', $code))->assertOk()
+            ->assertSee('name="expected_order_count"', false)->assertSee('value="15"', false);
+
+        $order = $this->order($code);
+        for ($i = 1; $i < 10; $i++) {
+            $this->order($code);
+        }
+        $this->order($code, ['status' => Order::STATUS_CANCELED]);
+        $this->order($code)->delete();
+
+        $info = $this->discountOnOrdersPage($order);
+        $this->assertSame(10, $info['group_count']);
+        $this->assertSame(['count' => 15, 'remaining' => 5], $info['group_target']);
+        $this->assertSame(1, $info['group_plans']['next']['remaining']);
+        $this->assertEquals(18, $info['applied_price']);
+        $eventCount = DB::table('group_pricing_events')->count();
+
+        $update = route('discount-codes.update', $code);
+        $this->put($update, $form + ['expected_order_count' => 9])->assertRedirect(route('discount-codes.index'));
+        $info = $this->discountOnOrdersPage($order);
+        $this->assertSame(['count' => 9, 'remaining' => 0], $info['group_target']);
+        $this->assertSame(1, $info['group_plans']['next']['remaining']);
+        $this->assertEquals(18, $info['applied_price']);
+        $this->assertSame($eventCount, DB::table('group_pricing_events')->count());
+
+        $this->put($update, $form + ['expected_order_count' => ''])->assertRedirect(route('discount-codes.index'));
+        $this->assertNull($code->refresh()->expected_order_count);
+        $this->assertNull($this->discountOnOrdersPage($order)['group_target']);
+        $this->post(route('discount-codes.store'), [
+            'discount_code' => 'INDIVIDUAL-TARGET', 'is_group' => '0',
+            'discount_value' => 1, 'discount_type' => 'byJd', 'expected_order_count' => 15,
+        ])->assertRedirect(route('discount-codes.index'));
+        $this->assertNull(DiscountCode::where('discount_code', 'INDIVIDUAL-TARGET')->firstOrFail()->expected_order_count);
     }
 
     public function test_orders_page_tracks_next_and_linked_plans_separately_from_a_locked_order_price(): void

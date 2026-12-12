@@ -4,15 +4,17 @@ namespace App\Http\Controllers;
 
 use App\Models\Order;
 use App\Services\GroupDispatch;
+use App\Support\OrderSearch;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 
 class DeliveryDispatchController extends Controller
 {
-    public function index()
+    public function index(Request $request)
     {
         /** @var \App\Models\User $user */
         $user = auth()->user();
@@ -27,6 +29,8 @@ class DeliveryDispatchController extends Controller
             Order::STATUS_CANCELED, Order::STATUS_PRINTED,
         ];
 
+        $search = $request->query('search');
+        $search = is_string($search) ? trim($search) : '';
         $baseQuery = Order::whereIn('status', $deliveryStatuses);
         $totalOrdersCount = (clone $baseQuery)->count();
 
@@ -59,8 +63,18 @@ class DeliveryDispatchController extends Controller
                 MAX(orders.updated_at) AS last_activity,
                 MAX(orders.id) AS last_order_id
             ")->groupBy('parcel_code_id', 'parcel_batch_id', 'parcel_order_id');
+
+        if ($search !== '') {
+            $matchingOrders = (clone $baseQuery)->select('orders.id');
+            OrderSearch::apply($matchingOrders, $search, includeDiscountCode: true);
+            // Match at the parcel level so the group still includes all its members.
+            $parcelQuery->leftJoinSub($matchingOrders, 'matching_orders', 'matching_orders.id', '=', 'orders.id')
+                ->havingRaw('COUNT(matching_orders.id) > 0');
+        }
+
         $paginatedShipments = DB::query()->fromSub($parcelQuery->toBase(), 'shipments')
-            ->orderByDesc('last_activity')->orderByDesc('last_order_id')->paginate(50);
+            ->orderByDesc('last_activity')->orderByDesc('last_order_id')->paginate(50)
+            ->appends(['search' => $search === '' ? null : $search]);
 
         $shipments = $paginatedShipments->getCollection();
         $orders = (clone $baseQuery)->with([
@@ -92,7 +106,7 @@ class DeliveryDispatchController extends Controller
                 : 'individual_'.$order->id;
         });
 
-        return view('admin.delivery_dispatch.index', compact('deliveryGroups', 'paginatedShipments', 'deliveryStats'));
+        return view('admin.delivery_dispatch.index', compact('deliveryGroups', 'paginatedShipments', 'deliveryStats', 'search'));
     }
 
     public function previewShipment(Order $order, GroupDispatch $dispatch): JsonResponse

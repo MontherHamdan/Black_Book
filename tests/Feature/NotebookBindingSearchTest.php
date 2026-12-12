@@ -1,0 +1,75 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Customer;
+use App\Models\Order;
+use App\Models\User;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+use Tests\Support\CustomDesignTestSchema;
+use Tests\TestCase;
+
+class NotebookBindingSearchTest extends TestCase
+{
+    use CustomDesignTestSchema;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->createDesignTestSchema();
+        Schema::table('orders', function (Blueprint $table) {
+            $table->string('designer_design_file')->nullable();
+            $table->string('delivery_number_two')->nullable();
+        });
+        $this->actingAs((new User)->forceFill(['id' => 1, 'name' => 'Admin', 'role' => User::ROLE_ADMIN]));
+    }
+
+    public function test_search_matches_order_numbers_phone_numbers_and_customer_or_graduate_names(): void
+    {
+        $customer = Customer::create(['name' => 'سمر الخطيب', 'phone' => '0771234567', 'password' => 'unused']);
+        $order = Order::create([
+            'customer_id' => $customer->id,
+            'username_ar' => 'ليان الحسن',
+            'username_en' => 'Layan Alhasan',
+            'user_phone_number' => '0791234567',
+            'delivery_number_one' => '0781234567',
+            'delivery_number_two' => '0798765432',
+            'designer_design_file' => 'design.png',
+            'status' => Order::STATUS_PREPARING,
+        ]);
+        Order::create(['status' => Order::STATUS_PRINTED, 'designer_design_file' => 'printed.png', 'customer_id' => $customer->id]);
+        Order::create(['status' => Order::STATUS_PREPARING, 'customer_id' => $customer->id]);
+        Order::create(['status' => Order::STATUS_PREPARING, 'designer_design_file' => 'another.png', 'username_ar' => 'خلود']);
+
+        foreach ([(string) $order->id, '#١', '+٩٦٢ ٧٩ ١٢٣ ٤٥٦٧', '0781234567', '0798765432', '0771234567', 'سمر', 'الحسن', 'Layan'] as $search) {
+            $this->get(route('notebook-binding.index', ['search' => $search]))->assertOk()
+                ->assertViewHas('orders', fn ($orders) => $orders->pluck('id')->all() === [$order->id]);
+        }
+
+        $this->get(route('notebook-binding.index', ['search' => '%']))->assertOk()
+            ->assertSee('ما في طلبات مطابقة للبحث')
+            ->assertViewHas('orders', fn ($orders) => $orders->total() === 0);
+    }
+
+    public function test_search_applies_before_pagination_and_is_preserved_on_the_next_page(): void
+    {
+        $oldest = Order::create(['status' => Order::STATUS_PREPARING, 'designer_design_file' => 'old.png', 'username_ar' => 'دفعة ليان']);
+        for ($i = 0; $i < 24; $i++) {
+            Order::create([
+                'status' => Order::STATUS_PREPARING,
+                'designer_design_file' => 'design.png',
+                'username_ar' => $i % 2 === 0 ? 'دفعة ليان' : 'دفعة سمر',
+            ]);
+        }
+
+        $url = route('notebook-binding.index', ['search' => 'ليان']);
+        $page = $this->get($url)->assertOk()->assertSee('نتائج البحث')->assertSee('مسح البحث');
+        $orders = $page->viewData('orders');
+        $this->assertSame(13, $orders->total());
+        $this->assertSame(12, $orders->count());
+        $this->assertStringContainsString('search=', $orders->nextPageUrl());
+        $this->get($orders->nextPageUrl())->assertOk()
+            ->assertViewHas('orders', fn ($orders) => $orders->pluck('id')->all() === [$oldest->id]);
+    }
+}

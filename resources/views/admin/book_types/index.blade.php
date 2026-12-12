@@ -184,7 +184,7 @@
                                             <li>
                                                 <form action="{{ route('book-types.destroy', $bookType) }}"
                                                       method="POST"
-                                                      onsubmit="return confirm('هل أنت متأكد من حذف هذا النوع؟');">
+                                                      onsubmit="return confirm('حذف هذا المنتج من القوائم؟ المنتج غير المرتبط بطلبات يُحذف نهائيًا.');">
                                                     @csrf
                                                     @method('DELETE')
                                                     <button type="submit" class="dropdown-item text-danger">

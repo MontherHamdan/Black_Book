@@ -12,7 +12,7 @@
         <section class="tab-pane active" id="details" role="tabpanel" aria-labelledby="tab-details">
         <label class="form-label fw-bold" for="product-name">{{ __('inventory_sashes.product_name') }}</label>
         <input id="product-name" class="form-control mb-3" name="name" maxlength="150" required value="{{ old('name', $product->name) }}">
-        <div class="mb-3 p-3 border rounded">
+        <div class="mb-3 p-3 border rounded" data-image-field>
             <label class="form-label fw-bold" for="product-main-image">{{ __('inventory_sashes.main_image') }}</label>
             <div class="d-flex flex-wrap align-items-center gap-3">
                 <img id="main-image-preview" class="rounded border" width="96" height="96" style="object-fit:cover"
@@ -31,6 +31,7 @@
                 </div>
             </div>
         </div>
+        @include('inventory_sashes.products.colors')
         <div class="mb-3">
             <label class="form-label fw-bold" for="product-category">{{ __('inventory_sashes.category_product') }}</label>
             <select id="product-category" name="category_id" class="form-select" data-search-select="{{ __('inventory_sashes.search_categories') }}" required>
@@ -45,7 +46,8 @@
         <div class="row align-items-end g-3 mb-3">
             <div class="col-md-6">
                 <label class="form-label fw-bold" for="order-display">{{ __('inventory_sashes.display_order') }}</label>
-                <input class="form-control" id="order-display" type="number" name="order_display" min="1" max="4294967295" step="1" placeholder="{{ __('inventory_sashes.end_of_list') }}" value="{{ old('order_display', $product->order_display) }}">
+                <input class="form-control" id="order-display" type="number" name="order_display" min="1" max="{{ $lastPosition }}" step="1" placeholder="{{ $lastPosition }}" value="{{ old('order_display', $product->order_display) }}" aria-describedby="order-display-help">
+                <div class="form-text" id="order-display-help">{{ __('inventory_sashes.position_help', ['last' => $lastPosition]) }}</div>
             </div>
             <div class="col-md-6">
                 <input type="hidden" name="is_active" value="0">
@@ -57,6 +59,7 @@
         </div>
         <label class="form-label fw-bold" for="description">{{ __('inventory_sashes.description') }}</label>
         <textarea id="description" class="form-control mb-4" rows="4" name="description" maxlength="10000">{{ old('description', $product->description) }}</textarea>
+        @include('inventory_sashes.products.questions')
         </section>
         <section class="tab-pane" id="gallery" role="tabpanel" aria-labelledby="tab-gallery">
             @include('inventory_sashes.products.carousel', ['editing' => true])
@@ -82,28 +85,56 @@
 @push('scripts')
 <script>
 (() => {
-    const input = document.getElementById('product-main-image');
-    const preview = document.getElementById('main-image-preview');
-    const remove = document.getElementById('remove-main-image');
-    const saved = preview.getAttribute('src');
-    let selectedUrl;
-    function updatePreview() {
-        if (selectedUrl) URL.revokeObjectURL(selectedUrl);
-        selectedUrl = input.files[0] ? URL.createObjectURL(input.files[0]) : null;
-        const src = selectedUrl || saved;
-        preview.hidden = !src || Boolean(remove?.checked);
-        if (src) preview.src = src;
-        else preview.removeAttribute('src');
+    function initImageField(field) {
+        const input = field.querySelector('input[type="file"]');
+        const preview = field.querySelector('img');
+        const remove = field.querySelector('input[type="checkbox"]');
+        const saved = preview.getAttribute('src');
+        let selectedUrl;
+        function updatePreview() {
+            if (selectedUrl) URL.revokeObjectURL(selectedUrl);
+            selectedUrl = input.files[0] ? URL.createObjectURL(input.files[0]) : null;
+            const src = selectedUrl || saved;
+            preview.hidden = !src || Boolean(remove?.checked);
+            if (src) preview.src = src;
+            else preview.removeAttribute('src');
+        }
+        input.addEventListener('change', () => {
+            if (remove && input.files.length) remove.checked = false;
+            updatePreview();
+        });
+        remove?.addEventListener('change', () => {
+            if (remove.checked) input.value = '';
+            updatePreview();
+        });
+        updatePreview();
     }
-    input.addEventListener('change', () => {
-        if (remove && input.files.length) remove.checked = false;
-        updatePreview();
+
+    document.querySelectorAll('[data-image-field]').forEach(initImageField);
+    const rows = document.getElementById('color-rows');
+    const colorHelp = document.getElementById('color-help');
+    const template = document.getElementById('color-template');
+    let nextIndex = rows.children.length;
+    document.getElementById('add-color').addEventListener('click', () => {
+        const row = template.content.firstElementChild.cloneNode(true);
+        row.querySelectorAll('[name]').forEach(input => {
+            input.name = input.name.replace('__index__', nextIndex);
+        });
+        nextIndex++;
+        rows.append(row);
+        colorHelp.hidden = false;
+        initImageField(row);
+        row.querySelector('input[type="text"]').focus();
     });
-    remove?.addEventListener('change', () => {
-        if (remove.checked) input.value = '';
-        updatePreview();
+    rows.addEventListener('click', event => {
+        const button = event.target.closest('[data-remove-color]');
+        if (!button) return;
+        const row = button.closest('[data-image-field]');
+        const preview = row.querySelector('img');
+        if (preview.src.startsWith('blob:')) URL.revokeObjectURL(preview.src);
+        row.remove();
+        colorHelp.hidden = rows.children.length === 0;
     });
-    updatePreview();
 })();
 </script>
 @endpush

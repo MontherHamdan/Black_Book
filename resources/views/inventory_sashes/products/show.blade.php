@@ -56,6 +56,39 @@
                     </form>
                 </div>
             </div>
+            @if($product->colors->isNotEmpty())
+                <section class="product-description mt-3">
+                    <h3>{{ __('inventory_sashes.product_colors') }}</h3>
+                    <ul class="d-flex flex-wrap gap-2 list-unstyled mt-3 mb-0">
+                        @foreach($product->colors as $color)
+                            <li class="d-flex align-items-center gap-2 border rounded p-2">
+                                <span class="rounded-circle border" style="width:1.5rem;height:1.5rem;background-color:{{ $color->hex }}" aria-hidden="true"></span>
+                                <strong>{{ $color->name }}</strong>
+                                @if($color->image_path)
+                                    @php($imageUrl = route('inventory-sashes.products.colorImage', [$product, $color->id]))
+                                    <a href="{{ $imageUrl }}" target="_blank" rel="noopener">
+                                        <img src="{{ $imageUrl }}" alt="{{ __('inventory_sashes.image_for', ['name' => $color->name]) }}" width="56" height="56" class="rounded" style="object-fit:cover" loading="lazy">
+                                    </a>
+                                @endif
+                            </li>
+                        @endforeach
+                    </ul>
+                </section>
+            @endif
+            @if($product->questions->isNotEmpty())
+                <details class="product-description mt-3">
+                    <summary class="fw-semibold">{{ __('inventory_sashes.preview_customer_questions') }}</summary>
+                    <div class="d-grid gap-3 mt-3">
+                        @foreach($product->questions as $question)
+                            <label class="d-block">
+                                <span class="form-label fw-semibold d-block">{{ $question->prompt }}</span>
+                                <input type="text" class="form-control" placeholder="{{ __('inventory_sashes.customer_question_answer') }}" required>
+                                <span class="form-text">{{ __('inventory_sashes.required_answer') }}</span>
+                            </label>
+                        @endforeach
+                    </div>
+                </details>
+            @endif
             <div class="product-notes">
             <section class="product-description">
                 <h3>{{ __('inventory_sashes.product_description') }}</h3>

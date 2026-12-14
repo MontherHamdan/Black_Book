@@ -166,14 +166,16 @@
                                     $currentStatus = $ordersGroup->first()->status;
 
                                     $statusOptions = [
+                                        \App\Models\Order::STATUS_POSTPONED => 'مؤجل',
                                         'out_for_delivery' => 'خرج مع التوصيل',
                                         'Received' => 'تم التسليم',
                                         'returned' => 'مرتجع',
                                         'Canceled' => 'رفض الاستلام',
                                     ];
 
-                                    // أضف "تمت الطباعة" فقط إذا الحالة الحالية لسا Printed
-                                    if ($currentStatus === 'Printed') {
+                                    $canReturnToPrinted = $currentStatus === \App\Models\Order::STATUS_POSTPONED
+                                        && !$ordersGroup->contains(fn ($order) => $order->hasEnteredShipping());
+                                    if ($currentStatus === \App\Models\Order::STATUS_PRINTED || $canReturnToPrinted) {
                                         $statusOptions = ['Printed' => 'تمت الطباعة'] + $statusOptions;
                                     }
 
@@ -402,6 +404,7 @@
                                                                             $statusLabel = $order->status;
                                                                             $statuses = [
                                                                                 'Printed' => ['class' => 'bg-indigo-100 text-indigo-700', 'label' => 'تمت الطباعة'], // 👈 الحالة الجديدة
+                                                                                \App\Models\Order::STATUS_POSTPONED => ['class' => 'bg-slate-200 text-slate-700', 'label' => 'مؤجل'],
                                                                                 'out_for_delivery' => ['class' => 'bg-amber-100 text-amber-700', 'label' => 'خرج مع التوصيل'],
                                                                                 'Received' => ['class' => 'bg-emerald-100 text-emerald-700', 'label' => 'تم التسليم'],
                                                                                 'returned' => ['class' => 'bg-slate-200 text-slate-700', 'label' => 'مرتجع'],
@@ -477,6 +480,7 @@
             Completed: 'تم الاعتماد',
             preparing: 'قيد التجهيز',
             Printed: 'تمت الطباعة',
+            postponed: 'مؤجل',
             out_for_delivery: 'خرج للتوصيل',
             Received: 'تم التسليم',
             returned: 'مرتجع',

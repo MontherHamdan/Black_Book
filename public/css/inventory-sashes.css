@@ -1,0 +1,103 @@
+.inventory-sashes .sash-text-start,
+.inventory-sashes .dropdown-menu {
+    text-align: start;
+}
+
+.inventory-sashes .navbar-custom .sash-topbar-actions {
+    float: inline-end;
+}
+
+.inventory-sashes[dir="rtl"] body {
+    font-family: Cairo, sans-serif;
+}
+
+.inventory-sashes[dir="rtl"] {
+    --sash-sidebar-width: 240px;
+}
+
+.inventory-sashes[dir="rtl"][data-leftbar-size="condensed"] {
+    --sash-sidebar-width: 70px;
+}
+
+.inventory-sashes[dir="rtl"][data-leftbar-size="compact"] {
+    --sash-sidebar-width: 160px;
+}
+
+.inventory-sashes[dir="rtl"][data-leftbar-size="hidden"] {
+    --sash-sidebar-width: 0px;
+}
+
+/* The shared admin theme uses physical offsets for the left sidebar. */
+.inventory-sashes[dir="rtl"] .content-page {
+    margin-left: 0 !important;
+    margin-inline-start: var(--sash-sidebar-width);
+}
+
+.inventory-sashes[dir="rtl"] .footer {
+    left: 0 !important;
+    right: var(--sash-sidebar-width);
+}
+
+@media (min-width: 768px) {
+    .inventory-sashes[dir="rtl"] .footer-links.text-md-end {
+        text-align: end !important;
+    }
+
+    .inventory-sashes[dir="rtl"] .footer .footer-links a {
+        margin-left: 0;
+        margin-inline-start: 1.5rem;
+    }
+}
+
+.inventory-sashes[dir="rtl"] .left-side-menu {
+    right: 0;
+}
+
+.inventory-sashes[dir="rtl"][data-leftbar-size="hidden"] .left-side-menu {
+    margin-left: 0;
+    margin-right: -240px;
+}
+
+.inventory-sashes[dir="rtl"][data-leftbar-size="hidden"].sidebar-enable .left-side-menu {
+    margin-right: 0;
+}
+
+@media (min-width: 992px) {
+    .inventory-sashes[dir="rtl"][data-leftbar-position="scrollable"][data-leftbar-size="default"] .content-page {
+        margin-inline-start: 0;
+    }
+}
+
+.inventory-sashes[dir="rtl"] .navbar-custom {
+    padding: 0 0 0 .75rem;
+}
+
+.inventory-sashes[dir="rtl"] .navbar-custom .container-fluid {
+    padding-left: .75rem !important;
+    padding-right: 0;
+}
+
+.inventory-sashes[dir="rtl"] .logo-box,
+.inventory-sashes[dir="rtl"] .navbar-custom .topnav-menu > li {
+    float: right;
+}
+
+.inventory-sashes[dir="rtl"] .profile-dropdown {
+    left: 0 !important;
+    right: auto !important;
+}
+
+.inventory-sashes[dir="rtl"] #side-menu,
+.inventory-sashes[dir="rtl"] .topnav-menu {
+    padding-right: 0;
+}
+
+.inventory-sashes[dir="rtl"] .modal-header .btn-close {
+    margin-inline-start: auto;
+    margin-inline-end: calc(-.5 * var(--ct-modal-header-padding-x));
+}
+
+.inventory-sashes[dir="rtl"] .form-select {
+    padding-inline: .9rem 2.7rem;
+    background-position: left .9rem center;
+}

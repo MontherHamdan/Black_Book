@@ -270,6 +270,7 @@ Route::middleware(['auth', 'strict.admin'])->group(function () {
         Route::resource('products', ProductController::class);
         Route::prefix('products/{product}')->name('products.')->controller(ProductController::class)->group(function () {
             Route::get('main-image', 'mainImage')->name('mainImage');
+            Route::get('colors/{color}/image', 'colorImage')->whereNumber('color')->name('colorImage');
             Route::put('main-image', 'updateMainImage')->name('updateMainImage');
             Route::post('media', 'media')->name('media');
             Route::get('media/{media}', 'file')->whereNumber('media')->name('file');

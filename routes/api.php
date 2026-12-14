@@ -18,6 +18,7 @@ use App\Http\Controllers\Api\OrderInvoiceApiController;
 use App\Http\Controllers\Api\PageOptionController;
 use App\Http\Controllers\Api\PhoneNumbersConroller;
 use App\Http\Controllers\Api\PlanController;
+use App\Http\Controllers\Api\SashProductQuestionsController;
 use App\Http\Controllers\Api\SpecializedDepartmentController;
 use App\Http\Controllers\Api\StatisticController;
 use App\Http\Controllers\Api\SvgController;
@@ -34,6 +35,9 @@ Route::middleware('auth:sanctum')->get('/user', function (Request $request) {
 });
 
 Route::prefix('v1')->name('api.')->group(function () {
+    Route::get('sashes/products/{product}/questions', SashProductQuestionsController::class)
+        ->whereNumber('product')->name('sashes.products.questions');
+
     // *******************book type **********************************
     Route::resource('/book_type', BookTypeController::class)->only(['index', 'show']);
 

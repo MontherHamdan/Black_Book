@@ -3,14 +3,39 @@ const SashSelect = {
         root.querySelectorAll('select[data-search-select]').forEach(select => {
             const field = $(select);
             if (field.hasClass('select2-hidden-accessible')) return;
-            field.select2({
-                dir: 'rtl',
+            const options = {
+                dir: document.documentElement.dir,
                 width: '100%',
                 placeholder: select.dataset.searchSelect,
                 minimumResultsForSearch: 0,
                 closeOnSelect: !select.multiple,
-                language: { noResults: () => 'لا توجد نتائج مطابقة' }
-            });
+                language: { noResults: () => document.body.dataset.sashNoResults }
+            };
+            if (select.id === 'stage-users') {
+                options.matcher = (params, entry) => {
+                    const term = (params.term || '').trim().toLocaleLowerCase();
+                    const searchable = entry.text + ' ' + (entry.element?.dataset.email || '');
+                    return searchable.toLocaleLowerCase().includes(term) ? entry : null;
+                };
+                options.templateResult = entry => {
+                    if (!entry.element) return entry.text;
+                    const result = $('<span>', { class: 'stage-member-option' });
+                    $('<strong>').text(entry.text).appendTo(result);
+                    $('<small>').text(entry.element.dataset.email).appendTo(result);
+                    return result;
+                };
+            }
+            field.select2(options);
+            if (select.id === 'stage-users') {
+                const count = document.getElementById('team-count');
+                const updateTeam = () => {
+                    count.textContent = count.dataset.label.replace(':count', select.selectedOptions.length);
+                    const input = field.next().find('.select2-search__field');
+                    input.attr({ placeholder: select.dataset.searchSelect, 'aria-label': select.dataset.searchSelect, 'aria-describedby': 'team-hint' });
+                };
+                field.on('change.sash', updateTeam);
+                updateTeam();
+            }
             field.on('select2:open.sash', () => {
                 // Select2 attaches the dropdown to the document after emitting its open event.
                 setTimeout(() => {

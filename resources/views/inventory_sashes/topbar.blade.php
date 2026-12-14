@@ -1,6 +1,6 @@
 <div class="navbar-custom">
     <div class="container-fluid ps-0">
-        <ul class="list-unstyled topnav-menu float-end mb-0">
+        <ul class="list-unstyled topnav-menu sash-topbar-actions mb-0">
             <li class="d-none d-sm-inline-block">
                 <a href="{{ route('workspace.select') }}" class="nav-link waves-effect waves-light"
                     title="تبديل لوحة التحكم" style="font-family: 'Cairo', sans-serif;">

@@ -17,10 +17,11 @@ use App\Http\Controllers\DiplomaController;
 use App\Http\Controllers\DiscountCodeController;
 use App\Http\Controllers\GovernorateController;
 use App\Http\Controllers\InventorySashes\DashboardController as InventorySashesDashboardController;
+use App\Http\Controllers\InventorySashes\BundleController;
 use App\Http\Controllers\InventorySashes\CategoryController;
 use App\Http\Controllers\InventorySashes\ProductController;
-use App\Http\Controllers\InventorySashes\StockController;
 use App\Http\Controllers\InventorySashes\StageController;
+use App\Http\Controllers\InventorySashes\StockController;
 use App\Http\Controllers\NotebookBindingController;
 use App\Http\Controllers\OrderWebController;
 use App\Http\Controllers\PageOptionController;
@@ -35,6 +36,7 @@ use App\Http\Controllers\UniversityController;
 use App\Http\Controllers\UserController;
 use App\Http\Controllers\VideoWebController;
 use App\Http\Controllers\WorkspaceController;
+use App\Http\Middleware\SetInventorySashesLocale;
 use Illuminate\Support\Facades\Route;
 
 /* |-------------------------------------------------------------------------- | Web Routes |-------------------------------------------------------------------------- */
@@ -262,13 +264,18 @@ Route::middleware(['auth', 'admin'])->group(function () {
 Route::middleware(['auth', 'strict.admin'])->group(function () {
     Route::get('/select-workspace', [WorkspaceController::class, 'index'])->name('workspace.select');
 
-    Route::prefix('inventory-sashes')->name('inventory-sashes.')->group(function () {
+    Route::prefix('inventory-sashes')->name('inventory-sashes.')->middleware(SetInventorySashesLocale::class)->group(function () {
         Route::get('/', [InventorySashesDashboardController::class, 'index'])->name('dashboard');
         Route::resource('stages', StageController::class)->only(['index', 'create', 'store', 'edit', 'update', 'destroy']);
         Route::resource('stock', StockController::class)->parameters(['stock' => 'item'])->except('show');
         Route::resource('categories', CategoryController::class)->except('show');
+        Route::resource('bundles', BundleController::class);
+        Route::get('bundles/{bundle}/image', [BundleController::class, 'image'])->name('bundles.image');
         Route::resource('products', ProductController::class);
         Route::prefix('products/{product}')->name('products.')->controller(ProductController::class)->group(function () {
+            Route::get('main-image', 'mainImage')->name('mainImage');
+            Route::get('colors/{color}/image', 'colorImage')->whereNumber('color')->name('colorImage');
+            Route::put('main-image', 'updateMainImage')->name('updateMainImage');
             Route::post('media', 'media')->name('media');
             Route::get('media/{media}', 'file')->whereNumber('media')->name('file');
             Route::delete('media/{media}', 'removeFile')->whereNumber('media')->name('removeFile');

@@ -26,7 +26,7 @@ class DeliveryDispatchController extends Controller
 
         $deliveryStatuses = [
             Order::STATUS_OUT_FOR_DELIVERY, Order::STATUS_RECEIVED, Order::STATUS_RETURNED,
-            Order::STATUS_CANCELED, Order::STATUS_PRINTED,
+            Order::STATUS_CANCELED, Order::STATUS_PRINTED, Order::STATUS_POSTPONED,
         ];
 
         $search = $request->query('search');

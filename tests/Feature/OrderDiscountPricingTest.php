@@ -684,6 +684,44 @@ class OrderDiscountPricingTest extends TestCase
         $this->assertSame(1, $response->viewData('paginatedShipments')->total());
     }
 
+    public function test_delivery_dispatch_can_postpone_shipments_and_return_unshipped_orders_to_printed(): void
+    {
+        $this->admin();
+        Http::fake();
+        $code = $this->groupCode();
+        $first = $this->shipmentOrder($code);
+        $second = $this->shipmentOrder($code);
+        $individual = Order::create($this->payload(['status' => Order::STATUS_PRINTED]));
+        $groupIds = [$first->id, $second->id];
+
+        $this->get(route('delivery-dispatch.index'))->assertOk()->assertSee('value="postponed"', false);
+        foreach ([$groupIds, [$individual->id]] as $orderIds) {
+            $this->postJson(route('orders.bulkUpdateStatus'), [
+                'order_ids' => $orderIds,
+                'status' => Order::STATUS_POSTPONED,
+            ])->assertOk()->assertJsonPath('success', true);
+        }
+
+        $response = $this->get(route('delivery-dispatch.index'))->assertOk();
+        $this->assertSame(2, $response->viewData('paginatedShipments')->total());
+        $this->assertCount(2, $response->viewData('deliveryGroups')['group_'.$code->id.'_pending']);
+        $this->assertSame(2, preg_match_all('/<option value="postponed"\s+selected>\s*مؤجل\s*<\/option>/', $response->getContent()));
+        $response->assertSee('value="Printed"', false);
+        foreach ([$first, $second, $individual] as $order) {
+            $this->assertSame(Order::STATUS_POSTPONED, $order->fresh()->status);
+        }
+
+        $this->getJson(route('delivery-dispatch.previewShipment', $first))->assertOk()
+            ->assertJsonPath('orders.0.ready', false)->assertJsonPath('confirmation', null);
+        $this->postJson(route('orders.bulkUpdateStatus'), [
+            'order_ids' => $groupIds,
+            'status' => Order::STATUS_PRINTED,
+        ])->assertOk()->assertJsonPath('success', true);
+        $this->getJson(route('delivery-dispatch.previewShipment', $first))->assertOk()
+            ->assertJsonPath('orders.0.ready', true)->assertJsonPath('orders.1.ready', true);
+        Http::assertNothingSent();
+    }
+
     public function test_direct_shipping_integration_rejects_a_canceled_order(): void
     {
         $shipping = new class { use LogesTechsIntegration; };

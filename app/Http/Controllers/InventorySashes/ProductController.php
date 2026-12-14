@@ -6,10 +6,12 @@ use App\Http\Controllers\Controller;
 use App\Models\Customer;
 use App\Models\InventorySashes\Product;
 use App\Models\InventorySashes\ProductCategory;
+use App\Models\InventorySashes\ProductQuestion;
 use App\Models\InventorySashes\ProductionStage;
 use App\Models\InventorySashes\StockItem;
 use App\Services\InventorySashes\ProductRecipe;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
@@ -40,11 +42,13 @@ class ProductController extends Controller
     {
         return view('inventory_sashes.products.form', $this->pageData($product) + [
             'categories' => ProductCategory::orderBy('name')->get(),
+            'lastPosition' => (int) Product::max('order_display') + ($product->exists ? 0 : 1),
         ]);
     }
 
     private function pageData(Product $product): array
     {
+        $product->load(['colors', 'questions']);
         $recipe = ProductRecipe::read($product);
         $stages = ProductionStage::where('is_active', true)->orWhereIn('id', array_column($recipe, 'stage_id'))
             ->orderBy('name_ar')->get();
@@ -60,22 +64,54 @@ class ProductController extends Controller
     public function destroy(Product $product)
     {
         DB::transaction(function () use ($product) {
+            $items = Product::lockDisplayOrder();
             $product = Product::lockForUpdate()->findOrFail($product->id);
+            if (DB::table('sash_bundle_products')->where('product_id', $product->id)->exists()) {
+                throw ValidationException::withMessages(['product' => __('inventory_sashes.product_in_bundle')]);
+            }
             $paths = DB::table('product_media')->where('product_id', $product->id)->pluck('path')->all();
+            $paths = array_merge($paths, $product->colors()->whereNotNull('image_path')->pluck('image_path')->all());
+            if ($product->main_image_path) {
+                $paths[] = $product->main_image_path;
+            }
             $product->delete();
+            $items->forget($product->id);
+            Product::closeDisplayGap($items);
             DB::afterCommit(fn () => Storage::disk('local')->delete($paths));
         });
 
-        return redirect()->route('inventory-sashes.products.index')->with('success', 'تم حذف المنتج');
+        return redirect()->route('inventory-sashes.products.index')->with('success', __('inventory_sashes.product_deleted'));
     }
 
     private const MEDIA_RULE = 'required|file|mimetypes:image/jpeg,image/png,image/webp,video/mp4,video/webm|max:51200';
+    private const IMAGE_RULE = 'image|mimes:jpg,jpeg,png,webp|max:5120';
 
     private function save(Request $request, Product $product): Product
     {
+        // Browsers omit the entire array when the last color row is removed.
+        if ($request->boolean('colors_present') && $request->missing('colors')) {
+            $request->merge(['colors' => []]);
+        }
+        if ($request->boolean('questions_present') && $request->missing('questions')) {
+            $request->merge(['questions' => []]);
+        }
+
         $data = $request->validate([
             'name' => 'required|string|max:150',
             'description' => 'nullable|string|max:10000',
+            'main_image' => 'nullable|'.self::IMAGE_RULE,
+            'colors' => 'sometimes|array',
+            'colors.*' => 'array:id,name,hex,image,remove_image',
+            'colors.*.id' => 'sometimes|integer|distinct',
+            'colors.*.name' => 'required|string|max:80|distinct:ignore_case',
+            'colors.*.hex' => ['required', 'string', 'regex:/^#[a-fA-F0-9]{6}$/D'],
+            'colors.*.image' => 'nullable|'.self::IMAGE_RULE,
+            'colors.*.remove_image' => 'sometimes|boolean',
+            'questions' => 'sometimes|array',
+            'questions.*' => 'array:id,prompt',
+            'questions.*.id' => 'sometimes|integer|min:1|distinct',
+            'questions.*.prompt' => 'required|string|max:'.ProductQuestion::MAX_LENGTH,
+            'remove_main_image' => 'sometimes|boolean',
             'category_id' => 'sometimes|required|integer|exists:product_categories,id',
             'price' => 'nullable|numeric|decimal:0,2|min:0|max:99999999.99',
             'order_display' => 'nullable|integer|min:1|max:4294967295',
@@ -85,22 +121,83 @@ class ProductController extends Controller
             'files.*' => self::MEDIA_RULE,
             'remove_files' => 'sometimes|array',
             'remove_files.*' => ['integer', 'distinct', Rule::exists('product_media', 'id')->where('product_id', $product->id)],
+        ], [
+            'colors.*.name.distinct' => __('inventory_sashes.color_duplicate'),
+        ], [
+            'colors.*.name' => __('inventory_sashes.color_name'),
+            'colors.*.hex' => __('inventory_sashes.color_swatch'),
+            'colors.*.image' => __('inventory_sashes.color_image'),
+            'questions' => __('inventory_sashes.customer_questions'),
+            'questions.*.prompt' => __('inventory_sashes.question_text'),
         ]);
+
+        return $this->saveProductData($product, $data);
+    }
+
+    private function saveDetails(Product $product, array $data): Product
+    {
+        $items = null;
+        if (!$product->exists || array_key_exists('order_display', $data)) {
+            $items = Product::lockDisplayOrder();
+            $last = (int) $items->max('order_display') + ($product->exists ? 0 : 1);
+            $position = (int) ($data['order_display'] ?? $last);
+            if ($position > $last) {
+                throw ValidationException::withMessages([
+                    'order_display' => __('inventory_sashes.invalid_position', ['max' => $last]),
+                ]);
+            }
+        }
+        if ($product->exists) {
+            $product = Product::lockForUpdate()->findOrFail($product->id);
+        } else {
+            $product->order_display = $last;
+        }
+
+        $product->fill(Arr::only($data, ['name', 'description', 'category_id', 'price', 'is_active']))->save();
+        if ($items !== null && $position !== $product->order_display) {
+            $product->moveToPosition($items, $position);
+        }
+
+        return $product;
+    }
+
+    private function saveProductData(Product $product, array $data): Product
+    {
         $uploaded = [];
         $removed = [];
         try {
-            $product = DB::transaction(function () use ($product, $data, $request, &$uploaded, &$removed) {
-                if ($product->exists) {
-                    $product = Product::lockForUpdate()->findOrFail($product->id);
-                }
-                $product->fill($request->only('name', 'description', 'category_id', 'price', 'order_display', 'is_active'))->save();
+            $product = DB::transaction(function () use ($product, $data, &$uploaded, &$removed) {
+                $product = $this->saveDetails($product, $data);
                 if (isset($data['recipe'])) {
                     ProductRecipe::save($product, $data['recipe']);
                 }
-                $obsolete = DB::table('product_media')->where('product_id', $product->id)->whereIn('id', $data['remove_files'] ?? []);
-                $removed = $obsolete->pluck('path')->all();
-                $obsolete->delete();
-                $this->storeFiles($product, $request->file('files', []), $uploaded);
+                if (!empty($data['remove_files'])) {
+                    $obsolete = DB::table('product_media')->where('product_id', $product->id)->whereIn('id', $data['remove_files']);
+                    $removed = $obsolete->pluck('path')->all();
+                    $obsolete->delete();
+                }
+                if (isset($data['main_image']) || !empty($data['remove_main_image'])) {
+                    if ($product->main_image_path) {
+                        $removed[] = $product->main_image_path;
+                    }
+                    $product->main_image_path = null;
+                    if (isset($data['main_image'])) {
+                        $path = $data['main_image']->store('sash-products/'.$product->id.'/main', 'local');
+                        if (!$path) {
+                            throw new \RuntimeException(__('inventory_sashes.main_image_save_error'));
+                        }
+                        $uploaded[] = $path;
+                        $product->main_image_path = $path;
+                    }
+                    $product->save();
+                }
+                if (isset($data['colors'])) {
+                    $this->saveColors($product, $data['colors'], $uploaded, $removed);
+                }
+                if (isset($data['questions'])) {
+                    $this->saveQuestions($product, $data['questions']);
+                }
+                $this->storeFiles($product, $data['files'] ?? [], $uploaded);
 
                 return $product;
             });
@@ -113,18 +210,69 @@ class ProductController extends Controller
         return $product;
     }
 
+    private function saveColors(Product $product, array $rows, array &$uploaded, array &$removed): void
+    {
+        $existing = $product->colors()->get()->keyBy('id');
+        foreach ($rows as $row) {
+            $color = isset($row['id']) ? $existing->pull((int) $row['id']) : $product->colors()->make();
+            if (!$color) {
+                throw ValidationException::withMessages(['colors' => __('inventory_sashes.color_invalid')]);
+            }
+            $color->name = $row['name'];
+            $color->hex = $row['hex'];
+            if (isset($row['image']) || !empty($row['remove_image'])) {
+                if ($color->image_path) {
+                    $removed[] = $color->image_path;
+                }
+                $color->image_path = null;
+                if (isset($row['image'])) {
+                    $path = $row['image']->store('sash-products/'.$product->id.'/colors', 'local');
+                    if (!$path) {
+                        throw new \RuntimeException(__('inventory_sashes.color_image_error'));
+                    }
+                    $uploaded[] = $path;
+                    $color->image_path = $path;
+                }
+            }
+            $color->save();
+        }
+
+        foreach ($existing as $obsolete) {
+            if ($obsolete->image_path) {
+                $removed[] = $obsolete->image_path;
+            }
+            $obsolete->delete();
+        }
+    }
+
+    private function saveQuestions(Product $product, array $rows): void
+    {
+        $existing = $product->questions()->get()->keyBy('id');
+        foreach (array_values($rows) as $index => $row) {
+            $question = isset($row['id']) ? $existing->pull((int) $row['id']) : $product->questions()->make();
+            if (!$question) {
+                throw ValidationException::withMessages(['questions' => __('inventory_sashes.question_unavailable')]);
+            }
+            $question->prompt = $row['prompt'];
+            $question->position = $index + 1;
+            $question->save();
+        }
+
+        $product->questions()->whereKey($existing->keys()->all())->delete();
+    }
+
     public function store(Request $request)
     {
         $product = $this->save($request, new Product());
 
-        return redirect()->route('inventory-sashes.products.show', $product)->with('success', 'تم حفظ المنتج');
+        return redirect()->route('inventory-sashes.products.show', $product)->with('success', __('inventory_sashes.product_saved'));
     }
 
     public function update(Request $request, Product $product)
     {
         $this->save($request, $product);
 
-        return redirect()->route('inventory-sashes.products.index')->with('success', 'تم حفظ المنتج');
+        return redirect()->route('inventory-sashes.products.index')->with('success', __('inventory_sashes.product_saved'));
     }
 
     public function show(Product $product)
@@ -140,7 +288,7 @@ class ProductController extends Controller
         $product->update($data);
 
         return redirect()->to(route('inventory-sashes.products.show', $product).'#details')
-            ->with('success', $product->is_active ? 'تم تفعيل المنتج' : 'تم إيقاف المنتج');
+            ->with('success', $product->is_active ? __('inventory_sashes.product_enabled') : __('inventory_sashes.product_disabled'));
     }
 
     public function updateStages(Request $request, Product $product)
@@ -150,7 +298,7 @@ class ProductController extends Controller
             ProductRecipe::save(Product::lockForUpdate()->findOrFail($product->id), $data['recipe']);
         });
 
-        return redirect()->to(route('inventory-sashes.products.show', $product).'#stages')->with('success', 'تم حفظ مراحل المنتج');
+        return redirect()->to(route('inventory-sashes.products.show', $product).'#stages')->with('success', __('inventory_sashes.recipe_saved'));
     }
 
     public function media(Request $request, Product $product)
@@ -169,7 +317,7 @@ class ProductController extends Controller
             throw $error;
         }
 
-        return back()->with('success', 'تم تحديث المعرض');
+        return back()->with('success', __('inventory_sashes.gallery_updated'));
     }
 
     private function storeFiles(Product $product, array $files, array &$uploaded): void
@@ -177,11 +325,42 @@ class ProductController extends Controller
         foreach ($files as $file) {
             $path = $file->store('sash-products/'.$product->id, 'local');
             if (!$path) {
-                throw new \RuntimeException('تعذر حفظ ملف المعرض');
+                throw new \RuntimeException(__('inventory_sashes.gallery_save_error'));
             }
             $uploaded[] = $path;
             DB::table('product_media')->insert(['product_id' => $product->id, 'path' => $path, 'mime_type' => $file->getMimeType()]);
         }
+    }
+
+    public function updateMainImage(Request $request, Product $product)
+    {
+        $data = $request->validate(['main_image' => 'required|'.self::IMAGE_RULE], [
+            'main_image.required' => __('inventory_sashes.main_image_required'),
+            'main_image.image' => __('inventory_sashes.image_type_error'),
+            'main_image.mimes' => __('inventory_sashes.image_type_error'),
+            'main_image.max' => __('inventory_sashes.image_size_error'),
+        ]);
+        $this->saveProductData($product, $data);
+
+        return redirect()->to(route('inventory-sashes.products.show', $product).'#details')
+            ->with('success', __('inventory_sashes.main_image_saved'));
+    }
+
+    public function colorImage(Product $product, int $color)
+    {
+        $path = $product->colors()->whereKey($color)->value('image_path');
+        $disk = Storage::disk('local');
+        abort_unless($path && $disk->exists($path), 404);
+
+        return response()->file($disk->path($path), ['Cache-Control' => 'private, no-cache']);
+    }
+
+    public function mainImage(Product $product)
+    {
+        $disk = Storage::disk('local');
+        abort_unless($product->main_image_path && $disk->exists($product->main_image_path), 404);
+
+        return response()->file($disk->path($product->main_image_path), ['Cache-Control' => 'private, no-cache']);
     }
 
     public function file(Product $product, int $media)
@@ -202,7 +381,7 @@ class ProductController extends Controller
             DB::afterCommit(fn () => Storage::disk('local')->delete($file->path));
         });
 
-        return back()->with('success', 'تم حذف الملف');
+        return back()->with('success', __('inventory_sashes.gallery_file_deleted'));
     }
 
     public function updateReview(Request $request, Product $product, int $review)
@@ -212,14 +391,14 @@ class ProductController extends Controller
         $values = $request->validate(['rating' => 'required|integer|between:1,5', 'comment' => 'nullable|string|max:5000']);
         $query->update($values + ['updated_at' => now()]);
 
-        return redirect()->to(route('inventory-sashes.products.show', $product).'#reviews')->with('success', 'تم حفظ التقييم');
+        return redirect()->to(route('inventory-sashes.products.show', $product).'#reviews')->with('success', __('inventory_sashes.review_saved'));
     }
 
     public function removeReview(Product $product, int $review)
     {
         abort_unless(DB::table('product_reviews')->where('product_id', $product->id)->where('id', $review)->delete(), 404);
 
-        return redirect()->to(route('inventory-sashes.products.show', $product).'#reviews')->with('success', 'تم حذف التقييم');
+        return redirect()->to(route('inventory-sashes.products.show', $product).'#reviews')->with('success', __('inventory_sashes.review_deleted'));
     }
 
     public function review(Request $request, Product $product)
@@ -231,7 +410,7 @@ class ProductController extends Controller
         ]);
         DB::table('product_reviews')->insert($data + ['product_id' => $product->id, 'created_at' => now(), 'updated_at' => now()]);
 
-        return redirect()->to(route('inventory-sashes.products.show', $product).'#reviews')->with('success', 'تم تسجيل رأي العميل');
+        return redirect()->to(route('inventory-sashes.products.show', $product).'#reviews')->with('success', __('inventory_sashes.review_added'));
     }
 
     public function stage(Request $request, Product $product)
@@ -246,19 +425,19 @@ class ProductController extends Controller
             if ($steps->where(function ($query) use ($data) {
                 $query->where('stage_id', $data['stage_id'])->orWhere('position', $data['position']);
             })->exists()) {
-                throw ValidationException::withMessages(['stage_id' => 'المرحلة أو رقم ترتيبها مضاف مسبقاً لهذا المنتج']);
+                throw ValidationException::withMessages(['stage_id' => __('inventory_sashes.recipe_stage_duplicate')]);
             }
             DB::table('product_stages')->insert($data + ['product_id' => $product->id]);
         });
 
-        return back()->with('success', 'تمت إضافة المرحلة');
+        return back()->with('success', __('inventory_sashes.recipe_stage_added'));
     }
 
     public function removeStage(Product $product, int $step)
     {
         DB::table('product_stages')->where('product_id', $product->id)->where('id', $step)->delete();
 
-        return back()->with('success', 'تم حذف المرحلة من المنتج');
+        return back()->with('success', __('inventory_sashes.recipe_stage_removed'));
     }
 
     public function material(Request $request, Product $product, int $step)
@@ -271,7 +450,7 @@ class ProductController extends Controller
             $data + ['product_stage_id' => $step, 'stock_item_id' => $item->id],
         ], ['product_stage_id', 'stock_item_id'], ['quantity_per_piece']);
 
-        return back()->with('success', 'تم حفظ كمية المادة للقطعة الواحدة');
+        return back()->with('success', __('inventory_sashes.recipe_quantity_saved'));
     }
 
     public function removeMaterial(Product $product, int $step, int $item)
@@ -279,6 +458,6 @@ class ProductController extends Controller
         abort_unless(DB::table('product_stages')->where('product_id', $product->id)->where('id', $step)->exists(), 404);
         DB::table('product_stage_materials')->where('product_stage_id', $step)->where('stock_item_id', $item)->delete();
 
-        return back()->with('success', 'تم حذف المادة من المرحلة');
+        return back()->with('success', __('inventory_sashes.recipe_stock_removed'));
     }
 }

@@ -1735,9 +1735,13 @@
                                                     <span class="final-file-card-label">الصور الداخلية</span>
                                                 </div>
                                                 @if ($userInternalCount > 0)
-                                                    @if ($designerInternalCount >= $userInternalCount)
+                                                    @if ($designerInternalCount === $userInternalCount)
                                                         <span class="final-file-status-pill final-file-status-pill--ready">
                                                             <i class="fas fa-check-circle"></i> {{ $designerInternalCount }} / {{ $userInternalCount }} (مكتمل)
+                                                        </span>
+                                                    @elseif ($designerInternalCount > $userInternalCount)
+                                                        <span class="final-file-status-pill final-file-status-pill--pending">
+                                                            {{ $designerInternalCount }} / {{ $userInternalCount }} (أكثر من المطلوب)
                                                         </span>
                                                     @else
                                                         <span class="final-file-status-pill final-file-status-pill--pending">
@@ -1762,6 +1766,8 @@
                                                 @if ($userInternalCount > 0)
                                                     @if ($internalRemaining > 0)
                                                         <span class="fw-bold" style="color: #991b1b !important;">متبقي: {{ $internalRemaining }}</span>
+                                                    @elseif ($designerInternalCount > $userInternalCount)
+                                                        <span class="text-danger fw-bold">زائد: {{ $designerInternalCount - $userInternalCount }}</span>
                                                     @else
                                                         <span class="fw-bold" style="color: #065f46 !important;">مكتمل</span>
                                                     @endif
@@ -1800,7 +1806,7 @@
                                                                     <button type="button" class="final-file-dl-btn"
                                                                         style="border:none; cursor:pointer;"
                                                                         onclick="event.stopPropagation(); document.getElementById('direct_upload_internal_file').click();"
-                                                                        title="إضافة / تعديل">
+                                                                        title="إضافة ملفات متعددة">
                                                                         <i class="fas fa-upload"></i>
                                                                     </button>
                                                                     <button type="button" class="final-file-dl-btn"
@@ -1914,14 +1920,17 @@
                                                         </button>
                                                     @endif
                                                     @if ($canEditOrderDetails)
-                                                        <button type="button" class="btn btn-sm btn-outline-primary"
+                                                        <button type="button" class="btn btn-sm btn-primary"
                                                             onclick="document.getElementById('direct_upload_internal_file').click();">
-                                                            <i class="fas fa-file-upload"></i> رفع ملف
+                                                            <i class="fas fa-images"></i> رفع ملفات متعددة
                                                         </button>
                                                         <button type="button" class="btn btn-sm btn-outline-secondary"
                                                             onclick="document.getElementById('direct_upload_internal_folder').click();">
                                                             <i class="fas fa-folder-open"></i> رفع مجلد
                                                         </button>
+                                                        <small class="w-100 text-center text-muted mt-1">
+                                                            حدّد عدة صور أو ملفات PDF معًا لإضافتها إلى الملفات الحالية.
+                                                        </small>
                                                     @endif
                                                 </div>
                                             @endif
@@ -2058,17 +2067,15 @@
                             </form>
                             <form id="directUploadForm_internal"
                                 action="{{ route('orders.updateBindingTab', $order->id) }}" method="POST"
+                                data-max-files="{{ (int) ini_get('max_file_uploads') }}"
+                                data-max-bytes="{{ \Illuminate\Http\UploadedFile::getMaxFilesize() }}"
                                 enctype="multipart/form-data" style="display: none !important;">
                                 @csrf
                                 @method('PUT')
-                                <input type="hidden" name="book_decorations_id"
-                                    value="{{ $order->book_decorations_id }}">
-                                <input type="hidden" name="pages_number" value="{{ $order->pages_number }}">
-                                <input type="hidden" name="is_sponge" value="{{ $order->is_sponge ? '1' : '0' }}">
                                 <input type="file" id="direct_upload_internal_file" name="designer_internal_files[]"
-                                    multiple style="display:none;" onchange="this.form.submit();">
+                                    multiple accept="image/*,application/pdf,.pdf">
                                 <input type="file" id="direct_upload_internal_folder" name="designer_internal_files[]"
-                                    multiple webkitdirectory style="display:none;" onchange="this.form.submit();">
+                                    multiple webkitdirectory>
                             </form>
 
                         </div>

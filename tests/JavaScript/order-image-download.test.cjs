@@ -35,8 +35,8 @@ for (const [buttonId, blockId] of [
             body: { appendChild() {}, removeChild() {} },
         };
         runInNewContext(source, {
-            document,
-            window: { URL: {
+            document, URL, setTimeout,
+            window: { location: { href: 'https://example.test/orders/14' }, URL: {
                 createObjectURL: blob => { downloaded = blob; return 'blob:original'; },
                 revokeObjectURL() {},
             } },

@@ -12,6 +12,80 @@ document.addEventListener('DOMContentLoaded', function () {
     var cfg = window.orderShowConfig || {};
     var csrfToken = cfg.csrfToken;
 
+    // Send one selection in order, splitting only when it exceeds the PHP upload limits.
+    const internalForm = document.getElementById('directUploadForm_internal');
+    let uploadingInternal = false;
+    internalForm?.addEventListener('change', async function (event) {
+        const input = event.target;
+        const files = Array.from(input.files || []);
+        if (!files.length || uploadingInternal) return;
+
+        const maxFiles = Math.max(1, Number(internalForm.dataset.maxFiles) || 20);
+        const maxBytes = Number(internalForm.dataset.maxBytes);
+        const fileLimit = Math.min(maxBytes, 100 * 1024 * 1024);
+        const oversized = files.find(file => file.size > fileLimit);
+        internalForm.reset();
+        if (oversized) {
+            Swal.fire({
+                icon: 'error', title: 'الملف أكبر من الحد المسموح',
+                text: `${oversized.name} — الحد الأقصى للملف ${fileLimit / 1024 / 1024} ميغابايت`,
+                confirmButtonText: 'حسنًا',
+            });
+            return;
+        }
+
+        uploadingInternal = true;
+        let saved = 0;
+        Swal.fire({
+            title: 'جارٍ رفع الصور الداخلية',
+            text: `تم حفظ ${saved} من ${files.length}`,
+            allowOutsideClick: false, allowEscapeKey: false, showConfirmButton: false,
+            heightAuto: false, didOpen: () => Swal.showLoading(),
+        });
+        try {
+            while (saved < files.length) {
+                const body = new FormData(internalForm);
+                body.delete(input.name);
+                let bytes = 4096; // Leave room for the form fields and multipart boundaries.
+                let count = 0;
+                for (const file of files.slice(saved, saved + maxFiles)) {
+                    if (count && bytes + file.size + 1024 > maxBytes) break;
+                    body.append(input.name, file);
+                    bytes += file.size + 1024;
+                    count++;
+                }
+                body.set('internal_file_count', String(count));
+                const response = await fetch(internalForm.action, {
+                    method: 'POST', headers: { Accept: 'application/json' }, body,
+                });
+                const result = await response.json().catch(() => ({}));
+                if (!response.ok || result.uploaded !== count) {
+                    const message = response.status === 413 ? 'حجم الرفع أكبر من الحد المسموح.'
+                        : result.errors?.designer_internal_files?.[0] || 'تعذّر حفظ الملفات. حاول مرة أخرى.';
+                    throw new Error(message);
+                }
+                saved += count;
+                Swal.update({ text: `تم حفظ ${saved} من ${files.length}` });
+            }
+            await Swal.fire({
+                icon: 'success', title: 'تمت إضافة الملفات', text: `تم حفظ ${saved} من ${files.length}`,
+                timer: 1100, showConfirmButton: false, heightAuto: false,
+            });
+        } catch (error) {
+            await Swal.fire({
+                icon: 'error', title: `تم حفظ ${saved} من ${files.length}`,
+                text: error instanceof TypeError ? 'تعذّر الاتصال بالخادم. راجع الملفات المرفوعة قبل إعادة المحاولة.' : error.message,
+                confirmButtonText: 'حسنًا', heightAuto: false,
+            });
+        } finally {
+            uploadingInternal = false;
+            if (saved) {
+                window.saveOrderViewState?.();
+                window.location.reload();
+            }
+        }
+    });
+
     /* ──────────────────────────────────────────────
         1. STATUS CHANGE  →  Badge update
      ────────────────────────────────────────────── */

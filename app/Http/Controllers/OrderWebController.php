@@ -30,6 +30,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Maatwebsite\Excel\Excel as ExcelFormat;
 use Maatwebsite\Excel\Facades\Excel;
 
@@ -2273,11 +2274,20 @@ class OrderWebController extends Controller
             'designer_design_file.*' => 'nullable|file|max:102400',
             'designer_decoration_file' => 'nullable|array',
             'designer_decoration_file.*' => 'nullable|file|max:102400',
-            'designer_internal_files' => 'nullable|array',
-            'designer_internal_files.*' => 'nullable|file|max:102400',
+            'internal_file_count' => 'sometimes|integer|min:1',
+            'designer_internal_files' => 'required_with:internal_file_count|nullable|array',
+            'designer_internal_files.*' => 'required|file|max:102400',
             'designer_gift_file' => 'nullable|array',
             'designer_gift_file.*' => 'nullable|file|max:102400',
         ]);
+
+        $internalFiles = $validated['designer_internal_files'] ?? [];
+        if (isset($validated['internal_file_count']) && count($internalFiles) !== (int) $validated['internal_file_count']) {
+            // PHP can silently truncate a multipart request at max_file_uploads.
+            throw ValidationException::withMessages([
+                'designer_internal_files' => 'لم تصل كل الملفات المحددة. أعد المحاولة بعدد أقل.',
+            ]);
+        }
 
         if (array_key_exists('book_decorations_id', $validated)) {
             $order->book_decorations_id = $validated['book_decorations_id'];
@@ -2285,7 +2295,9 @@ class OrderWebController extends Controller
         if (array_key_exists('pages_number', $validated)) {
             $order->pages_number = $validated['pages_number'];
         }
-        $order->is_sponge = $request->boolean('is_sponge');
+        if (! $internalFiles || $request->has('is_sponge')) {
+            $order->is_sponge = $request->boolean('is_sponge');
+        }
 
         if ($request->hasFile('new_svg')) {
             $content = file_get_contents($request->file('new_svg')->getRealPath());
@@ -2312,19 +2324,43 @@ class OrderWebController extends Controller
             $file = is_array($files) ? $files[0] : $files;
             $order->designer_gift_file = $file->store('designer_uploads', 'public');
         }
-        if ($request->hasFile('designer_internal_files')) {
-            $existing = is_array($order->designer_internal_files) ? $order->designer_internal_files : [];
-            $newPaths = [];
-            foreach ($request->file('designer_internal_files') as $file) {
-                $newPaths[] = $file->store('designer_uploads', 'public');
+        $order->designer_commission = $this->calculateDesignerCommission($order);
+        if ($internalFiles) {
+            $this->appendInternalFiles($order, $internalFiles);
+            if ($request->expectsJson()) {
+                return response()->json(['uploaded' => count($internalFiles)]);
             }
-            $order->designer_internal_files = array_merge($existing, $newPaths);
+        } else {
+            $order->save();
         }
 
-        $order->designer_commission = $this->calculateDesignerCommission($order);
-        $order->save();
-
         return back()->with('success', 'تم تحديث معلومات التجليد وحفظ ملفات المصمم بنجاح.');
+    }
+
+    private function appendInternalFiles(Order $order, array $files): void
+    {
+        $newPaths = [];
+        try {
+            foreach ($files as $file) {
+                $path = $file->store('designer_uploads', 'public');
+                if (! $path) {
+                    throw ValidationException::withMessages(['designer_internal_files' => 'تعذر حفظ الملفات. حاول مرة أخرى.']);
+                }
+                $newPaths[] = $path;
+            }
+
+            // Re-read under lock so concurrent uploads cannot overwrite one another.
+            DB::transaction(function () use ($order, $newPaths) {
+                $current = Order::lockForUpdate()->findOrFail($order->id, ['id', 'designer_internal_files']);
+                $order->designer_internal_files = array_merge($current->designer_internal_files ?? [], $newPaths);
+                $order->save();
+            });
+        } catch (\Throwable $error) {
+            if ($newPaths) {
+                Storage::disk('public')->delete($newPaths);
+            }
+            throw $error;
+        }
     }
 
     public function updateDeliveryInfo(Request $request, Order $order)

@@ -442,6 +442,72 @@ class OrderInternalNotesHighlightTest extends TestCase
         $this->assertSame(2, $order->fresh()->designer_id);
     }
 
+    public function test_designer_can_append_multiple_internal_files_and_see_the_updated_count(): void
+    {
+        $order = $this->signInSupervisorWithOrderAssignedToAnotherDesigner();
+        $this->createOrderDetailsCatalog();
+        $this->actingAs(User::findOrFail(2));
+        Schema::create('settings', function (Blueprint $table) {
+            $table->string('key');
+            $table->string('value')->nullable();
+        });
+        Schema::table('orders', fn (Blueprint $table) => $table->json('additional_image_id')->nullable());
+        $disk = Storage::fake('public');
+        $previous = ['designer_uploads/old.jpg', 'designer_uploads/old.pdf'];
+        foreach ($previous as $path) {
+            $disk->put($path, 'original');
+        }
+        $ids = [];
+        foreach (range(1, 10) as $number) {
+            $ids[] = DB::table('user_images')->insertGetId(['image_path' => "customer/$number.jpg"]);
+        }
+        $order->update(['designer_internal_files' => $previous, 'additional_image_id' => $ids, 'is_sponge' => true]);
+        $page = $this->get(route('orders.show', $order))->assertOk()
+            ->assertSee('رفع ملفات متعددة')->assertSee('رفع مجلد')->assertSee('متبقي 8');
+        $this->assertMatchesRegularExpression('/id="direct_upload_internal_file"[^>]*\bmultiple\b/', $page->getContent());
+
+        $files = [];
+        foreach (range(1, 7) as $number) {
+            $files[] = UploadedFile::fake()->image('photo.jpg', 10 + $number, 10);
+        }
+        $files[] = UploadedFile::fake()->createWithContent('inside.pdf', '%PDF-1.4 test');
+        $this->post(route('orders.updateBindingTab', $order), [
+            '_method' => 'PUT', 'designer_internal_files' => $files, 'internal_file_count' => 8,
+        ], ['Accept' => 'application/json'])->assertOk()->assertJsonPath('uploaded', 8);
+
+        $paths = $order->refresh()->designer_internal_files;
+        $this->assertSame($previous, array_slice($paths, 0, 2));
+        $this->assertCount(10, array_unique($paths));
+        $this->assertTrue((bool) $order->is_sponge);
+        $disk->assertExists($paths);
+        foreach ($files as $index => $file) {
+            $this->assertSame($file->getContent(), $disk->get($paths[$index + 2]));
+        }
+        $this->get(route('orders.show', $order))->assertOk()->assertSee('10 / 10 (مكتمل)');
+        $this->deleteJson(route('orders.deleteImage', $order), [
+            'field_name' => 'designer_internal_files', 'file_path' => $paths[4],
+        ])->assertOk();
+        $this->assertCount(9, $order->fresh()->designer_internal_files);
+        $disk->assertMissing($paths[4]);
+        $disk->assertExists($previous);
+    }
+
+    public function test_incomplete_internal_upload_preserves_the_previous_files(): void
+    {
+        $order = $this->signInSupervisorWithOrderAssignedToAnotherDesigner();
+        $this->createOrderDetailsCatalog();
+        $this->actingAs(User::findOrFail(2));
+        $disk = Storage::fake('public');
+        $disk->put('designer_uploads/old.jpg', 'original');
+        $order->update(['designer_internal_files' => ['designer_uploads/old.jpg']]);
+        $this->post(route('orders.updateBindingTab', $order), [
+            '_method' => 'PUT', 'internal_file_count' => 2,
+            'designer_internal_files' => [UploadedFile::fake()->image('first.png')],
+        ], ['Accept' => 'application/json'])->assertUnprocessable()->assertJsonValidationErrors('designer_internal_files');
+        $this->assertSame(['designer_uploads/old.jpg'], $order->fresh()->designer_internal_files);
+        $this->assertSame(['designer_uploads/old.jpg'], $disk->allFiles());
+    }
+
     public function test_admin_and_supervisor_can_edit_or_clear_only_the_decoration_note(): void
     {
         $order = $this->signInSupervisorWithOrderAssignedToAnotherDesigner();
@@ -542,6 +608,7 @@ class OrderInternalNotesHighlightTest extends TestCase
         Schema::table('orders', function (Blueprint $table) {
             $table->boolean('designer_read_notes')->default(true);
             $table->string('designer_design_file')->nullable();
+            $table->json('designer_internal_files')->nullable();
             $table->decimal('designer_commission', 10, 2)->nullable();
         });
         Schema::table('book_decorations', function (Blueprint $table) {

@@ -4,7 +4,7 @@
 @component('inventory_sashes.partials.list', [
     'title' => __('inventory_sashes.products'), 'icon' => 'mdi-school-outline',
     'createUrl' => route('inventory-sashes.products.create'), 'createLabel' => __('inventory_sashes.add_product'),
-    'columns' => [__('inventory_sashes.id'), __('inventory_sashes.main_image'), __('inventory_sashes.product'), __('inventory_sashes.category'), __('inventory_sashes.price'), __('inventory_sashes.display_order'), __('inventory_sashes.status'), __('inventory_sashes.description')],
+    'columns' => [__('inventory_sashes.id'), __('inventory_sashes.main_image'), __('inventory_sashes.product'), __('inventory_sashes.product_type'), __('inventory_sashes.category'), __('inventory_sashes.price'), __('inventory_sashes.display_order'), __('inventory_sashes.status'), __('inventory_sashes.description')],
 ])
     @foreach($products as $product)
         @php($url = route('inventory-sashes.products.show', $product))
@@ -21,6 +21,7 @@
                     <i class="mdi mdi-image-multiple-outline" aria-hidden="true"></i> {{ __('inventory_sashes.gallery') }}
                 </button>
             </td>
+            <td>{{ $product->typeLabel() }}</td>
             <td>{{ $product->category->name }}</td>
             <td data-order="{{ $product->price ?? -1 }}">{{ $product->price === null ? __('inventory_sashes.not_set') : __('inventory_sashes.price_amount', ['amount' => $product->price]) }}</td>
             <td data-order="{{ $product->order_display ?? 4294967296 }}">{{ $product->order_display ?? '—' }}</td>

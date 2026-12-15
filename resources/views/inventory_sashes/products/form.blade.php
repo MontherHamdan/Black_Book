@@ -32,14 +32,25 @@
             </div>
         </div>
         @include('inventory_sashes.products.colors')
-        <div class="mb-3">
-            <label class="form-label fw-bold" for="product-category">{{ __('inventory_sashes.category_product') }}</label>
-            <select id="product-category" name="category_id" class="form-select" data-search-select="{{ __('inventory_sashes.search_categories') }}" required>
-                <option value="">{{ __('inventory_sashes.choose_category') }}</option>
-                @foreach($categories as $category)
-                    <option value="{{ $category->id }}" @selected(old('category_id', $product->category_id) == $category->id)>{{ $category->name }}</option>
-                @endforeach
-            </select>
+        <div class="row g-3 mb-3">
+            <div class="col-md-6">
+                <label class="form-label fw-bold" for="product-type">{{ __('inventory_sashes.product_type') }}</label>
+                <select id="product-type" name="product_type" class="form-select" required>
+                    <option value="">{{ __('inventory_sashes.choose_product_type') }}</option>
+                    @foreach(\App\Models\InventorySashes\Product::TYPES as $type)
+                        <option value="{{ $type }}" @selected(old('product_type', $product->product_type) === $type)>{{ __('inventory_sashes.type_'.$type) }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label fw-bold" for="product-category">{{ __('inventory_sashes.category_product') }}</label>
+                <select id="product-category" name="category_id" class="form-select" data-search-select="{{ __('inventory_sashes.search_categories') }}" required>
+                    <option value="">{{ __('inventory_sashes.choose_category') }}</option>
+                    @foreach($categories as $category)
+                        <option value="{{ $category->id }}" @selected(old('category_id', $product->category_id) == $category->id)>{{ $category->name }}</option>
+                    @endforeach
+                </select>
+            </div>
         </div>
         <label class="form-label fw-bold" for="product-price">{{ __('inventory_sashes.price_field') }}</label>
         <input id="product-price" class="form-control mb-3" type="number" name="price" min="0" max="99999999.99" step="0.01" value="{{ old('price', $product->price) }}">
@@ -60,6 +71,7 @@
         <label class="form-label fw-bold" for="description">{{ __('inventory_sashes.description') }}</label>
         <textarea id="description" class="form-control mb-4" rows="4" name="description" maxlength="10000">{{ old('description', $product->description) }}</textarea>
         @include('inventory_sashes.products.questions')
+        @include('inventory_sashes.products.detailed-questions')
         </section>
         <section class="tab-pane" id="gallery" role="tabpanel" aria-labelledby="tab-gallery">
             @include('inventory_sashes.products.carousel', ['editing' => true])
@@ -111,10 +123,61 @@
     }
 
     document.querySelectorAll('[data-image-field]').forEach(initImageField);
+    document.querySelectorAll('[data-question-editor]').forEach(section => {
+        const rows = section.querySelector('[data-question-rows]');
+        const template = section.querySelector('template');
+        const add = section.querySelector('[data-add-question]');
+        let nextIndex = rows.children.length;
+        add.addEventListener('click', () => {
+            const row = template.content.firstElementChild.cloneNode(true);
+            row.querySelectorAll('[name]').forEach(input => {
+                input.name = input.name.replace('__index__', nextIndex);
+            });
+            nextIndex++;
+            rows.append(row);
+            row.querySelectorAll('[data-image-field]').forEach(initImageField);
+            row.querySelector('[data-question-prompt]').focus();
+        });
+        rows.addEventListener('click', event => {
+            const button = event.target.closest('[data-remove-question]');
+            if (!button) return;
+            button.closest('[data-question-row]').remove();
+            add.focus();
+        });
+    });
+
+    function initColorImages(row) {
+        const uploads = row.querySelector('input[type="file"]');
+        const primary = row.querySelector('[data-primary-image]');
+        const removeBoxes = row.querySelectorAll('[data-remove-image]');
+        function updateChoices() {
+            const selected = primary.value;
+            primary.querySelectorAll('[data-new-image]').forEach(option => option.remove());
+            Array.from(uploads.files).forEach((file, index) => {
+                const option = new Option(file.name, 'new:' + index);
+                option.dataset.newImage = '';
+                primary.add(option);
+            });
+            removeBoxes.forEach(box => {
+                const option = Array.from(primary.options).find(option => option.value === box.value);
+                option.disabled = box.checked;
+            });
+            const choice = Array.from(primary.options).find(option => option.value === selected && !option.disabled);
+            primary.value = choice ? selected : '';
+        }
+        uploads.addEventListener('change', () => {
+            if (primary.value.startsWith('new:')) primary.value = '';
+            updateChoices();
+        });
+        removeBoxes.forEach(box => box.addEventListener('change', updateChoices));
+        updateChoices();
+    }
+
     const rows = document.getElementById('color-rows');
     const colorHelp = document.getElementById('color-help');
     const template = document.getElementById('color-template');
     let nextIndex = rows.children.length;
+    Array.from(rows.children).forEach(initColorImages);
     document.getElementById('add-color').addEventListener('click', () => {
         const row = template.content.firstElementChild.cloneNode(true);
         row.querySelectorAll('[name]').forEach(input => {
@@ -123,16 +186,13 @@
         nextIndex++;
         rows.append(row);
         colorHelp.hidden = false;
-        initImageField(row);
+        initColorImages(row);
         row.querySelector('input[type="text"]').focus();
     });
     rows.addEventListener('click', event => {
         const button = event.target.closest('[data-remove-color]');
         if (!button) return;
-        const row = button.closest('[data-image-field]');
-        const preview = row.querySelector('img');
-        if (preview.src.startsWith('blob:')) URL.revokeObjectURL(preview.src);
-        row.remove();
+        button.closest('.product-color-row').remove();
         colorHelp.hidden = rows.children.length === 0;
     });
 })();

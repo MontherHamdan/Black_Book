@@ -1164,14 +1164,19 @@
                                                                                                                                                                                                                                                                                                 `
                         );
                     // --- Group Autocomplete Widget ---
-                    let allGroupNames = [];
-
-                    if (typeof DISCOUNT_CODES !== 'undefined') {
-                        DISCOUNT_CODES.forEach(function(code) {
-                            let name = code.code_name ? code.code_name : code.discount_code;
-                            if (name) allGroupNames.push(name);
-                        });
+                    const searchLetters = @json(\App\Support\OrderSearchText::LETTERS);
+                    const ignoredMarks = new RegExp(@json(\App\Support\OrderSearchText::IGNORED), 'gu');
+                    function groupSearchKey(value) {
+                        const text = (value || '').trim().toLowerCase();
+                        if (!/[\u0600-\u06ff]/u.test(text)) return text;
+                        return text.replace(ignoredMarks, '').replace(/./gu, letter => searchLetters[letter] ?? letter);
                     }
+
+                    const groups = DISCOUNT_CODES.map(code => ({
+                        name: code.code_name || code.discount_code,
+                        nameKey: groupSearchKey(code.code_name),
+                        codeKey: groupSearchKey(code.discount_code)
+                    })).filter(group => group.name);
 
                     const groupSearchWidget = $(`
                                                                                                                 <div class="group-search-wrapper" id="groupSearchWrapper">
@@ -1190,15 +1195,16 @@
                     function renderGroupList(filter) {
                         const $list = $('#groupDropdownList');
                         $list.empty();
-                        const matches = allGroupNames.filter(n => n.toLowerCase().includes(filter
-                            .toLowerCase()));
+                        const key = groupSearchKey(filter);
+                        const matches = !filter.trim() ? groups : groups.filter(group =>
+                            key && (group.nameKey.includes(key) || group.codeKey.includes(key)));
                         if (matches.length === 0) {
                             $list.append(
                                 '<li class="group-no-results"><i class="fas fa-search me-1"></i>لا توجد نتائج</li>'
                                 );
                         } else {
-                            matches.slice(0, 30).forEach(function(name) {
-                                const $li = $('<li>').html(`<i class="fas fa-tag"></i>${name}`)
+                            matches.slice(0, 30).forEach(function({ name }) {
+                                const $li = $('<li>').text(name).prepend('<i class="fas fa-tag"></i>')
                                     .attr('data-value', name);
                                 $li.on('mousedown', function(e) {
                                     e.preventDefault();
@@ -1219,9 +1225,10 @@
                             `
                                                                                                                     <span class="group-badge-active">
                                                                                                                         <i class="fas fa-tag" style="font-size:10px;"></i>
-                                                                                                                        ${name}
+                                                                                                                        <span class="group-label"></span>
                                                                                                                         <button type="button" id="removeBadgeBtn"><i class="fas fa-times"></i></button>
                                                                                                                     </span>`);
+                        $badge.find('.group-label').text(name);
                         $wrap.prepend($badge);
                         $('#groupDropdownList').hide();
                         table.ajax.reload();
@@ -1290,6 +1297,7 @@
                     book_type_id: $('#bookTypeFilter').val() || '',
                     additives: additives,
                     search: search,
+                    code_name: selectedGroupName,
                     date_from: dateFrom,
                     date_to: dateTo
                 });

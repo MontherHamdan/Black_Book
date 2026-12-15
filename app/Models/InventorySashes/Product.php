@@ -14,9 +14,11 @@ class Product extends Model
         saveDisplayOrder as private writePositions;
     }
 
+    public const TYPES = ['accessory', 'graduation_wear'];
+
     protected $attributes = ['is_active' => true];
 
-    protected $fillable = ['name', 'description', 'price', 'category_id', 'is_active'];
+    protected $fillable = ['name', 'description', 'price', 'category_id', 'product_type', 'is_active'];
 
     protected $casts = ['price' => 'decimal:2', 'order_display' => 'integer', 'is_active' => 'boolean'];
 
@@ -62,6 +64,13 @@ class Product extends Model
         return $this->belongsTo(ProductCategory::class, 'category_id');
     }
 
+    public function typeLabel(): string
+    {
+        return $this->product_type === null
+            ? __('inventory_sashes.not_set')
+            : __('inventory_sashes.type_'.$this->product_type);
+    }
+
     public function colors(): HasMany
     {
         return $this->hasMany(ProductColor::class)->orderBy('id');
@@ -70,5 +79,10 @@ class Product extends Model
     public function questions(): HasMany
     {
         return $this->hasMany(ProductQuestion::class)->orderBy('position')->orderBy('id');
+    }
+
+    public function detailedQuestions(): HasMany
+    {
+        return $this->hasMany(ProductDetailedQuestion::class)->orderBy('position')->orderBy('id');
     }
 }

@@ -52,6 +52,35 @@ class NotebookBindingSearchTest extends TestCase
             ->assertViewHas('orders', fn ($orders) => $orders->total() === 0);
     }
 
+    public function test_arabic_search_works_in_both_directions_without_changing_names(): void
+    {
+        $customer = Customer::create(['name' => 'إسْراء عبد الله', 'phone' => '0771234567', 'password' => 'unused']);
+        $order = Order::create([
+            'customer_id' => $customer->id,
+            'username_ar' => 'فاطِمَـة رؤى',
+            'designer_design_file' => 'book.png',
+            'status' => Order::STATUS_PREPARING,
+        ]);
+        $plain = Order::create([
+            'username_ar' => 'ايه عبدالله',
+            'designer_design_file' => 'plain.png',
+            'status' => Order::STATUS_PREPARING,
+        ]);
+
+        foreach (['فاطمه روي', 'فَاطِمَة  رُوَى', 'اسرا عبدالله', 'إسراءعبدالله'] as $search) {
+            $this->get(route('notebook-binding.index', ['search' => $search]))->assertOk()
+                ->assertViewHas('orders', fn ($orders) => $orders->modelKeys() === [$order->id]);
+        }
+        $this->get(route('notebook-binding.index', ['search' => 'آيَة عَبْد اللّٰه']))->assertOk()
+            ->assertViewHas('orders', fn ($orders) => $orders->modelKeys() === [$plain->id]);
+        foreach (['ّـَ', 'ء', 'فاطمة%', 'ايه_'] as $search) {
+            $this->get(route('notebook-binding.index', ['search' => $search]))->assertOk()
+                ->assertViewHas('orders', fn ($orders) => $orders->total() === 0);
+        }
+        $this->assertSame('فاطِمَـة رؤى', $order->fresh()->username_ar);
+        $this->assertSame('إسْراء عبد الله', $customer->fresh()->name);
+    }
+
     public function test_search_applies_before_pagination_and_is_preserved_on_the_next_page(): void
     {
         $oldest = Order::create(['status' => Order::STATUS_PREPARING, 'designer_design_file' => 'old.png', 'username_ar' => 'دفعة ليان']);

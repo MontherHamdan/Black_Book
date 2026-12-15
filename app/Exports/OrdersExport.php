@@ -3,6 +3,7 @@
 namespace App\Exports;
 
 use App\Models\Order;
+use App\Support\OrderSearch;
 use Carbon\Carbon;
 use Maatwebsite\Excel\Concerns\FromQuery;
 use Maatwebsite\Excel\Concerns\WithHeadings;
@@ -24,7 +25,7 @@ class OrdersExport implements FromQuery, WithHeadings, WithMapping, WithCustomCs
     public function query()
     {
         $q = Order::query()
-            ->with(['bookType', 'notes']); // تأكد تضيف notes هنا لو بدك
+            ->with(['bookType', 'governorate', 'city', 'area', 'university', 'diploma', 'deliveryUniversity']);
 
         // فلتر الحالة
         if (!empty($this->filters['status'])) {
@@ -54,22 +55,7 @@ class OrdersExport implements FromQuery, WithHeadings, WithMapping, WithCustomCs
             $q->whereDate('created_at', '<=', $this->filters['date_to']);
         }
 
-        // فلتر البحث
-        if (!empty($this->filters['search'])) {
-            $search = $this->filters['search'];
-
-            $q->where(function ($q) use ($search) {
-                $q->where('username_ar', 'like', "%$search%")
-                    ->orWhere('username_en', 'like', "%$search%")
-                    ->orWhere('governorate', 'like', "%$search%")
-                    ->orWhere('address', 'like', "%$search%")
-                    ->orWhere('user_phone_number', 'like', "%$search%")
-                    ->orWhere('delivery_number_two', 'like', "%$search%")
-                    ->orWhere('status', 'like', "%$search%")
-                    ->orWhere('final_price_with_discount', 'like', "%$search%")
-                    ->orWhere('school_name', 'like', "%$search%");
-            });
-        }
+        OrderSearch::applyTableFilters($q, $this->filters['search'] ?? null, $this->filters['code_name'] ?? null);
 
         return $q->orderBy('id', 'desc');
     }
@@ -102,9 +88,12 @@ class OrdersExport implements FromQuery, WithHeadings, WithMapping, WithCustomCs
             $createdAt,
             $order->username_ar . ' / ' . $order->username_en,
             optional($order->bookType)->name_ar,
-            $order->governorate,
-            $order->address,
-            $order->school_name,
+            $order->governorate?->name_ar ?? $order->governorate?->name_en,
+            implode(' - ', array_filter([
+                $order->city?->name_ar ?? $order->city?->name_en,
+                $order->area?->name_ar ?? $order->area?->name_en,
+            ])),
+            $order->diploma?->name ?? $order->university?->name ?? $order->deliveryUniversity?->name,
             $order->user_phone_number,
             $order->delivery_number_two,
             $order->status,

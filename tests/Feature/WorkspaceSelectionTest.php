@@ -186,6 +186,8 @@ class WorkspaceSelectionTest extends TestCase
         (require database_path('migrations/2026_12_08_040000_create_sash_bundles.php'))->up();
         (require database_path('migrations/2026_12_14_010000_create_product_colors.php'))->up();
         (require database_path('migrations/2026_12_14_030000_create_product_questions.php'))->up();
+        (require database_path('migrations/2026_12_14_040000_add_detailed_questions_and_color_galleries.php'))->up();
+        (require database_path('migrations/2026_12_14_050000_add_type_to_products.php'))->up();
         DB::table('products')->insert([
             ['name' => 'A', 'order_display' => 1],
             ['name' => 'B', 'order_display' => 1],
@@ -196,13 +198,13 @@ class WorkspaceSelectionTest extends TestCase
         $url = '/inventory-sashes/products';
         $positions = fn () => DB::table('products')->orderBy('order_display')->pluck('order_display', 'name')->all();
         $this->assertSame(['A' => 1, 'B' => 2, 'C' => 3], $positions());
-        $this->post($url, ['name' => 'D', 'order_display' => ''])->assertSessionHasNoErrors();
+        $this->post($url, ['product_type' => 'graduation_wear', 'name' => 'D', 'order_display' => ''])->assertSessionHasNoErrors();
         $id = DB::table('products')->where('name', 'D')->value('id');
         $this->assertSame(['A' => 1, 'B' => 2, 'C' => 3, 'D' => 4], $positions());
         $this->put("$url/$id", ['name' => 'D', 'order_display' => '2'])->assertSessionHasNoErrors();
         $this->assertSame(['A' => 1, 'D' => 2, 'B' => 3, 'C' => 4], $positions());
         $this->put("$url/$id", ['name' => 'D', 'order_display' => 4])->assertSessionHasNoErrors();
-        $this->post($url, ['name' => 'E', 'order_display' => 2])->assertSessionHasNoErrors();
+        $this->post($url, ['product_type' => 'graduation_wear', 'name' => 'E', 'order_display' => 2])->assertSessionHasNoErrors();
         $this->assertSame(['A' => 1, 'E' => 2, 'B' => 3, 'C' => 4, 'D' => 5], $positions());
         $this->put("$url/$id", ['name' => 'D', 'order_display' => 6])->assertSessionHasErrors('order_display');
         $this->put("$url/$id", ['name' => 'D', 'order_display' => 1, 'colors' => [
@@ -227,15 +229,17 @@ class WorkspaceSelectionTest extends TestCase
         (require database_path('migrations/2026_12_08_020000_create_product_categories.php'))->up();
         (require database_path('migrations/2026_12_14_010000_create_product_colors.php'))->up();
         (require database_path('migrations/2026_12_14_030000_create_product_questions.php'))->up();
+        (require database_path('migrations/2026_12_14_040000_add_detailed_questions_and_color_galleries.php'))->up();
+        (require database_path('migrations/2026_12_14_050000_add_type_to_products.php'))->up();
         $this->actingAs($this->createUser('admin', true));
         $base = '/inventory-sashes';
         (require database_path('migrations/2026_12_08_030000_add_main_image_to_products.php'))->up();
         (require database_path('migrations/2026_12_08_040000_create_sash_bundles.php'))->up();
-        $this->post("$base/products", ['name' => 'وشاح'])->assertSessionHasNoErrors();
+        $this->post("$base/products", ['product_type' => 'graduation_wear', 'name' => 'وشاح'])->assertSessionHasNoErrors();
         $product = DB::table('products')->value('id');
         $url = "$base/products/$product";
         $this->assertDatabaseHas('products', ['id' => $product, 'order_display' => 1, 'is_active' => 1]);
-        $this->post("$base/products", ['name' => 'روب', 'order_display' => 1, 'is_active' => 0])->assertSessionHasNoErrors();
+        $this->post("$base/products", ['product_type' => 'graduation_wear', 'name' => 'روب', 'order_display' => 1, 'is_active' => 0])->assertSessionHasNoErrors();
         $this->put($url, ['name' => 'وشاح', 'order_display' => 2, 'is_active' => 0])->assertSessionHasNoErrors();
         $this->get("$base/products")->assertOk()->assertSeeInOrder(['>روب</a>', '>وشاح</a>'], false)->assertSee('غير فعّال');
         $this->put($url, ['name' => 'وشاح', 'order_display' => -1, 'is_active' => 2])->assertSessionHasErrors(['order_display', 'is_active']);
@@ -266,9 +270,15 @@ class WorkspaceSelectionTest extends TestCase
         $this->get($url)->assertOk()->assertSee('قماش')->assertSee('ممتاز')->assertSee("$url/media/$media");
         $this->get("$base/stock")->assertOk()->assertSee('قماش');
         $this->get("$base/products")->assertOk()->assertSee('معرض وشاح')->assertSee("$url/edit");
-        $this->get("$base/products/create")->assertOk()->assertSee('إضافة منتج');
-        $this->get("$url/edit")->assertOk()->assertSee('تعديل المنتج');
+        $this->get("$base/products/create")->assertOk()->assertSee('إضافة منتج')->assertSee('مستلزمات إضافية')->assertSee('ملابس تخرج');
+        $this->post("$base/products", ['name' => 'منتج'])->assertSessionHasErrors('product_type');
+        $this->get("$url/edit")->assertOk()->assertSee('تعديل المنتج')->assertSee('value="graduation_wear" selected', false);
+        $this->put($url, ['name' => 'وشاح', 'product_type' => 'invalid'])->assertSessionHasErrors('product_type');
+        $this->put($url, ['name' => 'وشاح', 'product_type' => 'accessory'])->assertRedirect("$base/products");
+        $this->get($url)->assertOk()->assertSee('مستلزمات إضافية');
+        $this->get("$base/products")->assertOk()->assertSee('مستلزمات إضافية');
         $this->put($url, ['name' => 'وشاح ملكي'])->assertRedirect("$base/products");
+        $this->assertDatabaseHas('products', ['id' => $product, 'product_type' => 'accessory']);
         $this->get("$base/stock/create")->assertOk();
         $this->get("$base/stock/$item/edit")->assertOk()->assertSee('قماش');
         $this->patch("$base/stock/$item", ['quantity' => 12])->assertRedirect("$base/stock");
@@ -307,6 +317,8 @@ class WorkspaceSelectionTest extends TestCase
         (require database_path('migrations/2026_12_08_020000_create_product_categories.php'))->up();
         (require database_path('migrations/2026_12_14_010000_create_product_colors.php'))->up();
         (require database_path('migrations/2026_12_14_030000_create_product_questions.php'))->up();
+        (require database_path('migrations/2026_12_14_040000_add_detailed_questions_and_color_galleries.php'))->up();
+        (require database_path('migrations/2026_12_14_050000_add_type_to_products.php'))->up();
         $this->actingAs($this->createUser('admin', true));
         \Illuminate\Support\Facades\Storage::fake('local');
         $url = '/inventory-sashes/products';
@@ -323,7 +335,7 @@ class WorkspaceSelectionTest extends TestCase
         ];
         $photo = \Illuminate\Http\UploadedFile::fake()->image('cover.jpg');
         $clip = \Illuminate\Http\UploadedFile::fake()->create('clip.mp4', 16, 'video/mp4');
-        $this->post($url, ['name' => 'وشاح', 'price' => '12.50', 'recipe' => json_encode($recipe), 'files' => [$photo, $clip]])
+        $this->post($url, ['product_type' => 'graduation_wear', 'name' => 'وشاح', 'price' => '12.50', 'recipe' => json_encode($recipe), 'files' => [$photo, $clip]])
             ->assertSessionHasNoErrors();
         $product = DB::table('products')->first();
         $editUrl = "$url/$product->id";
@@ -382,6 +394,8 @@ class WorkspaceSelectionTest extends TestCase
         (require database_path('migrations/2026_12_08_020000_create_product_categories.php'))->up();
         (require database_path('migrations/2026_12_14_010000_create_product_colors.php'))->up();
         (require database_path('migrations/2026_12_14_030000_create_product_questions.php'))->up();
+        (require database_path('migrations/2026_12_14_040000_add_detailed_questions_and_color_galleries.php'))->up();
+        (require database_path('migrations/2026_12_14_050000_add_type_to_products.php'))->up();
         (require database_path('migrations/2026_12_08_030000_add_main_image_to_products.php'))->up();
         (require database_path('migrations/2026_12_08_040000_create_sash_bundles.php'))->up();
 
@@ -390,6 +404,7 @@ class WorkspaceSelectionTest extends TestCase
         $base = '/inventory-sashes/products';
         $this->get("$base/create")->assertOk()->assertSee('name="main_image"', false);
         $this->post($base, [
+            'product_type' => 'graduation_wear',
             'name' => 'وشاح تخرج',
             'main_image' => UploadedFile::fake()->image('main.jpg'),
             'files' => [UploadedFile::fake()->image('gallery.png')],
@@ -447,22 +462,25 @@ class WorkspaceSelectionTest extends TestCase
         (require database_path('migrations/2026_12_08_040000_create_sash_bundles.php'))->up();
         (require database_path('migrations/2026_12_14_010000_create_product_colors.php'))->up();
         (require database_path('migrations/2026_12_14_030000_create_product_questions.php'))->up();
+        (require database_path('migrations/2026_12_14_040000_add_detailed_questions_and_color_galleries.php'))->up();
+        (require database_path('migrations/2026_12_14_050000_add_type_to_products.php'))->up();
         $this->actingAs($this->createUser('admin', true));
         $disk = Storage::fake('local');
         $base = '/inventory-sashes/products';
         $this->get("$base/create")->assertOk()->assertSee('إضافة لون')->assertSee('colors_present')->assertDontSee('colors[0][name]');
-        $this->post($base, ['name' => 'شرشوبة', 'colors_present' => 1])->assertSessionHasNoErrors();
+        $this->post($base, ['product_type' => 'accessory', 'name' => 'شرشوبة', 'colors_present' => 1])->assertSessionHasNoErrors();
         $this->assertDatabaseEmpty('product_colors');
         $this->assertDatabaseHas('products', ['name' => 'شرشوبة']);
         $red = ['name' => 'أحمر', 'hex' => '#ff0000'];
-        $this->post($base, ['name' => 'وشاح', 'colors' => [
+        $this->post($base, ['product_type' => 'graduation_wear', 'name' => 'وشاح', 'colors' => [
             $red + ['image' => UploadedFile::fake()->image('red.jpg')], ['name' => 'أسود', 'hex' => '#000000'],
         ]])->assertSessionHasNoErrors();
         [$first, $second] = DB::table('product_colors')->orderBy('id')->get()->all();
         $url = "$base/$first->product_id";
         $image = "$url/colors/$first->id/image";
         $this->get($url)->assertOk()->assertSee($image)->assertSee('أسود');
-        $this->get("$url/edit")->assertOk()->assertSee($image)->assertSee('#ff0000');
+        $galleryImage = DB::table('product_color_images')->where('product_color_id', $first->id)->value('id');
+        $this->get("$url/edit")->assertOk()->assertSee("$url/colors/$first->id/images/$galleryImage")->assertSee('#ff0000');
         $this->get($image)->assertOk()->assertHeader('Content-Type', 'image/jpeg');
         $this->get("$url/colors/$second->id/image")->assertNotFound();
         $other = DB::table('products')->insertGetId(['name' => 'روب']);
@@ -494,11 +512,31 @@ class WorkspaceSelectionTest extends TestCase
         $this->assertDatabaseEmpty('product_colors');
         $this->get("$url/edit")->assertOk()->assertDontSee('colors[0][name]');
         $this->put($url, ['name' => 'وشاح', 'colors' => [
-            ['name' => 'أزرق', 'hex' => '#0000ff', 'image' => UploadedFile::fake()->image('blue.jpg')],
+            ['name' => 'أزرق', 'hex' => '#0000ff', 'primary_image' => 'new:1', 'images' => [
+                UploadedFile::fake()->image('blue-front.jpg'),
+                UploadedFile::fake()->image('blue-back.png'),
+            ]],
         ]])->assertSessionHasNoErrors();
-        $lastPath = DB::table('product_colors')->sole()->image_path;
+        $blue = DB::table('product_colors')->sole();
+        [$front, $back] = DB::table('product_color_images')->orderBy('id')->get()->all();
+        $blueUrl = "$url/colors/$blue->id";
+        $this->assertSame($back->path, $blue->image_path);
+        $this->get("$blueUrl/image")->assertOk()->assertHeader('Content-Type', 'image/png');
+        $this->get("$blueUrl/images/$front->id")->assertOk();
+        $this->get("$base/$other/colors/$blue->id/images/$front->id")->assertNotFound();
+        $this->get($url)->assertOk()->assertSeeInOrder(["$blueUrl/image", "$blueUrl/images/$front->id"]);
+        $blueData = ['id' => $blue->id, 'name' => 'أزرق', 'hex' => '#0000ff'];
+        $this->put($url, ['name' => 'وشاح', 'colors' => [$blueData + ['primary_image' => (string) $front->id]]])
+            ->assertSessionHasNoErrors();
+        $disk->assertExists([$front->path, $back->path]);
+        $this->get("$blueUrl/image")->assertHeader('Content-Type', 'image/jpeg');
+        $this->put($url, ['name' => 'وشاح', 'colors' => [$blueData + ['remove_images' => [$front->id]]]])
+            ->assertSessionHasNoErrors();
+        $disk->assertMissing($front->path);
+        $this->get("$blueUrl/image")->assertHeader('Content-Type', 'image/png');
         $this->delete($url)->assertRedirect($base);
-        $disk->assertMissing($lastPath);
+        $disk->assertMissing($back->path);
+        $this->assertDatabaseEmpty('product_color_images');
         $this->assertDatabaseEmpty('product_colors');
     }
 
@@ -515,21 +553,45 @@ class WorkspaceSelectionTest extends TestCase
         (require database_path('migrations/2026_12_08_020000_create_product_categories.php'))->up();
         (require database_path('migrations/2026_12_14_010000_create_product_colors.php'))->up();
         (require database_path('migrations/2026_12_14_030000_create_product_questions.php'))->up();
+        (require database_path('migrations/2026_12_14_040000_add_detailed_questions_and_color_galleries.php'))->up();
+        (require database_path('migrations/2026_12_14_050000_add_type_to_products.php'))->up();
 
         $admin = $this->createUser('admin', true);
         $this->actingAs($admin);
+        $disk = Storage::fake('local');
         $url = '/inventory-sashes/products';
         $this->get("$url/create")->assertOk()->assertSee('إضافة سؤال')->assertDontSee('questions[0][prompt]');
-        $this->post($url, ['name' => 'شرشوبة', 'questions_present' => '1'])->assertSessionHasNoErrors();
+        $this->post($url, ['product_type' => 'accessory', 'name' => 'شرشوبة', 'questions_present' => '1'])->assertSessionHasNoErrors();
         $plain = DB::table('products')->where('name', 'شرشوبة')->value('id');
         $this->get("$url/$plain")->assertOk()->assertDontSee('معاينة أسئلة العميل');
-        $this->post($url, ['name' => 'وشاح', 'questions' => [['prompt' => ' ']]])->assertSessionHasErrors('questions.0.prompt');
-        $this->post($url, ['name' => 'وشاح', 'questions' => [
-            ['prompt' => 'شو الاسم المطلوب؟'],
-            ['prompt' => 'شو سنة التخرج؟'],
-        ]])->assertSessionHasNoErrors();
+        $this->post($url, ['product_type' => 'graduation_wear', 'name' => 'وشاح', 'questions' => [['prompt' => ' ']]])->assertSessionHasErrors('questions.0.prompt');
+        $this->post($url, [
+            'product_type' => 'graduation_wear',
+            'name' => 'وشاح',
+            'questions' => [
+                ['prompt' => 'شو الاسم المطلوب؟'],
+                ['prompt' => 'شو سنة التخرج؟'],
+            ],
+            'detailed_questions' => [
+                ['prompt' => 'شو بدك على الجهة اليمين؟', 'answer_type' => 'both', 'is_required' => '1',
+                    'illustration' => UploadedFile::fake()->image('right-side.jpg')],
+                ['prompt' => 'صورة شعار الجامعة', 'answer_type' => 'image', 'is_required' => '0'],
+            ],
+        ])->assertSessionHasNoErrors();
         $sash = DB::table('products')->where('name', 'وشاح')->value('id');
         $first = DB::table('product_questions')->where('product_id', $sash)->where('position', 1)->value('id');
+        [$right, $logo] = DB::table('product_detailed_questions')->orderBy('position')->get()->all();
+        $this->assertSame('both', $right->answer_type);
+        $this->assertSame(1, $right->is_required);
+        $this->assertSame(0, $logo->is_required);
+        $this->assertNull($logo->illustration_path);
+        $illustration = "detailed-questions/$right->id/illustration";
+        $this->get("$url/$sash/$illustration")->assertOk()->assertHeader('Content-Type', 'image/jpeg');
+        $this->get("$url/$plain/$illustration")->assertNotFound();
+        $this->get("$url/$sash")->assertOk()->assertSee('الأسئلة التوضيحية التفصيلية')->assertSee($right->prompt);
+        $this->put("$url/$sash", ['name' => 'وشاح', 'detailed_questions' => [
+            ['id' => $right->id, 'prompt' => $right->prompt, 'answer_type' => 'video', 'is_required' => '1'],
+        ]])->assertSessionHasErrors('detailed_questions.0.answer_type');
         $this->get("$url/$sash")->assertOk()->assertSee('معاينة أسئلة العميل')->assertSeeInOrder(['شو الاسم المطلوب؟', 'شو سنة التخرج؟']);
         $this->get("$url/$sash/edit")->assertOk()->assertSee('questions[1][prompt]');
         $this->put("$url/$plain", ['name' => 'شرشوبة', 'questions' => [
@@ -539,6 +601,12 @@ class WorkspaceSelectionTest extends TestCase
             ['id' => $first, 'prompt' => 'اسم الخريج؟'],
         ]])->assertSessionHasNoErrors();
         $this->assertDatabaseCount('product_questions', 1);
+        $this->assertDatabaseCount('product_detailed_questions', 2);
+        $this->actingAs($admin)->put("$url/$sash", ['name' => 'وشاح', 'detailed_questions' => [
+            ['id' => $right->id, 'prompt' => $right->prompt, 'answer_type' => 'text', 'is_required' => '0', 'remove_illustration' => '1'],
+        ]])->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('product_detailed_questions', ['id' => $right->id, 'answer_type' => 'text', 'is_required' => 0, 'illustration_path' => null]);
+        $disk->assertMissing($right->illustration_path);
 
         auth()->forgetGuards();
         $api = '/api/v1/sashes/products';
@@ -549,9 +617,43 @@ class WorkspaceSelectionTest extends TestCase
         DB::table('products')->where('id', $sash)->update(['is_active' => false]);
         $this->getJson("$api/$sash/questions")->assertNotFound();
 
-        $this->actingAs($admin)->put("$url/$sash", ['name' => 'وشاح', 'questions_present' => '1'])
+        $this->actingAs($admin)->put("$url/$sash", ['name' => 'وشاح', 'questions_present' => '1', 'detailed_questions_present' => '1'])
             ->assertSessionHasNoErrors();
         $this->assertDatabaseEmpty('product_questions');
+        $this->assertDatabaseEmpty('product_detailed_questions');
+    }
+
+    public function test_public_accessories_catalog_lists_only_active_accessories_in_display_order(): void
+    {
+        (require database_path('migrations/2026_12_07_020000_create_sash_catalog.php'))->up();
+        (require database_path('migrations/2026_12_07_030000_add_price_to_products.php'))->up();
+        (require database_path('migrations/2026_12_08_010000_add_display_settings_to_products.php'))->up();
+        (require database_path('migrations/2026_12_08_020000_create_product_categories.php'))->up();
+        (require database_path('migrations/2026_12_08_030000_add_main_image_to_products.php'))->up();
+        (require database_path('migrations/2026_12_14_010000_create_product_colors.php'))->up();
+        (require database_path('migrations/2026_12_14_050000_add_type_to_products.php'))->up();
+
+        Storage::fake('local');
+        $path = UploadedFile::fake()->image('accessory.png')->store('test', 'local');
+        $first = DB::table('products')->insertGetId(['name' => 'شرشوبة', 'product_type' => 'accessory', 'price' => 2, 'order_display' => 4]);
+        $second = DB::table('products')->insertGetId(['name' => 'دبوس', 'product_type' => 'accessory', 'order_display' => 1, 'main_image_path' => $path]);
+        $clothes = DB::table('products')->insertGetId(['name' => 'روب', 'product_type' => 'graduation_wear', 'main_image_path' => $path]);
+        $inactive = DB::table('products')->insertGetId(['name' => 'غطاء', 'product_type' => 'accessory', 'is_active' => false, 'main_image_path' => $path]);
+        DB::table('product_colors')->insert(['product_id' => $second, 'name' => 'ذهبي', 'hex' => '#c0a449']);
+
+        $url = '/api/v1/sashes/accessories';
+        $this->getJson($url)->assertOk()->assertJsonCount(2, 'data')
+            ->assertJsonPath('data.0.id', $second)
+            ->assertJsonPath('data.0.image_url', "$url/$second/image")
+            ->assertJsonPath('data.0.colors.0.name', 'ذهبي')
+            ->assertJsonPath('data.0.price', null)
+            ->assertJsonPath('data.1.id', $first)
+            ->assertJsonPath('data.1.price', '2.00')
+            ->assertJsonPath('data.1.image_url', null)
+            ->assertJsonMissingPath('data.0.main_image_path');
+        $this->get("$url/$second/image")->assertOk()->assertHeader('Content-Type', 'image/png');
+        $this->get("$url/$clothes/image")->assertNotFound();
+        $this->get("$url/$inactive/image")->assertNotFound();
     }
 
     public function test_admin_manages_multi_product_bundles_with_their_own_price_and_image(): void
@@ -611,7 +713,10 @@ class WorkspaceSelectionTest extends TestCase
         (require database_path('migrations/2026_12_08_020000_create_product_categories.php'))->up();
         (require database_path('migrations/2026_12_14_010000_create_product_colors.php'))->up();
         (require database_path('migrations/2026_12_14_030000_create_product_questions.php'))->up();
+        (require database_path('migrations/2026_12_14_040000_add_detailed_questions_and_color_galleries.php'))->up();
+        (require database_path('migrations/2026_12_14_050000_add_type_to_products.php'))->up();
         $this->assertDatabaseHas('products', ['id' => $legacy, 'category_id' => 1]);
+        $this->assertDatabaseHas('products', ['id' => $legacy, 'product_type' => null]);
 
         $categories = '/inventory-sashes/categories';
         $products = '/inventory-sashes/products';
@@ -621,7 +726,7 @@ class WorkspaceSelectionTest extends TestCase
         $id = DB::table('product_categories')->where('name', 'تطريز')->value('id');
         $this->get("$categories/$id/edit")->assertOk()->assertSee('تطريز');
         $this->put("$categories/$id", ['name' => 'تصاميم مطرزة'])->assertRedirect($categories);
-        $this->post($products, ['name' => 'وشاح', 'category_id' => $id])->assertSessionHasNoErrors();
+        $this->post($products, ['product_type' => 'graduation_wear', 'name' => 'وشاح', 'category_id' => $id])->assertSessionHasNoErrors();
         $this->get($products)->assertOk()->assertSee('تصاميم مطرزة');
         $this->get($categories)->assertOk()->assertSee('تصاميم مطرزة');
         $this->delete("$categories/$id")->assertSessionHasErrors('category');

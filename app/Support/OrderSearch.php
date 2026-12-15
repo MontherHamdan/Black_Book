@@ -7,8 +7,27 @@ use Illuminate\Validation\ValidationException;
 
 class OrderSearch
 {
-    public static function apply(Builder $query, string $search, bool $includeDiscountCode = false): void
+    /** The orders table and CSV must use the same search and selected group. */
+    public static function applyTableFilters(Builder $query, ?string $search, ?string $group): void
     {
+        $search = trim($search ?? '');
+        if ($search !== '') {
+            self::apply($query, $search, includeDiscountCode: true, includeOrderDetails: true);
+        }
+
+        // The picker sends the original label, even when multiple labels match the typed text.
+        if ($group !== null && $group !== '') {
+            $query->whereHas('discountCode', fn (Builder $codes) => $codes
+                ->where('code_name', $group)->orWhere('discount_code', $group));
+        }
+    }
+
+    public static function apply(
+        Builder $query,
+        string $search,
+        bool $includeDiscountCode = false,
+        bool $includeOrderDetails = false,
+    ): void {
         $ascii = CustomerPhone::asciiDigits($search);
         if (preg_match('/^#\s*([0-9]+)$/D', $ascii, $match)) {
             $query->whereKey($match[1]);
@@ -16,7 +35,7 @@ class OrderSearch
             return;
         }
 
-        $namePattern = '%'.strtr($search, ['!' => '!!', '%' => '!%', '_' => '!_']).'%';
+        $text = new OrderSearchText($query, $search);
         $phone = preg_replace('/[\s().-]/u', '', $ascii) ?? '';
         $phones = [];
         if (preg_match('/^\+?[0-9]+$/D', $phone)) {
@@ -33,23 +52,30 @@ class OrderSearch
         }
         $phones = array_unique($phones);
 
-        $query->where(function (Builder $orders) use ($ascii, $namePattern, $phones, $includeDiscountCode) {
+        $query->where(function (Builder $orders) use ($ascii, $text, $phones, $includeDiscountCode, $includeOrderDetails) {
+            $text->whereAny($orders, 'username_ar', 'username_en');
             if (ctype_digit($ascii)) {
-                $orders->whereKey($ascii);
+                $orders->orWhere('orders.id', $ascii);
             }
-            $orders->orWhereRaw("username_ar LIKE ? ESCAPE '!'", [$namePattern])
-                ->orWhereRaw("username_en LIKE ? ESCAPE '!'", [$namePattern])
-                ->orWhereHas('customer', function (Builder $customer) use ($namePattern, $phones) {
-                    $customer->whereRaw("name LIKE ? ESCAPE '!'", [$namePattern]);
-                    foreach ($phones as $phone) {
-                        $customer->orWhere('phone', 'like', '%'.$phone.'%');
-                    }
-                });
+            $orders->orWhereHas('customer', function (Builder $customer) use ($text, $phones) {
+                $text->whereAny($customer, 'name');
+                foreach ($phones as $phone) {
+                    $customer->orWhere('phone', 'like', '%'.$phone.'%');
+                }
+            });
 
             if ($includeDiscountCode) {
-                $orders->orWhereHas('discountCode', fn (Builder $codes) => $codes
-                    ->whereRaw("LOWER(discount_code) LIKE ? ESCAPE '!'", [mb_strtolower($namePattern)])
-                    ->orWhereRaw("code_name LIKE ? ESCAPE '!'", [$namePattern]));
+                $orders->orWhereHas('discountCode', fn (Builder $codes) => $text->whereAny($codes, 'discount_code', 'code_name'));
+            }
+
+            if ($includeOrderDetails) {
+                foreach (['governorate', 'city', 'area'] as $location) {
+                    $orders->orWhereHas($location, fn (Builder $q) => $text->whereAny($q, 'name_ar', 'name_en'));
+                }
+                foreach (['university', 'diploma', 'deliveryUniversity'] as $institution) {
+                    $orders->orWhereHas($institution, fn (Builder $q) => $text->whereAny($q, 'name'));
+                }
+                $orders->orWhere(fn (Builder $q) => $text->whereAny($q, 'status', 'final_price_with_discount'));
             }
 
             foreach ($phones as $phone) {

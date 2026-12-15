@@ -648,6 +648,58 @@ class OrderDiscountPricingTest extends TestCase
             ->assertSee('ما في شحنات مطابقة للبحث');
     }
 
+    public function test_arabic_delivery_search_matches_group_names_codes_and_members_without_showing_received_orders(): void
+    {
+        $this->admin();
+        $code = $this->groupCode();
+        $code->update(['code_name' => 'دُفْعَة الآداب', 'discount_code' => 'خَرّيجو مؤتة-25']);
+        $first = $this->shipmentOrder($code, ['username_ar' => 'وَائِل أحمد']);
+        $second = $this->shipmentOrder($code, ['username_ar' => 'مريم']);
+        $this->shipmentOrder($code, ['username_ar' => 'هَناء', 'status' => Order::STATUS_RECEIVED]);
+        $this->shipmentOrder($this->ordinaryCode());
+
+        foreach (['دفعه الاداب', 'خريجو موته-25', 'وايل احمد', 'مَرْيَم'] as $search) {
+            $page = $this->get(route('delivery-dispatch.index', ['search' => $search]))->assertOk();
+            $this->assertSame(1, $page->viewData('paginatedShipments')->total());
+            $this->assertEqualsCanonicalizing([$first->id, $second->id], $page->viewData('deliveryGroups')->collapse()->pluck('id')->all());
+        }
+        $this->get(route('delivery-dispatch.index', ['search' => 'هنا']))->assertOk()
+            ->assertViewHas('deliveryGroups', fn ($groups) => $groups->isEmpty());
+        $this->assertSame('خَرّيجو مؤتة-25', $code->fresh()->discount_code);
+        $this->assertSame('دُفْعَة الآداب', $code->fresh()->code_name);
+    }
+
+    public function test_delivery_dispatch_hides_received_orders_from_the_list_search_and_counters(): void
+    {
+        $this->admin();
+        $code = $this->groupCode();
+        $pending = $this->shipmentOrder($code, ['status' => Order::STATUS_POSTPONED]);
+        $receivedMember = $this->shipmentOrder($code, ['status' => Order::STATUS_RECEIVED]);
+        $individual = $this->shipmentOrder($this->ordinaryCode());
+
+        $this->get(route('delivery-dispatch.index'))->assertOk()->assertSee('value="Received"', false);
+        $this->postJson(route('orders.bulkUpdateStatus'), [
+            'order_ids' => [$individual->id],
+            'status' => Order::STATUS_RECEIVED,
+        ])->assertOk()->assertJsonPath('success', true);
+        $this->assertSame(Order::STATUS_RECEIVED, $individual->fresh()->status);
+
+        $page = $this->get(route('delivery-dispatch.index'))->assertOk();
+        $this->assertSame([$pending->id], $page->viewData('deliveryGroups')->collapse()->pluck('id')->all());
+        $this->assertSame(1, $page->viewData('paginatedShipments')->total());
+        $page->assertViewHas('deliveryStats', [
+            'total_orders' => 1, 'total_parcels' => 1, 'group_parcels' => 1,
+            'group_orders' => 1, 'individual_parcels' => 0,
+        ]);
+
+        $page = $this->get(route('delivery-dispatch.index', ['search' => 'group5']))->assertOk();
+        $this->assertSame([$pending->id], $page->viewData('deliveryGroups')->collapse()->pluck('id')->all());
+        foreach ([$individual, $receivedMember] as $order) {
+            $this->get(route('delivery-dispatch.index', ['search' => '#'.$order->id]))->assertOk()
+                ->assertSee('ما في شحنات مطابقة للبحث');
+        }
+    }
+
     public function test_delivery_search_filters_before_paginating_and_keeps_the_search_in_links(): void
     {
         $this->admin();

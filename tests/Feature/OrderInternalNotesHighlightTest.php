@@ -202,6 +202,54 @@ class OrderInternalNotesHighlightTest extends TestCase
         $this->assertSame([false, false, false, false, false, false], array_column($rows, 'is_duplicate'));
     }
 
+    public function test_table_and_csv_share_arabic_search_and_keep_the_original_spelling(): void
+    {
+        $this->createOrdersListCatalog();
+        Schema::table('orders', fn (Blueprint $table) => $table->unsignedBigInteger('area_id')->nullable());
+        Schema::create('areas', fn (Blueprint $table) => $table->id());
+        foreach (['governorates' => 'إربِد', 'cities' => 'الرمثا', 'areas' => 'الحَيّ الشّرقي'] as $table => $name) {
+            Schema::table($table, function (Blueprint $table) {
+                $table->string('name_ar');
+                $table->string('name_en')->nullable();
+            });
+            DB::table($table)->insert(['id' => 1, 'name_ar' => $name]);
+        }
+        foreach (['universities', 'diplomas'] as $table) {
+            Schema::table($table, fn (Blueprint $table) => $table->string('name')->nullable());
+        }
+        DB::table('universities')->where('id', 1)->update(['name' => 'الجامعة الأُردنية']);
+        $group = 'دُفْعة الصيادلة';
+        $codeId = DB::table('discount_codes')->insertGetId(['code_name' => $group, 'discount_code' => 'تَخرُّج-25']);
+        $order = Order::create([
+            'username_ar' => 'أَحْمَد عبد الله', 'status' => Order::STATUS_NEW_ORDER, 'discount_code_id' => $codeId,
+            'governorate_id' => 1, 'city_id' => 1, 'area_id' => 1, 'university_id' => 1,
+            'user_phone_number' => '0794444444', 'final_price_with_discount' => 15.75,
+        ]);
+        Order::create(['username_ar' => 'مريم', 'status' => Order::STATUS_NEW_ORDER]);
+        $this->actingAs((new User)->forceFill(['id' => 1, 'name' => 'Admin', 'role' => User::ROLE_ADMIN]));
+
+        foreach (['احمد عبدالله', 'اربد', 'الرَّمثا', 'الحي الشرقي', 'الجامعه الاردنيه', 'دفعه الصيادله', 'تخرج-25', '0794444', '15.75'] as $search) {
+            $this->getJson(route('orders.fetch', ['search' => ['value' => $search]]))->assertOk()
+                ->assertJsonPath('recordsFiltered', 1)->assertJsonPath('data.0.id', $order->id)
+                ->assertJsonPath('data.0.username', 'أَحْمَد عبد الله');
+            $this->assertSame([$order->id], (new OrdersExport(['search' => $search]))->query()->pluck('id')->all());
+        }
+
+        Order::create(['username_ar' => 'احمد عبدالله آخر', 'status' => Order::STATUS_NEW_ORDER]);
+        $filters = ['code_name' => $group, 'status' => Order::STATUS_NEW_ORDER];
+        $this->getJson(route('orders.fetch', $filters + ['search' => ['value' => 'احمد']]))->assertOk()
+            ->assertJsonPath('recordsFiltered', 1)->assertJsonPath('data.0.id', $order->id);
+        $csv = $this->get(route('orders.exportExcel', $filters + ['search' => 'احمد']))->assertOk();
+        ob_start();
+        $csv->baseResponse->sendContent();
+        $contents = ob_get_clean();
+        $this->assertStringContainsString('أَحْمَد عبد الله', $contents);
+        $this->assertStringContainsString('الجامعة الأُردنية', $contents);
+        $this->assertStringContainsString('إربِد', $contents);
+        $this->assertStringNotContainsString('آخر', $contents);
+        $this->assertSame('أَحْمَد عبد الله', $order->fresh()->username_ar);
+    }
+
     public function test_product_filter_combines_with_status_for_the_order_table_and_csv(): void
     {
         $this->createOrdersListCatalog();

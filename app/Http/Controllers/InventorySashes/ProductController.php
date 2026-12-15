@@ -6,9 +6,11 @@ use App\Http\Controllers\Controller;
 use App\Models\Customer;
 use App\Models\InventorySashes\Product;
 use App\Models\InventorySashes\ProductCategory;
+use App\Models\InventorySashes\ProductDetailedQuestion;
 use App\Models\InventorySashes\ProductQuestion;
 use App\Models\InventorySashes\ProductionStage;
 use App\Models\InventorySashes\StockItem;
+use App\Services\InventorySashes\ProductOptions;
 use App\Services\InventorySashes\ProductRecipe;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
@@ -48,7 +50,7 @@ class ProductController extends Controller
 
     private function pageData(Product $product): array
     {
-        $product->load(['colors', 'questions']);
+        $product->load(['colors.images', 'questions', 'detailedQuestions']);
         $recipe = ProductRecipe::read($product);
         $stages = ProductionStage::where('is_active', true)->orWhereIn('id', array_column($recipe, 'stage_id'))
             ->orderBy('name_ar')->get();
@@ -70,7 +72,11 @@ class ProductController extends Controller
                 throw ValidationException::withMessages(['product' => __('inventory_sashes.product_in_bundle')]);
             }
             $paths = DB::table('product_media')->where('product_id', $product->id)->pluck('path')->all();
-            $paths = array_merge($paths, $product->colors()->whereNotNull('image_path')->pluck('image_path')->all());
+            $product->load('colors.images');
+            foreach ($product->colors as $color) {
+                array_push($paths, ...$color->images->pluck('path')->all());
+            }
+            array_push($paths, ...$product->detailedQuestions()->whereNotNull('illustration_path')->pluck('illustration_path')->all());
             if ($product->main_image_path) {
                 $paths[] = $product->main_image_path;
             }
@@ -95,24 +101,41 @@ class ProductController extends Controller
         if ($request->boolean('questions_present') && $request->missing('questions')) {
             $request->merge(['questions' => []]);
         }
+        if ($request->boolean('detailed_questions_present') && $request->missing('detailed_questions')) {
+            $request->merge(['detailed_questions' => []]);
+        }
 
         $data = $request->validate([
             'name' => 'required|string|max:150',
             'description' => 'nullable|string|max:10000',
             'main_image' => 'nullable|'.self::IMAGE_RULE,
             'colors' => 'sometimes|array',
-            'colors.*' => 'array:id,name,hex,image,remove_image',
+            'colors.*' => 'array:id,name,hex,image,remove_image,images,remove_images,primary_image',
             'colors.*.id' => 'sometimes|integer|distinct',
             'colors.*.name' => 'required|string|max:80|distinct:ignore_case',
             'colors.*.hex' => ['required', 'string', 'regex:/^#[a-fA-F0-9]{6}$/D'],
             'colors.*.image' => 'nullable|'.self::IMAGE_RULE,
             'colors.*.remove_image' => 'sometimes|boolean',
+            'colors.*.images' => 'sometimes|array',
+            'colors.*.images.*' => 'required|'.self::IMAGE_RULE,
+            'colors.*.remove_images' => 'sometimes|array',
+            'colors.*.remove_images.*' => 'required|integer|min:1',
+            'colors.*.primary_image' => ['nullable', 'string', 'regex:/^(?:[1-9][0-9]*|new:[0-9]+)$/D'],
             'questions' => 'sometimes|array',
             'questions.*' => 'array:id,prompt',
             'questions.*.id' => 'sometimes|integer|min:1|distinct',
             'questions.*.prompt' => 'required|string|max:'.ProductQuestion::MAX_LENGTH,
+            'detailed_questions' => 'sometimes|array',
+            'detailed_questions.*' => 'array:id,prompt,answer_type,is_required,illustration,remove_illustration',
+            'detailed_questions.*.id' => 'sometimes|integer|min:1|distinct',
+            'detailed_questions.*.prompt' => 'required|string|max:'.ProductQuestion::MAX_LENGTH,
+            'detailed_questions.*.answer_type' => ['required', Rule::in(ProductDetailedQuestion::ANSWER_TYPES)],
+            'detailed_questions.*.is_required' => 'required|boolean',
+            'detailed_questions.*.illustration' => 'nullable|'.self::IMAGE_RULE,
+            'detailed_questions.*.remove_illustration' => 'sometimes|boolean',
             'remove_main_image' => 'sometimes|boolean',
             'category_id' => 'sometimes|required|integer|exists:product_categories,id',
+            'product_type' => [...($product->exists ? ['sometimes'] : []), 'required', 'string', Rule::in(Product::TYPES)],
             'price' => 'nullable|numeric|decimal:0,2|min:0|max:99999999.99',
             'order_display' => 'nullable|integer|min:1|max:4294967295',
             'is_active' => 'sometimes|required|boolean',
@@ -127,8 +150,14 @@ class ProductController extends Controller
             'colors.*.name' => __('inventory_sashes.color_name'),
             'colors.*.hex' => __('inventory_sashes.color_swatch'),
             'colors.*.image' => __('inventory_sashes.color_image'),
+            'colors.*.images.*' => __('inventory_sashes.color_image'),
+            'colors.*.primary_image' => __('inventory_sashes.primary_color_image'),
             'questions' => __('inventory_sashes.customer_questions'),
             'questions.*.prompt' => __('inventory_sashes.question_text'),
+            'detailed_questions.*.prompt' => __('inventory_sashes.question_text'),
+            'detailed_questions.*.answer_type' => __('inventory_sashes.answer_type'),
+            'detailed_questions.*.illustration' => __('inventory_sashes.question_illustration'),
+            'product_type' => __('inventory_sashes.product_type'),
         ]);
 
         return $this->saveProductData($product, $data);
@@ -153,7 +182,7 @@ class ProductController extends Controller
             $product->order_display = $last;
         }
 
-        $product->fill(Arr::only($data, ['name', 'description', 'category_id', 'price', 'is_active']))->save();
+        $product->fill(Arr::only($data, ['name', 'description', 'category_id', 'product_type', 'price', 'is_active']))->save();
         if ($items !== null && $position !== $product->order_display) {
             $product->moveToPosition($items, $position);
         }
@@ -192,10 +221,13 @@ class ProductController extends Controller
                     $product->save();
                 }
                 if (isset($data['colors'])) {
-                    $this->saveColors($product, $data['colors'], $uploaded, $removed);
+                    ProductOptions::saveColors($product, $data['colors'], $uploaded, $removed);
                 }
                 if (isset($data['questions'])) {
                     $this->saveQuestions($product, $data['questions']);
+                }
+                if (isset($data['detailed_questions'])) {
+                    ProductOptions::saveDetailedQuestions($product, $data['detailed_questions'], $uploaded, $removed);
                 }
                 $this->storeFiles($product, $data['files'] ?? [], $uploaded);
 
@@ -208,41 +240,6 @@ class ProductController extends Controller
         DB::afterCommit(fn () => Storage::disk('local')->delete($removed));
 
         return $product;
-    }
-
-    private function saveColors(Product $product, array $rows, array &$uploaded, array &$removed): void
-    {
-        $existing = $product->colors()->get()->keyBy('id');
-        foreach ($rows as $row) {
-            $color = isset($row['id']) ? $existing->pull((int) $row['id']) : $product->colors()->make();
-            if (!$color) {
-                throw ValidationException::withMessages(['colors' => __('inventory_sashes.color_invalid')]);
-            }
-            $color->name = $row['name'];
-            $color->hex = $row['hex'];
-            if (isset($row['image']) || !empty($row['remove_image'])) {
-                if ($color->image_path) {
-                    $removed[] = $color->image_path;
-                }
-                $color->image_path = null;
-                if (isset($row['image'])) {
-                    $path = $row['image']->store('sash-products/'.$product->id.'/colors', 'local');
-                    if (!$path) {
-                        throw new \RuntimeException(__('inventory_sashes.color_image_error'));
-                    }
-                    $uploaded[] = $path;
-                    $color->image_path = $path;
-                }
-            }
-            $color->save();
-        }
-
-        foreach ($existing as $obsolete) {
-            if ($obsolete->image_path) {
-                $removed[] = $obsolete->image_path;
-            }
-            $obsolete->delete();
-        }
     }
 
     private function saveQuestions(Product $product, array $rows): void
@@ -346,9 +343,21 @@ class ProductController extends Controller
             ->with('success', __('inventory_sashes.main_image_saved'));
     }
 
-    public function colorImage(Product $product, int $color)
+    public function colorImage(Product $product, int $color, ?int $image = null)
     {
-        $path = $product->colors()->whereKey($color)->value('image_path');
+        $color = $product->colors()->findOrFail($color);
+        $path = $image === null ? $color->image_path : $color->images()->whereKey($image)->value('path');
+
+        return $this->imageResponse($path);
+    }
+
+    public function questionIllustration(Product $product, int $question)
+    {
+        return $this->imageResponse($product->detailedQuestions()->whereKey($question)->value('illustration_path'));
+    }
+
+    private function imageResponse(?string $path)
+    {
         $disk = Storage::disk('local');
         abort_unless($path && $disk->exists($path), 404);
 
@@ -357,10 +366,7 @@ class ProductController extends Controller
 
     public function mainImage(Product $product)
     {
-        $disk = Storage::disk('local');
-        abort_unless($product->main_image_path && $disk->exists($product->main_image_path), 404);
-
-        return response()->file($disk->path($product->main_image_path), ['Cache-Control' => 'private, no-cache']);
+        return $this->imageResponse($product->main_image_path);
     }
 
     public function file(Product $product, int $media)

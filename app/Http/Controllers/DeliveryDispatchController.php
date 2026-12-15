@@ -25,7 +25,7 @@ class DeliveryDispatchController extends Controller
         }
 
         $deliveryStatuses = [
-            Order::STATUS_OUT_FOR_DELIVERY, Order::STATUS_RECEIVED, Order::STATUS_RETURNED,
+            Order::STATUS_OUT_FOR_DELIVERY, Order::STATUS_RETURNED,
             Order::STATUS_CANCELED, Order::STATUS_PRINTED, Order::STATUS_POSTPONED,
         ];
 
@@ -67,7 +67,7 @@ class DeliveryDispatchController extends Controller
         if ($search !== '') {
             $matchingOrders = (clone $baseQuery)->select('orders.id');
             OrderSearch::apply($matchingOrders, $search, includeDiscountCode: true);
-            // Match at the parcel level so the group still includes all its members.
+            // Match at the parcel level so the group still includes all visible members.
             $parcelQuery->leftJoinSub($matchingOrders, 'matching_orders', 'matching_orders.id', '=', 'orders.id')
                 ->havingRaw('COUNT(matching_orders.id) > 0');
         }

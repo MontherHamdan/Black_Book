@@ -19,6 +19,7 @@ use App\Services\GroupDispatch;
 use App\Services\OrderDiscountChange;
 use App\Services\OrderDiscountDetails;
 use App\Support\ArabicNameNormalizer;
+use App\Support\OrderSearch;
 use App\Traits\LogesTechsIntegration;
 use ArPHP\I18N\Arabic;
 use Closure;
@@ -425,7 +426,11 @@ class OrderWebController extends Controller
      */
     public function fetchOrders(Request $request)
     {
-        $filters = $request->validate(['book_type_id' => self::PRODUCT_FILTER_RULES]);
+        $filters = $request->validate([
+            'book_type_id' => self::PRODUCT_FILTER_RULES,
+            'search.value' => 'nullable|string',
+            'code_name' => 'nullable|string',
+        ]);
         $perPage = $request->input('length', 100);
         $page = ($request->input('start', 0) / max($perPage, 1)) + 1;
 
@@ -451,13 +456,11 @@ class OrderWebController extends Controller
 
         $sortColumn = $columnMap[$columnDataKey] ?? 'id';
 
-        $searchValue = $request->input('search.value');
         $statusFilter = $request->input('status');
         $additivesFilter = $request->input('additives'); // with_additives / with_out_additives
         $dateFrom = $request->input('date_from');
         $dateTo = $request->input('date_to');
         $designerFilter = $request->input('designer_id');
-        $codeNameFilter = $request->input('code_name');
 
         $query = Order::with([
             'discountCode.plan',
@@ -497,34 +500,7 @@ class OrderWebController extends Controller
             }
         }
 
-        // 🔎 بحث عام
-        if (! empty($searchValue)) {
-            $query->where(function ($query) use ($searchValue) {
-                $query->where('username_ar', 'like', "%{$searchValue}%")
-                    ->orWhere('username_en', 'like', "%{$searchValue}%")
-                    ->orWhereHas('governorate', function ($q) use ($searchValue) { // ✅ التعديل الصح
-                        $q->where('name_ar', 'like', "%{$searchValue}%")
-                            ->orWhere('name_en', 'like', "%{$searchValue}%");
-                    })
-                    ->orWhereHas('city', function ($q) use ($searchValue) {
-                        $q->where('name_ar', 'like', "%{$searchValue}%")
-                            ->orWhere('name_en', 'like', "%{$searchValue}%");
-                    })
-                    ->orWhereHas('university', function ($q) use ($searchValue) {
-                        $q->where('name', 'like', "%{$searchValue}%");
-                    })
-                    ->orWhereHas('diploma', function ($q) use ($searchValue) {
-                        $q->where('name', 'like', "%{$searchValue}%");
-                    })
-                    ->orWhereHas('deliveryUniversity', function ($q) use ($searchValue) {
-                        $q->where('name', 'like', "%{$searchValue}%");
-                    })
-                    ->orWhere('user_phone_number', 'like', "%{$searchValue}%")
-                    ->orWhere('delivery_number_two', 'like', "%{$searchValue}%")
-                    ->orWhere('status', 'like', "%{$searchValue}%")
-                    ->orWhere('final_price_with_discount', 'like', "%{$searchValue}%");
-            });
-        }
+        OrderSearch::applyTableFilters($query, $filters['search']['value'] ?? null, $filters['code_name'] ?? null);
 
         // 🎯 فلتر الحالة
         if (! empty($statusFilter)) {
@@ -551,12 +527,6 @@ class OrderWebController extends Controller
         }
         if (! empty($dateTo)) {
             $query->whereDate('created_at', '<=', $dateTo);
-        }
-        if (! empty($codeNameFilter)) {
-            $query->whereHas('discountCode', function ($q) use ($codeNameFilter) {
-                $q->where('code_name', $codeNameFilter)
-                    ->orWhere('discount_code', $codeNameFilter);
-            });
         }
         $duplicatePhones = Order::select('user_phone_number')
             ->whereNotNull('user_phone_number')
@@ -1505,15 +1475,12 @@ class OrderWebController extends Controller
      */
     public function exportExcel(Request $request)
     {
-        $productFilter = $request->validate(['book_type_id' => self::PRODUCT_FILTER_RULES]);
-        $filters = [
-            'status' => $request->get('status'),
-            'book_type_id' => $productFilter['book_type_id'] ?? null,
-            'additives' => $request->get('additives'),
-            'search' => $request->get('search'),
-            'date_from' => $request->get('date_from'),
-            'date_to' => $request->get('date_to'),
-        ];
+        $validated = $request->validate([
+            'book_type_id' => self::PRODUCT_FILTER_RULES,
+            'search' => 'nullable|string',
+            'code_name' => 'nullable|string',
+        ]);
+        $filters = $validated + $request->only(['status', 'additives', 'date_from', 'date_to']);
 
         $fileName = 'orders-' . now()->format('Y-m-d_H-i-s') . '.csv';
 

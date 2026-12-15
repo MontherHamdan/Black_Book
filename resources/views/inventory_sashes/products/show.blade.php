@@ -7,6 +7,7 @@
             <a class="product-back" href="{{ route('inventory-sashes.products.index') }}"><i class="mdi {{ app()->isLocale('ar') ? 'mdi-arrow-right' : 'mdi-arrow-left' }}"></i> {{ __('inventory_sashes.graduation_products') }}</a>
             <h2>{{ $product->name }}</h2>
             <span class="product-category"><i class="mdi mdi-tag-outline" aria-hidden="true"></i> {{ $product->category->name }}</span>
+            <span class="product-category ms-2"><i class="mdi mdi-shape-outline" aria-hidden="true"></i> {{ $product->typeLabel() }}</span>
         </div>
         <form method="POST" enctype="multipart/form-data" action="{{ route('inventory-sashes.products.updateMainImage', $product) }}">
             @csrf @method('PUT')
@@ -64,11 +65,21 @@
                             <li class="d-flex align-items-center gap-2 border rounded p-2">
                                 <span class="rounded-circle border" style="width:1.5rem;height:1.5rem;background-color:{{ $color->hex }}" aria-hidden="true"></span>
                                 <strong>{{ $color->name }}</strong>
-                                @if($color->image_path)
-                                    @php($imageUrl = route('inventory-sashes.products.colorImage', [$product, $color->id]))
-                                    <a href="{{ $imageUrl }}" target="_blank" rel="noopener">
-                                        <img src="{{ $imageUrl }}" alt="{{ __('inventory_sashes.image_for', ['name' => $color->name]) }}" width="56" height="56" class="rounded" style="object-fit:cover" loading="lazy">
-                                    </a>
+                                @if($color->images->isNotEmpty())
+                                    <div class="d-flex gap-2 flex-wrap">
+                                        @foreach($color->images->sortByDesc(fn ($image) => $image->path === $color->image_path) as $image)
+                                            @php
+                                                $isPrimary = $image->path === $color->image_path;
+                                                $imageUrl = $isPrimary
+                                                    ? route('inventory-sashes.products.colorImage', [$product, $color])
+                                                    : route('inventory-sashes.products.colorGalleryImage', [$product, $color, $image]);
+                                            @endphp
+                                            <a class="text-center small" href="{{ $imageUrl }}" target="_blank" rel="noopener">
+                                                <img src="{{ $imageUrl }}" alt="{{ __('inventory_sashes.image_for', ['name' => $color->name]) }}" width="56" height="56" class="rounded d-block mx-auto" style="object-fit:cover" loading="lazy">
+                                                @if($isPrimary){{ __('inventory_sashes.main_image') }}@endif
+                                            </a>
+                                        @endforeach
+                                    </div>
                                 @endif
                             </li>
                         @endforeach
@@ -85,6 +96,36 @@
                                 <input type="text" class="form-control" placeholder="{{ __('inventory_sashes.customer_question_answer') }}" required>
                                 <span class="form-text">{{ __('inventory_sashes.required_answer') }}</span>
                             </label>
+                        @endforeach
+                    </div>
+                </details>
+            @endif
+            @if($product->detailedQuestions->isNotEmpty())
+                <details class="product-description mt-3">
+                    <summary class="fw-semibold">{{ __('inventory_sashes.detailed_questions') }}</summary>
+                    <div class="d-grid gap-3 mt-3">
+                        @foreach($product->detailedQuestions as $question)
+                            <fieldset class="border rounded p-3">
+                                <legend class="float-none w-auto px-1 fs-6 fw-semibold m-0">{{ $question->prompt }}</legend>
+                                <p class="form-text mt-0">{{ __('inventory_sashes.answer_'.$question->answer_type) }} · {{ __('inventory_sashes.answer_'.($question->is_required ? 'required' : 'optional')) }}</p>
+                                @if($question->illustration_path)
+                                    <a class="d-inline-block mb-2" href="{{ route('inventory-sashes.products.questionIllustration', [$product, $question]) }}" target="_blank" rel="noopener">
+                                        <img class="img-fluid rounded" width="240" src="{{ route('inventory-sashes.products.questionIllustration', [$product, $question]) }}" alt="{{ __('inventory_sashes.question_illustration') }}">
+                                    </a>
+                                @endif
+                                @if($question->answer_type !== 'image')
+                                    <label class="d-block mb-2">
+                                        {{ __('inventory_sashes.customer_question_answer') }}
+                                        <input type="text" class="form-control" @required($question->is_required)>
+                                    </label>
+                                @endif
+                                @if($question->answer_type !== 'text')
+                                    <label class="d-block">
+                                        {{ __('inventory_sashes.answer_image_upload') }}
+                                        <input type="file" class="form-control" accept="image/*" @required($question->is_required)>
+                                    </label>
+                                @endif
+                            </fieldset>
                         @endforeach
                     </div>
                 </details>

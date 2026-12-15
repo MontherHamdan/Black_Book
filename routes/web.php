@@ -275,6 +275,8 @@ Route::middleware(['auth', 'strict.admin'])->group(function () {
         Route::prefix('products/{product}')->name('products.')->controller(ProductController::class)->group(function () {
             Route::get('main-image', 'mainImage')->name('mainImage');
             Route::get('colors/{color}/image', 'colorImage')->whereNumber('color')->name('colorImage');
+            Route::get('colors/{color}/images/{image}', 'colorImage')->whereNumber(['color', 'image'])->name('colorGalleryImage');
+            Route::get('detailed-questions/{question}/illustration', 'questionIllustration')->whereNumber('question')->name('questionIllustration');
             Route::put('main-image', 'updateMainImage')->name('updateMainImage');
             Route::post('media', 'media')->name('media');
             Route::get('media/{media}', 'file')->whereNumber('media')->name('file');

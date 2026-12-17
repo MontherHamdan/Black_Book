@@ -20,7 +20,7 @@
     <div class="row g-2 mt-2">
         <label class="col-sm-6">
             <span class="form-label fw-bold d-block">{{ __('inventory_sashes.answer_type') }}</span>
-            <select class="form-select" name="{{ $prefix }}[answer_type]">
+            <select class="form-select" data-answer-type name="{{ $prefix }}[answer_type]">
                 @foreach(\App\Models\InventorySashes\ProductDetailedQuestion::ANSWER_TYPES as $type)
                     <option value="{{ $type }}" @selected(($question['answer_type'] ?? 'text') === $type)>{{ __('inventory_sashes.answer_'.$type) }}</option>
                 @endforeach
@@ -34,6 +34,24 @@
             </select>
         </label>
     </div>
+    <fieldset class="row g-2 mt-1" data-wear-fields>
+        <label class="col-md-6">
+            <span class="form-label fw-bold d-block">{{ __('inventory_sashes.show_when') }}</span>
+            <select class="form-select" name="{{ $prefix }}[show_when]" data-condition
+                data-ref="{{ $question['show_when'] ?? (isset($question['show_when_value_id']) ? 'id-'.$question['show_when_value_id'] : '') }}">
+                <option value="">{{ __('inventory_sashes.always') }}</option>
+            </select>
+        </label>
+        <label class="col-md-6" data-suggestions>
+            <span class="form-label fw-bold d-block">{{ __('inventory_sashes.suggestions') }}</span>
+            <textarea class="form-control" rows="2" maxlength="2000" name="{{ $prefix }}[suggestions]">{{ $question['suggestions'] ?? '' }}</textarea>
+        </label>
+        <label class="col-12 product-editor-check" data-placement>
+            <input type="hidden" name="{{ $prefix }}[is_placement]" value="0">
+            <input type="checkbox" class="form-check-input" name="{{ $prefix }}[is_placement]" value="1" @checked(!empty($question['is_placement']))>
+            {{ __('inventory_sashes.is_placement') }}
+        </label>
+    </fieldset>
     <div class="d-flex align-items-center flex-wrap gap-3 mt-3" data-image-field>
         <img class="rounded border" width="72" alt="{{ __('inventory_sashes.question_illustration') }}"
             @if($saved?->illustration_path) src="{{ route('inventory-sashes.products.questionIllustration', [$product, $saved]) }}" @else hidden @endif>

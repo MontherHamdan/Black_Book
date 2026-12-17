@@ -9,6 +9,7 @@ use App\Models\InventorySashes\ProductCategory;
 use App\Models\InventorySashes\ProductionStage;
 use App\Models\InventorySashes\StockItem;
 use App\Models\User;
+use App\Services\InventorySashes\ProductOptions;
 use App\Services\InventorySashes\ProductRecipe;
 use Illuminate\Database\Seeder;
 use Illuminate\Http\File;
@@ -25,9 +26,9 @@ class InventorySashesSeeder extends Seeder
 
     public function run(): void
     {
-        $bundleImage = null;
+        $uploaded = [];
         try {
-            DB::transaction(function () use (&$bundleImage) {
+            DB::transaction(function () use (&$uploaded) {
                 $position = (int) Product::lockDisplayOrder()->max('order_display');
                 $stages = $this->seedStages();
                 $stock = $this->seedStock();
@@ -37,29 +38,47 @@ class InventorySashesSeeder extends Seeder
                 }
 
                 $products = [];
+                $addedWear = false;
                 foreach ($this->productExamples() as $key => $example) {
-                    $product = Product::firstOrNew(['name' => $example['name'].self::DEMO_SUFFIX]);
+                    $wear = $example['type'] === 'graduation_wear';
+                    $product = $wear
+                        ? Product::firstWhere('demo_key', $key) ?? $this->originalDemo($key) ?? new Product()
+                        : Product::firstOrNew(['name' => $example['name'].self::DEMO_SUFFIX]);
                     $products[$key] = $product;
-                    if ($product->exists) {
+                    if ($product->exists && (!$wear || $product->demo_key)) {
                         continue;
                     }
-
+                    $new = !$product->exists;
+                    if ($new) {
+                        $product->order_display = ++$position;
+                    }
+                    if ($wear) {
+                        $product->demo_key = $key;
+                        $product->wear_kind = $key;
+                        $product->extra_placement_price = $example['extra'] ?? null;
+                        $addedWear = true;
+                    }
                     $product->fill([
+                        'name' => $example['name'].($wear ? '' : self::DEMO_SUFFIX),
                         'description' => $example['description'],
                         'product_type' => $example['type'],
                         'category_id' => $categories[$example['category']]->id,
                         'price' => $example['price'],
                         'is_active' => $example['active'] ?? true,
-                    ]);
-                    $product->order_display = ++$position;
-                    $product->save();
-                    ProductRecipe::save($product, $this->recipe($example['stages'], $stages, $stock));
-                    foreach ($example['colors'] ?? [] as $name => $hex) {
-                        $product->colors()->create(['name' => $name, 'hex' => $hex]);
+                    ])->save();
+                    if ($new) {
+                        ProductRecipe::save($product, $this->recipe($example['stages'], $stages, $stock));
+                        if ($key === 'sash') {
+                            $this->seedSashReviews($product);
+                        }
                     }
-                    if ($key === 'sash') {
-                        $this->seedSashQuestionsAndReviews($product);
+                    if ($wear) {
+                        $this->customize($product, $example, $uploaded);
                     }
+                }
+                if ($addedWear) {
+                    $ids = collect($products)->where('product_type', 'graduation_wear')->pluck('id');
+                    Product::reorderForDisplay($ids->merge(Product::inDisplayOrder()->whereNotIn('id', $ids)->pluck('id'))->all());
                 }
 
                 $bundle = Bundle::firstOrNew(['name' => 'بكج التخرج الكامل'.self::DEMO_SUFFIX]);
@@ -68,18 +87,19 @@ class InventorySashesSeeder extends Seeder
                     if ($path === false) {
                         throw new RuntimeException('Could not store the demo bundle cover.');
                     }
-                    $bundleImage = $path;
+                    $uploaded[] = $path;
                     $bundle->image_path = $path;
                     $bundle->fill(['description' => 'وشاح وروب وقبعة مع شرشوبة بسعر واحد.', 'price' => '44.00'])->save();
                     $bundle->products()->attach(array_map(fn (Product $product) => $product->id, [
                         $products['sash'], $products['robe'], $products['cap'], $products['tassel'],
                     ]));
                 }
+                if (\Illuminate\Support\Facades\Schema::hasTable('workshop_locations')) {
+                    $this->call(WorkshopSeeder::class);
+                }
             });
         } catch (Throwable $error) {
-            if ($bundleImage !== null) {
-                Storage::disk('local')->delete($bundleImage);
-            }
+            Storage::disk('local')->delete($uploaded);
             throw $error;
         }
     }
@@ -98,6 +118,9 @@ class InventorySashesSeeder extends Seeder
                 'description' => $description,
             ]);
             if ($stage->wasRecentlyCreated) {
+                if (in_array($key, ['embroidery','pack']) && \Illuminate\Support\Facades\Schema::hasColumn('production_stages','per_order')) {
+                    DB::table('production_stages')->where('id', $stage->id)->update(['per_order' => true]);
+                }
                 foreach ($members as $member) {
                     $user = User::firstOrCreate(['email' => "sash-demo-$member@example.invalid"], [
                         'name' => ($member === 'production' ? 'موظف الإنتاج' : 'موظف التشطيب').self::DEMO_SUFFIX,
@@ -137,27 +160,75 @@ class InventorySashesSeeder extends Seeder
 
     private function productExamples(): array
     {
+        $colors = ['أسود' => '#151517', 'عنابي' => '#6D0F1C', 'كحلي' => '#1B2C4A', 'أخضر' => '#1F4C2C'];
+        $suggestions = "الحمد لله حتى يبلغ الحمد منتهاه\nوما توفيقي إلا بالله\nدفعة ".now()->year;
+        $sashStages = ['cut' => ['satin' => '0.75'], 'sew' => ['thread' => '1.2'],
+            'embroidery' => ['thread' => '2.5'], 'pack' => ['bag' => '1']];
+
         return [
             'sash' => [
-                'name' => 'وشاح تخرج مطرّز',
-                'description' => 'وشاح ساتان قابل للتخصيص بالاسم والنص على الجهتين.',
-                'type' => 'graduation_wear', 'category' => 'sashes', 'price' => '15.00',
-                'colors' => ['عنابي' => '#681B35', 'كحلي' => '#172648', 'أبيض' => '#F7F5EF'],
-                'stages' => ['cut' => ['satin' => '0.75'], 'sew' => ['thread' => '1.2'],
-                    'embroidery' => ['thread' => '2.5'], 'pack' => ['bag' => '1']],
+                'name' => 'الوشاح', 'description' => 'مطرّز باسمك وتخصصك',
+                'type' => 'graduation_wear', 'category' => 'sashes', 'price' => '7.00',
+                'colors' => ['خمري' => '#6D0F1C', 'أحمر' => '#BB111F', 'أسود' => '#151517'],
+                'groups' => [
+                    ['name' => 'لون التطريز والشراشيب', 'display' => 'swatch', 'is_required' => true, 'values' => [
+                        ['name' => 'أبيض', 'hex' => '#F8F7F3'], ['name' => 'بيج', 'hex' => '#DAC4A1'],
+                        ['name' => 'فضي', 'hex' => '#B8BEC6'], ['name' => 'أحمر', 'hex' => '#CF001C'],
+                        ['name' => 'ذهبي', 'hex' => '#D6A33E', 'is_default' => true],
+                    ]],
+                    ['name' => 'نوع الوشاح', 'display' => 'choice', 'is_required' => true, 'values' => [
+                        ['name' => 'عادي', 'note' => 'ضمن السعر', 'is_default' => true],
+                        ['name' => 'ملكي', 'price_delta' => 4],
+                    ]],
+                    ['name' => 'نوع القماش', 'display' => 'choice', 'is_required' => true, 'values' => [
+                        ['name' => 'عادي', 'note' => 'ساتان لامع', 'is_default' => true],
+                        ['name' => 'مخمل', 'note' => 'ملمس فاخر'],
+                    ]],
+                ],
+                'questions' => [
+                    ['prompt' => 'من اليمين', 'is_required' => true, 'suggestions' => "الخريج\nالخريجة"],
+                    ['prompt' => 'من الشمال', 'suggestions' => "هندسة البرمجيات\nإدارة الأعمال\nالطب"],
+                    ['prompt' => 'بالعرض', 'suggestions' => $suggestions],
+                    ['prompt' => 'من الخلف', 'suggestions' => $suggestions],
+                    ['prompt' => 'صورة أو شعار للوشاح', 'answer_type' => 'image'],
+                ],
+                'stages' => $sashStages,
             ],
             'robe' => [
-                'name' => 'روب تخرج أسود',
-                'description' => 'روب تخرج كلاسيكي بأكمام واسعة.',
-                'type' => 'graduation_wear', 'category' => 'clothes', 'price' => '24.00',
-                'colors' => ['أسود' => '#151515'],
+                'name' => 'الروب', 'description' => 'روب جامعتك الرسمي',
+                'type' => 'graduation_wear', 'category' => 'clothes', 'price' => '15.00',
+                'colors' => ['كحلي' => $colors['كحلي'], 'أسود' => $colors['أسود'], 'أخضر' => $colors['أخضر'], 'عنابي' => $colors['عنابي']],
+                'questions' => [
+                    ['prompt' => 'الطول (سم)', 'answer_type' => 'number', 'is_required' => true],
+                    ['prompt' => 'الوزن (كغ)', 'answer_type' => 'number', 'is_required' => true],
+                ],
                 'stages' => ['cut' => ['robe_fabric' => '2.25'], 'sew' => ['thread' => '5'], 'pack' => ['bag' => '1']],
             ],
             'cap' => [
-                'name' => 'قبعة تخرج',
-                'description' => 'قبعة تخرج مربعة بقاعدة ثابتة.',
-                'type' => 'graduation_wear', 'category' => 'clothes', 'price' => '7.50',
+                'name' => 'الطاقية', 'description' => 'مثلث أو مدور · مطرّزة أو سادة',
+                'type' => 'graduation_wear', 'category' => 'clothes', 'price' => '6.00', 'extra' => '2.00',
+                'groups' => [
+                    ['name' => 'شكل الطاقية', 'display' => 'choice', 'is_required' => true, 'values' => [
+                        ['name' => 'مثلث', 'note' => 'الأكثر طلبًا للمحجبات'],
+                        ['name' => 'مدور', 'note' => 'للشباب وغير المحجبات'],
+                    ]],
+                    ['name' => 'التطريز', 'display' => 'choice', 'is_required' => true, 'values' => [
+                        ['name' => 'سادة', 'note' => 'بدون تطريز'],
+                        ['name' => 'مطرّز', 'note' => 'تطريز الاسم أو الشعار'],
+                    ]],
+                ],
+                'questions' => [
+                    ...array_map(fn ($prompt) => [
+                        'prompt' => $prompt, 'is_placement' => true, 'show_when' => 'new-1-1', 'suggestions' => $suggestions,
+                    ], ['على الجنب', 'من الأعلى', 'من الداخل']),
+                    ['prompt' => 'صورة أو شعار للطاقية', 'answer_type' => 'image', 'show_when' => 'new-1-1'],
+                ],
                 'stages' => ['sew' => ['card' => '1', 'robe_fabric' => '0.25'], 'pack' => ['bag' => '1']],
+            ],
+            'american_sash' => [
+                'name' => 'الوشاح الأمريكي', 'description' => 'قطعة مثلثة فوق الوشاح',
+                'type' => 'graduation_wear', 'category' => 'sashes', 'price' => '10.00',
+                'colors' => $colors, 'stages' => $sashStages,
             ],
             'tassel' => [
                 'name' => 'شرشوبة قبعة تخرج',
@@ -188,27 +259,73 @@ class InventorySashesSeeder extends Seeder
         return json_encode($recipe, JSON_THROW_ON_ERROR);
     }
 
-    private function seedSashQuestionsAndReviews(Product $product): void
+    // Upgrade only intact fixtures from the old demo. Never replace an edited product.
+    private function originalDemo(string $key): ?Product
     {
-        $question = $product->questions()->make();
-        $question->prompt = 'ما اسم الجامعة؟';
-        $question->position = 1;
-        $question->save();
-
-        foreach ([
+        $original = [
+            'sash' => ['وشاح تخرج مطرّز', '15.00', ['عنابي' => '#681B35', 'كحلي' => '#172648', 'أبيض' => '#F7F5EF']],
+            'robe' => ['روب تخرج أسود', '24.00', ['أسود' => '#151515']],
+            'cap' => ['قبعة تخرج', '7.50', []],
+        ][$key] ?? null;
+        if (!$original) {
+            return null;
+        }
+        [$name, $price, $colors] = $original;
+        $product = Product::where('name', $name.self::DEMO_SUFFIX)->where('price', $price)
+            ->where('product_type', 'graduation_wear')->whereNull('main_image_path')->whereNull('demo_key')
+            ->whereColumn('created_at', 'updated_at')->whereDoesntHave('optionGroups')
+            ->whereDoesntHave('colors.images')->first();
+        if (!$product || $product->colors->pluck('hex', 'name')->all() !== $colors ||
+            $product->questions->pluck('prompt')->all() !== ($key === 'sash' ? ['ما اسم الجامعة؟'] : [])) {
+            return null;
+        }
+        $expected = $key === 'sash' ? [
             ['ما النص الذي تريده على الجهة اليمين بالطول؟', 'text', true],
             ['ما النص الذي تريده على الجهة اليسار بالطول؟', 'text', false],
             ['ارفع الشعار الذي تريده على الجهة اليمين بالعرض.', 'image', false],
             ['أضف النص والشعار للجهة اليسار بالعرض.', 'both', false],
-        ] as $index => [$prompt, $type, $required]) {
-            $question = $product->detailedQuestions()->make();
-            $question->prompt = $prompt;
-            $question->answer_type = $type;
-            $question->is_required = $required;
-            $question->position = $index + 1;
-            $question->save();
+        ] : [];
+        if ($product->detailedQuestions->contains('illustration_path', '!=', null) ||
+            $product->detailedQuestions->map(fn ($q) => [$q->prompt, $q->answer_type, $q->is_required])->all() !== $expected) {
+            return null;
+        }
+        $product->questions()->delete();
+        $product->colors()->delete();
+
+        return $product;
+    }
+
+    private function customize(Product $product, array $example, array &$uploaded): void
+    {
+        $image = function (string $kind, string $fabric = '#151517') use ($product, &$uploaded) {
+            $path = "sash-products/$product->id/demo/".Str::uuid().'.svg';
+            if (!Storage::disk('local')->put($path, view('inventory_sashes.products.demo-art', compact('kind', 'fabric'))->render())) {
+                throw new RuntimeException('Could not store graduation preview.');
+            }
+            $uploaded[] = $path;
+
+            return $path;
+        };
+        $product->main_image_path = $image($product->wear_kind);
+        $product->save();
+        foreach ($example['colors'] ?? [] as $name => $hex) {
+            $color = $product->colors()->create(compact('name', 'hex'));
+            $color->image_path = $image($product->wear_kind, $hex);
+            $color->save();
+            $color->images()->create(['path' => $color->image_path]);
         }
 
+        $removed = [];
+        $refs = ProductOptions::saveGroups($product, $example['groups'] ?? [], $uploaded, $removed);
+        if ($product->wear_kind === 'cap') {
+            $product->optionValues()->whereKey($refs['new-0-1'])->update(['image_path' => $image('round_cap')]);
+        }
+        $questions = array_map(fn ($row) => $row + ['answer_type' => 'text', 'is_required' => false], $example['questions'] ?? []);
+        ProductOptions::saveDetailedQuestions($product, $questions, $uploaded, $removed, $refs);
+    }
+
+    private function seedSashReviews(Product $product): void
+    {
         foreach ([
             ['SASH-DEMO-01', 'عميل الوشاح الأول', 5, 'التطريز واضح والألوان جميلة.'],
             ['SASH-DEMO-02', 'عميل الوشاح الثاني', 4, 'القماش مرتب والمقاس مناسب.'],

@@ -3,14 +3,19 @@
 @push('styles')
     <link rel="stylesheet" href="{{ asset('assets/libs/select2/css/select2.min.css') }}">
     <link rel="stylesheet" href="{{ asset('css/sash-select.css') }}">
-    <link rel="stylesheet" href="{{ asset('css/inventory-sashes.css') }}">
+    <link rel="stylesheet" href="{{ asset('css/inventory-sashes.css') }}?v={{ filemtime(public_path('css/inventory-sashes.css')) }}">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
 @endpush
 @include('admin.head')
 
-<body>
+@php
+    $access = request()->attributes->get('workshop');
+    $isAdmin = auth()->user()->isAdmin();
+    $home = route($isAdmin ? 'inventory-sashes.dashboard' : 'workshop.index');
+@endphp
+<body data-sash-no-results="{{ __('inventory_sashes.no_matching_results') }}">
     <div id="wrapper">
         @include('inventory_sashes.topbar')
         @include('inventory_sashes.sidebar')
@@ -43,9 +48,10 @@
     <script src="{{ asset('assets/js/pages/sweet-alerts.init.js') }}"></script>
 
     <script>
-        @foreach (['success' => 'Success', 'error' => 'Error', 'warning' => 'Warning', 'info' => 'Info'] as $key => $title)
-            @if (session($key))
-                toastr.{{ $key }}("{{ session($key) }}", "{{ $title }}", {
+        @foreach (['success', 'error', 'warning', 'info'] as $key)
+            @if (session($key) && !$access)
+                toastr.{{ $key }}(@js(session($key)), @js(__('inventory_sashes.'.$key)), {
+                    escapeHtml: true,
                     closeButton: true,
                     progressBar: true,
                     timeOut: 5000

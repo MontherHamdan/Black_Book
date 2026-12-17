@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 
 class Product extends Model
 {
@@ -16,11 +17,13 @@ class Product extends Model
 
     public const TYPES = ['accessory', 'graduation_wear'];
 
+    public const WEAR_KINDS = ['sash', 'american_sash', 'cap', 'robe', 'other'];
+
     protected $attributes = ['is_active' => true];
 
-    protected $fillable = ['name', 'description', 'price', 'category_id', 'product_type', 'is_active'];
+    protected $fillable = ['name', 'description', 'price', 'category_id', 'product_type', 'is_active', 'wear_kind', 'extra_placement_price'];
 
-    protected $casts = ['price' => 'decimal:2', 'order_display' => 'integer', 'is_active' => 'boolean'];
+    protected $casts = ['price' => 'decimal:2', 'extra_placement_price' => 'decimal:2', 'order_display' => 'integer', 'is_active' => 'boolean'];
 
     // Called inside the product transaction, before taking individual product locks.
     public static function lockDisplayOrder(): Collection
@@ -74,6 +77,16 @@ class Product extends Model
     public function colors(): HasMany
     {
         return $this->hasMany(ProductColor::class)->orderBy('id');
+    }
+
+    public function optionGroups(): HasMany
+    {
+        return $this->hasMany(ProductOptionGroup::class)->orderBy('position')->orderBy('id');
+    }
+
+    public function optionValues(): HasManyThrough
+    {
+        return $this->hasManyThrough(ProductOptionValue::class, ProductOptionGroup::class);
     }
 
     public function questions(): HasMany

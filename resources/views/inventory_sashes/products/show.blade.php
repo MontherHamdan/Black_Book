@@ -86,6 +86,34 @@
                     </ul>
                 </section>
             @endif
+            @if($product->product_type === 'graduation_wear')
+                <section class="mt-4">
+                    <h3>{{ __('inventory_sashes.customization') }}</h3>
+                    <p>{{ __('inventory_sashes.wear_'.($product->wear_kind ?? 'other')) }}
+                        @if($product->extra_placement_price !== null)
+                            · {{ __('inventory_sashes.extra_placement_price') }} <bdi>{{ $product->extra_placement_price }}</bdi>
+                        @endif
+                    </p>
+                    @foreach($product->optionGroups as $group)
+                        <strong>{{ $group->name }}</strong> · {{ __('inventory_sashes.answer_'.($group->is_required ? 'required' : 'optional')) }}
+                        <div class="d-flex gap-2 flex-wrap mt-2 mb-3">
+                            @foreach($group->values as $value)
+                                <div class="rounded border p-2 d-flex gap-2 align-items-center">
+                                    @if($value->image_path)
+                                        <img width="48" height="48" style="object-fit:contain" src="{{ route('inventory-sashes.products.optionImage', [$product, $value]) }}" alt="">
+                                    @endif
+                                    @if($value->hex)
+                                        <span class="rounded-circle border" style="width:1.3rem;height:1.3rem;background-color:{{ $value->hex }}"></span>
+                                    @endif
+                                    {{ $value->name }} {{ $value->note }}
+                                    @if($value->price_delta > 0)<bdi>+{{ $value->price_delta }} JD</bdi>@endif
+                                    @if($value->is_default)<small class="badge bg-success">{{ __('inventory_sashes.option_default') }}</small>@endif
+                                </div>
+                            @endforeach
+                        </div>
+                    @endforeach
+                </section>
+            @endif
             @if($product->questions->isNotEmpty())
                 <details class="product-description mt-3">
                     <summary class="fw-semibold">{{ __('inventory_sashes.preview_customer_questions') }}</summary>
@@ -108,6 +136,10 @@
                             <fieldset class="border rounded p-3">
                                 <legend class="float-none w-auto px-1 fs-6 fw-semibold m-0">{{ $question->prompt }}</legend>
                                 <p class="form-text mt-0">{{ __('inventory_sashes.answer_'.$question->answer_type) }} · {{ __('inventory_sashes.answer_'.($question->is_required ? 'required' : 'optional')) }}</p>
+                                @if($question->show_when_value_id)
+                                    <p>{{ __('inventory_sashes.show_when') }} {{ $product->optionGroups->flatMap->values->firstWhere('id', $question->show_when_value_id)?->name }}</p>
+                                @endif
+                                @if($question->is_placement)<small>{{ __('inventory_sashes.is_placement') }}</small>@endif
                                 @if($question->illustration_path)
                                     <a class="d-inline-block mb-2" href="{{ route('inventory-sashes.products.questionIllustration', [$product, $question]) }}" target="_blank" rel="noopener">
                                         <img class="img-fluid rounded" width="240" src="{{ route('inventory-sashes.products.questionIllustration', [$product, $question]) }}" alt="{{ __('inventory_sashes.question_illustration') }}">
@@ -116,10 +148,10 @@
                                 @if($question->answer_type !== 'image')
                                     <label class="d-block mb-2">
                                         {{ __('inventory_sashes.customer_question_answer') }}
-                                        <input type="text" class="form-control" @required($question->is_required)>
+                                        <input type="{{ $question->answer_type === 'number' ? 'number' : 'text' }}" class="form-control" @required($question->is_required)>
                                     </label>
                                 @endif
-                                @if($question->answer_type !== 'text')
+                                @if(in_array($question->answer_type, ['image', 'both']))
                                     <label class="d-block">
                                         {{ __('inventory_sashes.answer_image_upload') }}
                                         <input type="file" class="form-control" accept="image/*" @required($question->is_required)>

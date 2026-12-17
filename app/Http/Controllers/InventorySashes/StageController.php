@@ -52,7 +52,9 @@ class StageController extends Controller
     {
         return DB::transaction(function () use ($stage) {
             $stage = ProductionStage::lockForUpdate()->findOrFail($stage->id);
-            if (DB::table('product_stages')->where('stage_id', $stage->id)->exists()) {
+            if (DB::table('product_stages')->where('stage_id', $stage->id)->exists()
+                || (\Illuminate\Support\Facades\Schema::hasTable('workshop_batches') &&
+                DB::table('workshop_batches')->select('recipe')->cursor()->contains(fn ($batch) => in_array($stage->id, array_column(json_decode($batch->recipe, true), 'stage_id'))))) {
                 return back()->withErrors(['stage' => __('inventory_sashes.stage_in_use')]);
             }
             $stage->delete();
@@ -77,6 +79,10 @@ class StageController extends Controller
                 $stage = ProductionStage::lockForUpdate()->findOrFail($stage->id);
             }
             $members = $data['users'] ?? [];
+            if ($stage->exists && \Illuminate\Support\Facades\Schema::hasTable('workshop_units')
+                && DB::table('workshop_units')->where('stage_id', $stage->id)->whereNotNull('worker_id')->whereNotIn('worker_id', $members)->exists()) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['users' => 'أعد توزيع المهام المفتوحة قبل إزالة الموظف.']);
+            }
             unset($data['users']);
             $stage->fill($data)->save();
             $stage->users()->sync($members);

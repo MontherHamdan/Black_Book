@@ -32,6 +32,9 @@ return [
     ],
 
     'logestechs' => [
+        'email' => env('LOGESTECHS_EMAIL'),
+        'password' => env('LOGESTECHS_PASSWORD'),
+        'company_id' => env('LOGESTECHS_COMPANY_ID', 186),
         'sender_phone' => env('LOGESTECHS_SENDER_PHONE', '0780978370'),
         'sender_phone_secondary' => env('LOGESTECHS_SENDER_PHONE_SECONDARY', '0780148670'),
         'origin_address' => [

@@ -12,6 +12,7 @@ class User extends Authenticatable
     use HasApiTokens, HasFactory, Notifiable;
 
     public const ROLE_ADMIN = 'admin';
+    public const ROLE_WORKSHOP = 'workshop';
     public const ROLE_DESIGNER = 'designer';
     public const ROLE_SUPERVISOR = 'supervisor';
     public const ROLE_PRINTER = 'printer';

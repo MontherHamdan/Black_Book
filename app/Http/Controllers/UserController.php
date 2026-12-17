@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use App\Models\User;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class UserController extends Controller
 {
@@ -77,7 +79,7 @@ class UserController extends Controller
             'email' => 'required|email|unique:users,email,' . $user->id,
             'title' => 'nullable|string|max:255',
             'image' => 'nullable|image|mimes:jpeg,png,jpg,gif,svg,webp|max:2048',
-            'role' => 'required|in:' . User::ROLE_ADMIN . ',' . User::ROLE_DESIGNER . ',' . User::ROLE_SUPERVISOR . ',' . User::ROLE_PRINTER,
+            'role' => 'required|in:' . User::ROLE_ADMIN . ',' . User::ROLE_DESIGNER . ',' . User::ROLE_SUPERVISOR . ',' . User::ROLE_PRINTER . ',' . User::ROLE_WORKSHOP,
             'base_order_price' => 'nullable|numeric|min:0',
             'decoration_price' => 'nullable|numeric|min:0',
             'custom_gift_price' => 'nullable|numeric|min:0',
@@ -119,6 +121,15 @@ class UserController extends Controller
 
     public function destroy(User $user)
     {
+        if (Schema::hasTable('workshop_staff') &&
+            (DB::table('workshop_staff')->where('user_id', $user->id)->exists()
+            || DB::table('workshop_orders')->where('created_by', $user->id)->orWhere('dispatched_by',$user->id)->exists()
+            || DB::table('workshop_batches')->where('created_by', $user->id)->exists()
+            || DB::table('workshop_reports')->where('reported_by', $user->id)->orWhere('reviewed_by', $user->id)->exists()
+            || DB::table('workshop_help')->where('answered_by', $user->id)->exists()
+            || DB::table('workshop_units')->where('picked_by', $user->id)->exists())) {
+            return redirect()->route('workshop.staff', ['user'=>$user->id])->withErrors(['account'=>'هذا الحساب مرتبط بسجلات المشغل. عطّل صلاحياته بدل حذفه.']);
+        }
         $user->delete();
 
         return redirect()

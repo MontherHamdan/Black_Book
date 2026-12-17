@@ -26,7 +26,12 @@ class GroupPricing
         DB::transaction(function () use ($change) {
             $codes = DiscountCode::where('is_group', true)->orderBy('id')->lockForUpdate()->get();
             $change();
-            foreach ($codes as $code) $this->reprice($code);
+            $workshop = \Illuminate\Support\Facades\Schema::hasColumn('workshop_orders', 'shipment_id')
+                ? app(\App\Services\InventorySashes\WorkshopPricing::class) : null;
+            foreach ($codes as $code) {
+                $this->reprice($code);
+                $workshop?->reprice($code);
+            }
         }, 3);
     }
 

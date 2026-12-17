@@ -187,6 +187,7 @@ class WorkspaceSelectionTest extends TestCase
         (require database_path('migrations/2026_12_14_010000_create_product_colors.php'))->up();
         (require database_path('migrations/2026_12_14_030000_create_product_questions.php'))->up();
         (require database_path('migrations/2026_12_14_040000_add_detailed_questions_and_color_galleries.php'))->up();
+        (require database_path('migrations/2026_12_16_010000_add_graduation_customization.php'))->up();
         (require database_path('migrations/2026_12_14_050000_add_type_to_products.php'))->up();
         DB::table('products')->insert([
             ['name' => 'A', 'order_display' => 1],
@@ -230,6 +231,7 @@ class WorkspaceSelectionTest extends TestCase
         (require database_path('migrations/2026_12_14_010000_create_product_colors.php'))->up();
         (require database_path('migrations/2026_12_14_030000_create_product_questions.php'))->up();
         (require database_path('migrations/2026_12_14_040000_add_detailed_questions_and_color_galleries.php'))->up();
+        (require database_path('migrations/2026_12_16_010000_add_graduation_customization.php'))->up();
         (require database_path('migrations/2026_12_14_050000_add_type_to_products.php'))->up();
         $this->actingAs($this->createUser('admin', true));
         $base = '/inventory-sashes';
@@ -318,6 +320,7 @@ class WorkspaceSelectionTest extends TestCase
         (require database_path('migrations/2026_12_14_010000_create_product_colors.php'))->up();
         (require database_path('migrations/2026_12_14_030000_create_product_questions.php'))->up();
         (require database_path('migrations/2026_12_14_040000_add_detailed_questions_and_color_galleries.php'))->up();
+        (require database_path('migrations/2026_12_16_010000_add_graduation_customization.php'))->up();
         (require database_path('migrations/2026_12_14_050000_add_type_to_products.php'))->up();
         $this->actingAs($this->createUser('admin', true));
         \Illuminate\Support\Facades\Storage::fake('local');
@@ -395,6 +398,7 @@ class WorkspaceSelectionTest extends TestCase
         (require database_path('migrations/2026_12_14_010000_create_product_colors.php'))->up();
         (require database_path('migrations/2026_12_14_030000_create_product_questions.php'))->up();
         (require database_path('migrations/2026_12_14_040000_add_detailed_questions_and_color_galleries.php'))->up();
+        (require database_path('migrations/2026_12_16_010000_add_graduation_customization.php'))->up();
         (require database_path('migrations/2026_12_14_050000_add_type_to_products.php'))->up();
         (require database_path('migrations/2026_12_08_030000_add_main_image_to_products.php'))->up();
         (require database_path('migrations/2026_12_08_040000_create_sash_bundles.php'))->up();
@@ -463,6 +467,7 @@ class WorkspaceSelectionTest extends TestCase
         (require database_path('migrations/2026_12_14_010000_create_product_colors.php'))->up();
         (require database_path('migrations/2026_12_14_030000_create_product_questions.php'))->up();
         (require database_path('migrations/2026_12_14_040000_add_detailed_questions_and_color_galleries.php'))->up();
+        (require database_path('migrations/2026_12_16_010000_add_graduation_customization.php'))->up();
         (require database_path('migrations/2026_12_14_050000_add_type_to_products.php'))->up();
         $this->actingAs($this->createUser('admin', true));
         $disk = Storage::fake('local');
@@ -554,6 +559,7 @@ class WorkspaceSelectionTest extends TestCase
         (require database_path('migrations/2026_12_14_010000_create_product_colors.php'))->up();
         (require database_path('migrations/2026_12_14_030000_create_product_questions.php'))->up();
         (require database_path('migrations/2026_12_14_040000_add_detailed_questions_and_color_galleries.php'))->up();
+        (require database_path('migrations/2026_12_16_010000_add_graduation_customization.php'))->up();
         (require database_path('migrations/2026_12_14_050000_add_type_to_products.php'))->up();
 
         $admin = $this->createUser('admin', true);
@@ -631,6 +637,9 @@ class WorkspaceSelectionTest extends TestCase
         (require database_path('migrations/2026_12_08_020000_create_product_categories.php'))->up();
         (require database_path('migrations/2026_12_08_030000_add_main_image_to_products.php'))->up();
         (require database_path('migrations/2026_12_14_010000_create_product_colors.php'))->up();
+        (require database_path('migrations/2026_12_14_030000_create_product_questions.php'))->up();
+        (require database_path('migrations/2026_12_14_040000_add_detailed_questions_and_color_galleries.php'))->up();
+        (require database_path('migrations/2026_12_16_010000_add_graduation_customization.php'))->up();
         (require database_path('migrations/2026_12_14_050000_add_type_to_products.php'))->up();
 
         Storage::fake('local');
@@ -639,20 +648,189 @@ class WorkspaceSelectionTest extends TestCase
         $second = DB::table('products')->insertGetId(['name' => 'دبوس', 'product_type' => 'accessory', 'order_display' => 1, 'main_image_path' => $path]);
         $clothes = DB::table('products')->insertGetId(['name' => 'روب', 'product_type' => 'graduation_wear', 'main_image_path' => $path]);
         $inactive = DB::table('products')->insertGetId(['name' => 'غطاء', 'product_type' => 'accessory', 'is_active' => false, 'main_image_path' => $path]);
-        DB::table('product_colors')->insert(['product_id' => $second, 'name' => 'ذهبي', 'hex' => '#c0a449']);
+        $alternatePath = UploadedFile::fake()->image('alternate.jpg')->store('test', 'local');
+        $color = DB::table('product_colors')->insertGetId([
+            'product_id' => $second, 'name' => 'ذهبي', 'hex' => '#c0a449', 'image_path' => $path,
+        ]);
+        $withoutImages = DB::table('product_colors')->insertGetId(['product_id' => $second, 'name' => 'أزرق', 'hex' => '#0000ff']);
+        $alternate = DB::table('product_color_images')->insertGetId(['product_color_id' => $color, 'path' => $alternatePath]);
+        $primary = DB::table('product_color_images')->insertGetId(['product_color_id' => $color, 'path' => $path]);
+        $gallery = DB::table('product_media')->insertGetId(['product_id' => $second, 'path' => $alternatePath, 'mime_type' => 'image/jpeg']);
+        $video = DB::table('product_media')->insertGetId(['product_id' => $second, 'path' => 'test/video.mp4', 'mime_type' => 'video/mp4']);
+        $general = DB::table('product_questions')->insertGetId([
+            'product_id' => $second, 'prompt' => 'ما اسم الجامعة؟', 'position' => 1,
+        ]);
+        $optional = DB::table('product_detailed_questions')->insertGetId([
+            'product_id' => $second, 'prompt' => 'أرفق الشعار', 'answer_type' => 'image',
+            'is_required' => false, 'position' => 2,
+        ]);
+        $detailed = DB::table('product_detailed_questions')->insertGetId([
+            'product_id' => $second, 'prompt' => 'أضف النص والشعار', 'answer_type' => 'both', 'is_required' => true,
+            'position' => 1, 'illustration_path' => $path,
+        ]);
 
         $url = '/api/v1/sashes/accessories';
+        $illustration = "$url/$second/detailed-questions/$detailed/illustration";
         $this->getJson($url)->assertOk()->assertJsonCount(2, 'data')
             ->assertJsonPath('data.0.id', $second)
             ->assertJsonPath('data.0.image_url', "$url/$second/image")
             ->assertJsonPath('data.0.colors.0.name', 'ذهبي')
+            ->assertJsonPath('data.0.colors.0.images.0.id', $primary)
+            ->assertJsonPath('data.0.colors.0.images.0.url', "$url/$second/colors/$color/images/$primary")
+            ->assertJsonPath('data.0.colors.0.images.1.id', $alternate)
+            ->assertJsonPath('data.0.colors.1.images', [])
+            ->assertJsonCount(1, 'data.0.gallery')
+            ->assertJsonPath('data.0.gallery.0.url', "$url/$second/gallery/$gallery")
+            ->assertJsonPath('data.0.questions.0.id', $general)
+            ->assertJsonPath('data.0.questions.0.type', 'text')
+            ->assertJsonPath('data.0.questions.0.required', true)
+            ->assertJsonPath('data.0.detailed_questions.0.id', $detailed)
+            ->assertJsonPath('data.0.detailed_questions.0.type', 'both')
+            ->assertJsonPath('data.0.detailed_questions.0.required', true)
+            ->assertJsonPath('data.0.detailed_questions.0.illustration_url', $illustration)
+            ->assertJsonPath('data.0.detailed_questions.1.id', $optional)
+            ->assertJsonPath('data.0.detailed_questions.1.type', 'image')
+            ->assertJsonPath('data.0.detailed_questions.1.required', false)
+            ->assertJsonPath('data.0.detailed_questions.1.illustration_url', null)
+            ->assertJsonPath('data.1.questions', [])
+            ->assertJsonPath('data.1.detailed_questions', [])
             ->assertJsonPath('data.0.price', null)
             ->assertJsonPath('data.1.id', $first)
             ->assertJsonPath('data.1.price', '2.00')
             ->assertJsonPath('data.1.image_url', null)
-            ->assertJsonMissingPath('data.0.main_image_path');
+            ->assertJsonMissingPath('data.0.main_image_path')
+            ->assertJsonMissingPath('data.0.colors.0.image_path')
+            ->assertJsonMissingPath('data.0.colors.0.images.0.path')
+            ->assertJsonMissingPath('data.0.detailed_questions.0.illustration_path');
         $this->get("$url/$second/image")->assertOk()->assertHeader('Content-Type', 'image/png');
         $this->get("$url/$clothes/image")->assertNotFound();
+        $this->get("$url/$inactive/image")->assertNotFound();
+        $this->get("$url/$second/colors/$color/images/$primary")->assertOk()->assertHeader('Content-Type', 'image/png');
+        $this->get("$url/$second/colors/$withoutImages/images/$primary")->assertNotFound();
+        $this->get("$url/$first/colors/$color/images/$primary")->assertNotFound();
+        $this->get("$url/$second/gallery/$gallery")->assertOk()->assertHeader('Content-Type', 'image/jpeg');
+        $this->get("$url/$first/gallery/$gallery")->assertNotFound();
+        $this->get("$url/$second/gallery/$video")->assertNotFound();
+        $this->get($illustration)->assertOk()->assertHeader('Content-Type', 'image/png');
+        $this->get("$url/$first/detailed-questions/$detailed/illustration")->assertNotFound();
+        DB::table('products')->where('id', $second)->update(['is_active' => false]);
+        $this->get("$url/$second/colors/$color/images/$primary")->assertNotFound();
+        $this->get($illustration)->assertNotFound();
+    }
+
+    private function setupGraduationCatalog(): void
+    {
+        Schema::create('customers', function (Blueprint $table) {
+            $table->id();
+            $table->string('name');
+            $table->string('phone');
+            $table->string('password');
+            $table->timestamps();
+        });
+        foreach (['2026_12_07_*', '2026_12_08_*', '2026_12_14_*', '2026_12_16_010000_add_graduation_customization.php'] as $pattern) {
+            foreach (glob(database_path("migrations/$pattern")) as $file) {
+                (require $file)->up();
+            }
+        }
+        Storage::fake('local');
+    }
+
+    public function test_graduation_seed_and_product_configuration_are_stable_and_scoped(): void
+    {
+        $this->setupGraduationCatalog();
+        $id = DB::table('products')->insertGetId(['name' => 'Custom', 'price' => 50, 'product_type' => 'graduation_wear', 'order_display' => 1]);
+        $this->seed(\Database\Seeders\InventorySashesSeeder::class);
+        $url = '/api/v1/sashes/graduation-wear';
+        $response = $this->getJson($url.'?customization=1')->assertOk()
+            ->assertJsonCount(5, 'data')
+            ->assertJsonPath('data.0.name', 'الوشاح')->assertJsonPath('data.0.price', '7.00')
+            ->assertJsonPath('data.0.option_groups.1.values.1.price_delta', '4.00')
+            ->assertJsonPath('data.1.detailed_questions.0.answer_type', 'number')
+            ->assertJsonPath('data.2.extra_placement_price', '2.00')
+            ->assertJsonPath('data.3.price', '10.00')
+            ->assertJsonPath('data.4.id', $id)->assertJsonPath('data.4.price', '50.00');
+        [$sash, $robe, $cap] = $response->json('data');
+        $this->assertSame([true, true, true, false], array_column($cap['detailed_questions'], 'is_placement'));
+        $this->assertSame([$cap['option_groups'][1]['values'][1]['id']], array_unique(array_column($cap['detailed_questions'], 'show_when_value_id')));
+        $this->get($sash['image_url'])->assertOk();
+        DB::table('product_colors')->where('id', $sash['colors'][1]['id'])->update(['hex' => '#1098ab']);
+        $this->get($sash['colors'][1]['image_url'])->assertOk()->assertSee('#1098ab');
+        $this->get($sash['colors'][1]['image_url'].'?trim=abcdef')->assertOk()->assertSee('#abcdef');
+        $this->get("$url/{$robe['id']}/colors/{$sash['colors'][0]['id']}/image")->assertNotFound();
+        $this->get($cap['option_groups'][0]['values'][1]['image_url'])->assertOk();
+        DB::table('products')->where('id', $cap['id'])->update(['price' => 8, 'is_active' => false]);
+        $this->get($cap['option_groups'][0]['values'][1]['image_url'])->assertNotFound();
+        $this->seed(\Database\Seeders\InventorySashesSeeder::class);
+        $this->assertDatabaseHas('products', ['id' => $cap['id'], 'price' => 8, 'is_active' => false]);
+        $this->assertDatabaseCount('product_option_groups', 5);
+        $this->assertDatabaseCount('products', 7);
+    }
+
+    public function test_admin_edits_option_prices_images_and_conditional_prompts_in_one_form(): void
+    {
+        $this->setupGraduationCatalog();
+        $this->actingAs($this->createUser('admin', true));
+        $url = '/inventory-sashes/products';
+        $group = ['name' => 'التطريز', 'display' => 'choice', 'is_required' => 1, 'values' => [
+            ['name' => 'سادة', 'is_default' => 1],
+            ['name' => 'مطرز', 'price_delta' => 4, 'image' => UploadedFile::fake()->image('option.png')],
+        ]];
+        $question = ['prompt' => 'الجنب', 'answer_type' => 'text', 'show_when' => 'new-0-1', 'is_placement' => 1, 'is_required' => 0];
+        $data = ['name' => 'طاقية', 'product_type' => 'graduation_wear', 'wear_kind' => 'cap', 'extra_placement_price' => 2];
+        $invalid = $group;
+        $invalid['values'][1]['is_default'] = 1;
+        $this->post($url, $data + ['option_groups' => [$invalid]])->assertSessionHasErrors('option_groups.0.values.1');
+        $this->assertDatabaseEmpty('products');
+        $this->post($url, $data + ['option_groups' => [$group], 'detailed_questions' => [$question]])->assertSessionHasNoErrors();
+        $cap = \App\Models\InventorySashes\Product::firstOrFail();
+        $value = $cap->optionGroups->first()->values->last();
+        $this->assertSame($value->id, $cap->detailedQuestions->first()->show_when_value_id);
+        $this->get("$url/$cap->id/edit")->assertOk()->assertSee('option_groups[0][values][1][price_delta]');
+        $this->get("$url/$cap->id")->assertOk()->assertSee('مطرز');
+        $this->get("$url/$cap->id/options/$value->id/image")->assertOk();
+        $this->post($url, $data + ['detailed_questions' => [['show_when' => "id-$value->id"] + $question]])->assertSessionHasErrors('detailed_questions.0.show_when');
+        $group['id'] = $cap->optionGroups->first()->id;
+        $group['values'][1] = ['id' => $value->id, 'name' => 'مطرز', 'price_delta' => '3.50'];
+        $this->post($url, $data + ['option_groups' => [$group]])->assertSessionHasErrors('option_groups');
+        $this->put("$url/$cap->id", $data + ['option_groups' => [$group]])->assertSessionHasNoErrors();
+        $this->assertSame('3.50', $value->refresh()->price_delta);
+        $this->put("$url/$cap->id", $data + ['option_groups_present' => 1, 'detailed_questions_present' => 1])->assertSessionHasNoErrors();
+        Storage::disk('local')->assertMissing($value->image_path);
+        $this->assertDatabaseEmpty('product_option_values');
+    }
+
+    public function test_public_graduation_wear_uses_the_product_main_image_and_display_order(): void
+    {
+        (require database_path('migrations/2026_12_07_020000_create_sash_catalog.php'))->up();
+        (require database_path('migrations/2026_12_07_030000_add_price_to_products.php'))->up();
+        (require database_path('migrations/2026_12_08_010000_add_display_settings_to_products.php'))->up();
+        (require database_path('migrations/2026_12_08_030000_add_main_image_to_products.php'))->up();
+        (require database_path('migrations/2026_12_14_010000_create_product_colors.php'))->up();
+        (require database_path('migrations/2026_12_14_050000_add_type_to_products.php'))->up();
+
+        Storage::fake('local');
+        $mainImage = UploadedFile::fake()->image('main.png')->store('test', 'local');
+        $colorImage = UploadedFile::fake()->image('color.jpg')->store('test', 'local');
+        $sash = DB::table('products')->insertGetId([
+            'name' => 'وشاح', 'description' => 'وشاح مطرز', 'price' => 9.75, 'order_display' => 3,
+            'product_type' => 'graduation_wear', 'main_image_path' => $mainImage,
+        ]);
+        $cap = DB::table('products')->insertGetId(['name' => 'قبعة', 'order_display' => 1, 'product_type' => 'graduation_wear']);
+        DB::table('product_colors')->insert(['product_id' => $cap, 'name' => 'أحمر', 'hex' => '#ff0000', 'image_path' => $colorImage]);
+        DB::table('product_colors')->insert(['product_id' => $sash, 'name' => 'أحمر', 'hex' => '#ff0000', 'image_path' => $colorImage]);
+        $accessory = DB::table('products')->insertGetId(['name' => 'دبوس', 'product_type' => 'accessory', 'main_image_path' => $mainImage]);
+        $inactive = DB::table('products')->insertGetId([
+            'name' => 'روب', 'product_type' => 'graduation_wear', 'is_active' => false, 'main_image_path' => $mainImage,
+        ]);
+
+        $url = '/api/v1/sashes/graduation-wear';
+        $this->getJson($url)->assertOk()->assertExactJson(['data' => [
+            ['id' => $cap, 'name' => 'قبعة', 'description' => null, 'price' => null, 'image_url' => null],
+            ['id' => $sash, 'name' => 'وشاح', 'description' => 'وشاح مطرز', 'price' => '9.75', 'image_url' => "$url/$sash/image"],
+        ]]);
+        $this->get("$url/$sash/image")->assertOk()->assertHeader('Content-Type', 'image/png');
+        $this->get("$url/$cap/image")->assertNotFound();
+        $this->get("$url/$accessory/image")->assertNotFound();
         $this->get("$url/$inactive/image")->assertNotFound();
     }
 
@@ -714,6 +892,7 @@ class WorkspaceSelectionTest extends TestCase
         (require database_path('migrations/2026_12_14_010000_create_product_colors.php'))->up();
         (require database_path('migrations/2026_12_14_030000_create_product_questions.php'))->up();
         (require database_path('migrations/2026_12_14_040000_add_detailed_questions_and_color_galleries.php'))->up();
+        (require database_path('migrations/2026_12_16_010000_add_graduation_customization.php'))->up();
         (require database_path('migrations/2026_12_14_050000_add_type_to_products.php'))->up();
         $this->assertDatabaseHas('products', ['id' => $legacy, 'category_id' => 1]);
         $this->assertDatabaseHas('products', ['id' => $legacy, 'product_type' => null]);

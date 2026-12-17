@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\AddressController;
+use App\Http\Controllers\Api\WorkshopCheckoutController;
 use App\Http\Controllers\Api\BookDecorationController;
 use App\Http\Controllers\Api\BookDesginCategoryController;
 use App\Http\Controllers\Api\BookDesginSubCategoryController;
@@ -19,12 +20,14 @@ use App\Http\Controllers\Api\PageOptionController;
 use App\Http\Controllers\Api\PhoneNumbersConroller;
 use App\Http\Controllers\Api\PlanController;
 use App\Http\Controllers\Api\SashAccessoriesController;
+use App\Http\Controllers\Api\SashGraduationWearController;
 use App\Http\Controllers\Api\SashProductQuestionsController;
 use App\Http\Controllers\Api\SpecializedDepartmentController;
 use App\Http\Controllers\Api\StatisticController;
 use App\Http\Controllers\Api\SvgController;
 use App\Http\Controllers\Api\UniversityController;
 use App\Http\Controllers\Api\UserImageController;
+use App\Http\Controllers\Api\ValidateGraduationCheckoutController;
 use App\Http\Controllers\Api\VideoController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
@@ -39,6 +42,24 @@ Route::prefix('v1')->name('api.')->group(function () {
     Route::get('sashes/accessories', [SashAccessoriesController::class, 'index'])->name('sashes.accessories.index');
     Route::get('sashes/accessories/{product}/image', [SashAccessoriesController::class, 'image'])
         ->whereNumber('product')->name('sashes.accessories.image');
+    Route::get('sashes/accessories/{product}/colors/{color}/images/{image}', [SashAccessoriesController::class, 'colorImage'])
+        ->whereNumber(['product', 'color', 'image'])->name('sashes.accessories.color-image');
+    Route::get('sashes/accessories/{product}/gallery/{image}', [SashAccessoriesController::class, 'galleryImage'])
+        ->whereNumber(['product', 'image'])->name('sashes.accessories.gallery-image');
+    Route::get('sashes/accessories/{product}/detailed-questions/{question}/illustration', [SashAccessoriesController::class, 'questionIllustration'])
+        ->whereNumber(['product', 'question'])->name('sashes.accessories.question-illustration');
+
+    Route::get('sashes/graduation-wear', [SashGraduationWearController::class, 'index'])->name('sashes.graduation-wear.index');
+    Route::get('sashes/graduation-wear/discount', [WorkshopCheckoutController::class, 'discount'])
+        ->middleware('throttle:30,1')->name('sashes.graduation-wear.discount');
+    Route::post('sashes/graduation-wear/orders', [WorkshopCheckoutController::class, 'store'])
+        ->middleware('throttle:10,1')->name('sashes.graduation-wear.orders');
+    Route::post('sashes/graduation-wear/validate-checkout', ValidateGraduationCheckoutController::class)
+        ->middleware('throttle:30,1')->name('sashes.graduation-wear.validate-checkout');
+    Route::get('sashes/graduation-wear/{product}/image', [SashGraduationWearController::class, 'image'])
+        ->whereNumber('product')->name('sashes.graduation-wear.image');
+    Route::get('sashes/graduation-wear/{product}/{type}/{id}/image', [SashGraduationWearController::class, 'preview'])
+        ->whereNumber(['product', 'id'])->whereIn('type', ['colors', 'options', 'questions'])->name('sashes.graduation-wear.preview');
 
     Route::get('sashes/products/{product}/questions', SashProductQuestionsController::class)
         ->whereNumber('product')->name('sashes.products.questions');

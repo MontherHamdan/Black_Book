@@ -46,6 +46,9 @@
                             } elseif ($user->isPrinter()) {
                                 $roleLabel = 'Printer';
                                 $roleClass = 'bg-dark';
+                            } elseif ($user->role === \App\Models\User::ROLE_WORKSHOP) {
+                                $roleLabel = 'المشغل';
+                                $roleClass = 'bg-primary';
                             } else {
                                 $roleLabel = 'User';
                                 $roleClass = 'bg-secondary';

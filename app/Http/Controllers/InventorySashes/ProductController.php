@@ -50,7 +50,7 @@ class ProductController extends Controller
 
     private function pageData(Product $product): array
     {
-        $product->load(['colors.images', 'questions', 'detailedQuestions']);
+        $product->load(['colors.images', 'questions', 'detailedQuestions', 'optionGroups.values']);
         $recipe = ProductRecipe::read($product);
         $stages = ProductionStage::where('is_active', true)->orWhereIn('id', array_column($recipe, 'stage_id'))
             ->orderBy('name_ar')->get();
@@ -71,12 +71,18 @@ class ProductController extends Controller
             if (DB::table('sash_bundle_products')->where('product_id', $product->id)->exists()) {
                 throw ValidationException::withMessages(['product' => __('inventory_sashes.product_in_bundle')]);
             }
+            if (\Illuminate\Support\Facades\Schema::hasTable('workshop_batches')
+                && (DB::table('workshop_batches')->where('product_id', $product->id)->exists()
+                    || DB::table('workshop_lines')->where('product_id', $product->id)->exists())) {
+                throw ValidationException::withMessages(['product' => 'هذا المنتج مرتبط بالمشغل. يمكنك إيقاف عرضه بدل حذفه.']);
+            }
             $paths = DB::table('product_media')->where('product_id', $product->id)->pluck('path')->all();
             $product->load('colors.images');
             foreach ($product->colors as $color) {
                 array_push($paths, ...$color->images->pluck('path')->all());
             }
             array_push($paths, ...$product->detailedQuestions()->whereNotNull('illustration_path')->pluck('illustration_path')->all());
+            array_push($paths, ...$product->optionValues()->whereNotNull('image_path')->pluck('image_path')->all());
             if ($product->main_image_path) {
                 $paths[] = $product->main_image_path;
             }
@@ -105,7 +111,29 @@ class ProductController extends Controller
             $request->merge(['detailed_questions' => []]);
         }
 
+        if ($request->boolean('option_groups_present') && $request->missing('option_groups')) {
+            $request->merge(['option_groups' => []]);
+        }
+        $wear = $request->input('product_type', $product->product_type) === 'graduation_wear';
         $data = $request->validate([
+            'wear_kind' => ['nullable', Rule::in(Product::WEAR_KINDS), Rule::prohibitedIf(!$wear)],
+            'extra_placement_price' => ['nullable', 'numeric', 'decimal:0,2', 'min:0', 'max:99999999.99', Rule::prohibitedIf(!$wear)],
+            'option_groups' => ['sometimes', 'array', Rule::prohibitedIf(!$wear)],
+            'option_groups.*' => 'array:id,name,display,is_required,values',
+            'option_groups.*.id' => 'sometimes|integer|min:1|distinct',
+            'option_groups.*.name' => 'required|string|max:120|distinct:ignore_case',
+            'option_groups.*.display' => 'required|in:choice,swatch',
+            'option_groups.*.is_required' => 'required|boolean',
+            'option_groups.*.values' => 'required|array|min:1',
+            'option_groups.*.values.*' => 'array:id,name,note,hex,price_delta,is_default,image,remove_image',
+            'option_groups.*.values.*.id' => 'sometimes|integer|min:1|distinct',
+            'option_groups.*.values.*.name' => 'required|string|max:100',
+            'option_groups.*.values.*.note' => 'nullable|string|max:255',
+            'option_groups.*.values.*.hex' => ['nullable', 'string', 'regex:/^#[a-fA-F0-9]{6}$/D'],
+            'option_groups.*.values.*.price_delta' => 'nullable|numeric|decimal:0,2|min:0|max:99999999.99',
+            'option_groups.*.values.*.is_default' => 'sometimes|boolean',
+            'option_groups.*.values.*.image' => 'nullable|'.self::IMAGE_RULE,
+            'option_groups.*.values.*.remove_image' => 'sometimes|boolean',
             'name' => 'required|string|max:150',
             'description' => 'nullable|string|max:10000',
             'main_image' => 'nullable|'.self::IMAGE_RULE,
@@ -126,10 +154,13 @@ class ProductController extends Controller
             'questions.*.id' => 'sometimes|integer|min:1|distinct',
             'questions.*.prompt' => 'required|string|max:'.ProductQuestion::MAX_LENGTH,
             'detailed_questions' => 'sometimes|array',
-            'detailed_questions.*' => 'array:id,prompt,answer_type,is_required,illustration,remove_illustration',
+            'detailed_questions.*' => 'array:id,prompt,answer_type,is_required,illustration,remove_illustration,show_when,suggestions,is_placement',
             'detailed_questions.*.id' => 'sometimes|integer|min:1|distinct',
             'detailed_questions.*.prompt' => 'required|string|max:'.ProductQuestion::MAX_LENGTH,
-            'detailed_questions.*.answer_type' => ['required', Rule::in(ProductDetailedQuestion::ANSWER_TYPES)],
+            'detailed_questions.*.answer_type' => ['required', Rule::in($wear ? ProductDetailedQuestion::ANSWER_TYPES : ['text', 'image', 'both'])],
+            'detailed_questions.*.show_when' => ['nullable', 'string', 'regex:/^(id-[0-9]+|new-[0-9]+-[0-9]+)$/D', Rule::prohibitedIf(!$wear)],
+            'detailed_questions.*.suggestions' => ['nullable', 'string', 'max:2000', Rule::prohibitedIf(!$wear)],
+            'detailed_questions.*.is_placement' => ['sometimes', 'boolean', Rule::prohibitedIf(!$wear)],
             'detailed_questions.*.is_required' => 'required|boolean',
             'detailed_questions.*.illustration' => 'nullable|'.self::IMAGE_RULE,
             'detailed_questions.*.remove_illustration' => 'sometimes|boolean',
@@ -147,6 +178,12 @@ class ProductController extends Controller
         ], [
             'colors.*.name.distinct' => __('inventory_sashes.color_duplicate'),
         ], [
+            'option_groups.*.name' => __('inventory_sashes.group_name'),
+            'option_groups.*.values' => __('inventory_sashes.option_values'),
+            'option_groups.*.values.*.name' => __('inventory_sashes.option_name'),
+            'option_groups.*.values.*.price_delta' => __('inventory_sashes.price_delta'),
+            'option_groups.*.values.*.image' => __('inventory_sashes.option_image'),
+            'extra_placement_price' => __('inventory_sashes.extra_placement_price'),
             'colors.*.name' => __('inventory_sashes.color_name'),
             'colors.*.hex' => __('inventory_sashes.color_swatch'),
             'colors.*.image' => __('inventory_sashes.color_image'),
@@ -182,7 +219,7 @@ class ProductController extends Controller
             $product->order_display = $last;
         }
 
-        $product->fill(Arr::only($data, ['name', 'description', 'category_id', 'product_type', 'price', 'is_active']))->save();
+        $product->fill(Arr::only($data, ['name', 'description', 'category_id', 'product_type', 'price', 'is_active', 'wear_kind', 'extra_placement_price']))->save();
         if ($items !== null && $position !== $product->order_display) {
             $product->moveToPosition($items, $position);
         }
@@ -226,8 +263,11 @@ class ProductController extends Controller
                 if (isset($data['questions'])) {
                     $this->saveQuestions($product, $data['questions']);
                 }
+                $refs = isset($data['option_groups'])
+                    ? ProductOptions::saveGroups($product, $data['option_groups'], $uploaded, $removed)
+                    : null;
                 if (isset($data['detailed_questions'])) {
-                    ProductOptions::saveDetailedQuestions($product, $data['detailed_questions'], $uploaded, $removed);
+                    ProductOptions::saveDetailedQuestions($product, $data['detailed_questions'], $uploaded, $removed, $refs);
                 }
                 $this->storeFiles($product, $data['files'] ?? [], $uploaded);
 
@@ -349,6 +389,11 @@ class ProductController extends Controller
         $path = $image === null ? $color->image_path : $color->images()->whereKey($image)->value('path');
 
         return $this->imageResponse($path);
+    }
+
+    public function optionImage(Product $product, int $value)
+    {
+        return $this->imageResponse($product->optionValues()->whereKey($value)->value('image_path'));
     }
 
     public function questionIllustration(Product $product, int $question)

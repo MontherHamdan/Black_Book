@@ -29,7 +29,7 @@ class StockController extends Controller
     {
         StockItem::create($this->details($request, new StockItem()));
 
-        return redirect()->route('inventory-sashes.stock.index')->with('success', 'تمت إضافة المادة');
+        return redirect()->route('inventory-sashes.stock.index')->with('success', __('inventory_sashes.stock_added'));
     }
 
     public function update(Request $request, StockItem $item)
@@ -38,11 +38,11 @@ class StockController extends Controller
             $item = StockItem::lockForUpdate()->findOrFail($item->id);
             $item->fill($this->details($request, $item));
             if ($item->isDirty(['unit', 'is_measured']) && $this->inUse($item)) {
-                return back()->withInput()->withErrors(['unit' => 'أزل ارتباط المادة بمراحل المنتجات قبل تغيير وحدتها أو طريقة حسابها.']);
+                return back()->withInput()->withErrors(['unit' => __('inventory_sashes.stock_unit_in_use')]);
             }
             $item->save();
 
-            return redirect()->route('inventory-sashes.stock.index')->with('success', 'تم تحديث المادة');
+            return redirect()->route('inventory-sashes.stock.index')->with('success', __('inventory_sashes.stock_updated'));
         });
     }
 
@@ -61,7 +61,23 @@ class StockController extends Controller
 
     private function inUse(StockItem $item): bool
     {
-        return DB::table('product_stage_materials')->where('stock_item_id', $item->id)->exists();
+        if (DB::table('product_stage_materials')->where('stock_item_id', $item->id)->exists()) {
+            return true;
+        }
+
+        // An open batch keeps its original materials even if the product recipe changes.
+        return \Illuminate\Support\Facades\Schema::hasTable('workshop_batches')
+            && DB::table('workshop_batches')->whereExists(function ($query) {
+                $query->selectRaw('1')->from('workshop_units')->whereColumn('batch_id', 'workshop_batches.id')
+                    ->where(fn ($q) => $q->whereNotNull('stage_id')->orWhereNull('line_id'));
+            })->select('recipe')->cursor()->contains(function ($batch) use ($item) {
+                foreach (json_decode($batch->recipe, true) as $step) {
+                    if (in_array($item->id, array_column($step['materials'], 'stock_item_id'))) {
+                        return true;
+                    }
+                }
+                return false;
+            });
     }
 
     public function destroy(StockItem $item)
@@ -69,11 +85,11 @@ class StockController extends Controller
         return DB::transaction(function () use ($item) {
             $item = StockItem::lockForUpdate()->findOrFail($item->id);
             if ($this->inUse($item)) {
-                return back()->withErrors(['material' => 'أزل المادة من مراحل المنتجات المرتبطة بها قبل حذفها.']);
+                return back()->withErrors(['material' => __('inventory_sashes.stock_in_use')]);
             }
             $item->delete();
 
-            return redirect()->route('inventory-sashes.stock.index')->with('success', 'تم حذف المادة');
+            return redirect()->route('inventory-sashes.stock.index')->with('success', __('inventory_sashes.stock_deleted'));
         });
     }
 }

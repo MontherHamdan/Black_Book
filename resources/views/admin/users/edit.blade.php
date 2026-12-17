@@ -137,6 +137,7 @@
                                 class="form-control"
                                 required>
                                 <option value="">Select role</option>
+                                <option value="{{ \App\Models\User::ROLE_WORKSHOP }}" @selected($selectedRole === \App\Models\User::ROLE_WORKSHOP)>المشغل</option>
                                 <option value="{{ \App\Models\User::ROLE_ADMIN }}"
                                     {{ $selectedRole === \App\Models\User::ROLE_ADMIN ? 'selected' : '' }}>
                                     Admin

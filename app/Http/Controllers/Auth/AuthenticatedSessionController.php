@@ -30,6 +30,13 @@ class AuthenticatedSessionController extends Controller
         $request->session()->regenerate();
 
         // Redirect based on the user's role
+        if ($request->user()->role === \App\Models\User::ROLE_WORKSHOP) {
+            if (! \Illuminate\Support\Facades\DB::table('workshop_staff')->where('user_id', $request->user()->id)->where('active', true)->exists()) {
+                $this->destroy($request);
+                return redirect()->route('auth.login')->withErrors(['email' => 'حساب المشغل غير مفعّل. تواصل مع الإدارة.']);
+            }
+            return redirect()->route('workshop.index');
+        }
         if ($request->user()?->isAdmin()) {
             $intended = $request->session()->get('url.intended');
             $rootUrls = [rtrim(url('/'), '/'), rtrim(route('admin.dashboard'), '/')];

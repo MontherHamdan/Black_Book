@@ -39,7 +39,12 @@ class DiscountCodeController extends Controller
             ->orderByDesc('id')
             ->get();
 
-        return view('admin.discount-codes.index', compact('discountCodes'));
+        $workshopUsage = auth()->user()?->isAdmin() && \Illuminate\Support\Facades\Schema::hasColumn('workshop_orders', 'discount_code_id')
+            ? \Illuminate\Support\Facades\DB::table('workshop_orders')->whereNotNull('discount_code_id')
+                ->groupBy('discount_code_id')->selectRaw('discount_code_id, COUNT(*) AS usage_count')->pluck('usage_count', 'discount_code_id')
+            : null;
+
+        return view('admin.discount-codes.index', compact('discountCodes', 'workshopUsage'));
     }
 
     public function create()
@@ -207,7 +212,7 @@ class DiscountCodeController extends Controller
         \Illuminate\Support\Facades\DB::transaction(function () use ($discountCode, $data) {
             $locked = DiscountCode::lockForUpdate()->findOrFail($discountCode->id);
             $this->validateAvailabilityDates($data, $locked);
-            if ($locked->orders()->withTrashed()->exists() && ($locked->is_group || $data['is_group'])) {
+            if (($locked->orders()->withTrashed()->exists() || $this->usedByWorkshop($locked)) && ($locked->is_group || $data['is_group'])) {
                 $switchesType = (bool) $data['is_group'] !== $locked->is_group;
                 // Once plans have ranges, a group code's plan is only shown to customers, so it may change.
                 // Before that, the code's plan still sets its flat discount.
@@ -235,11 +240,18 @@ class DiscountCodeController extends Controller
         }
     }
 
+    private function usedByWorkshop(DiscountCode $code): bool
+    {
+        return \Illuminate\Support\Facades\Schema::hasColumn('workshop_orders', 'discount_code_id')
+            && \Illuminate\Support\Facades\DB::table('workshop_orders')->where('discount_code_id', $code->id)->exists();
+    }
+
     public function destroy(DiscountCode $discountCode)
     {
         \Illuminate\Support\Facades\DB::transaction(function () use ($discountCode) {
             $locked = DiscountCode::lockForUpdate()->findOrFail($discountCode->id);
             abort_if($locked->is_group && $locked->orders()->withTrashed()->exists(), 422, 'لا يمكن حذف كود جماعي مرتبط بطلبات.');
+            abort_if($this->usedByWorkshop($locked), 422, 'هذا الكود مرتبط بطلبات المشغل. يمكنك تعطيله.');
             $locked->delete();
         });
 

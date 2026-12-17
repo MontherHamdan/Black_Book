@@ -80,11 +80,18 @@
                                         <div>الانتهاء {{ $code->ends_on?->toDateString() ?? '—' }}</div>
                                     </td>
                                     <td class="text-center">
-                                        <a href="{{ route('all-orders.index', ['discount_code_id' => $code->id]) }}">{{ $code->orders_count }} طلب فعّال</a>
+                                        <a href="{{ route('all-orders.index', ['discount_code_id' => $code->id]) }}">{{ $code->orders_count }} طلب فعّال للدفاتر</a>
                                         @if($code->canceled_orders_count)<div>{{ $code->canceled_orders_count }} ملغي</div>@endif
                                         @if($code->is_group)
                                             @if($code->pending_group_orders_count)<div>{{ $code->pending_group_orders_count }} بانتظار تثبيت السعر</div>@endif
-                                            <a class="btn btn-sm btn-outline-primary mt-2" href="{{ route('discount-codes.group', $code) }}">مراجعة الطلبات وتثبيت الأسعار</a>
+                                            <a class="btn btn-sm btn-outline-primary mt-2" href="{{ route('discount-codes.group', $code) }}">مراجعة طلبات الدفاتر وتثبيت الأسعار</a>
+                                        @endif
+                                        @if(isset($workshopUsage))
+                                            <div class="mt-2">
+                                                <a class="btn btn-sm btn-outline-success" href="{{ $code->is_group ? route('workshop.group', $code->id) : route('workshop.orders', ['discount_code_id' => $code->id]) }}">
+                                                    طلبات الملابس ({{ $workshopUsage->get($code->id, 0) }})
+                                                </a>
+                                            </div>
                                         @endif
                                     </td>
 

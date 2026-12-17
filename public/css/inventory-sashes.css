@@ -101,3 +101,63 @@
     padding-inline: .9rem 2.7rem;
     background-position: left .9rem center;
 }
+
+.inventory-sashes {
+    --sash-ink: #202a40;
+    --sash-muted: #525f75;
+    --sash-solid: #4f46d8;
+    --sash-link: #4338c1;
+    --sash-soft: #f3f5fb;
+    --sash-line: #dfe4ef;
+    --sash-field: #a3afc3;
+    --sash-paper: #fff;
+}
+.inventory-sashes[data-bs-theme="dark"] {
+    --sash-ink: #f2f5fc;
+    --sash-muted: #c0cbe0;
+    --sash-link: #c2c6ff;
+    --sash-soft: #303c51;
+    --sash-line: #43516a;
+    --sash-field: #778ba4;
+    --sash-paper: #232d3e;
+}
+.inventory-sashes[data-bs-theme="dark"] body { background: var(--ct-body-bg); }
+.inventory-sashes[data-bs-theme="dark"] .left-side-menu { background-color: var(--sash-paper); }
+.inventory-sashes[data-bs-theme="dark"] .left-side-menu :is(.menu-title,.user-box) { color: var(--sash-muted); }
+.inventory-sashes #toast-container.toast-top-right { top: 78px; }
+.inventory-sashes :is(.sash-home,.workshop,#sidebar-menu) :focus-visible {
+    outline: 3px solid var(--sash-link);
+    outline-offset: 2px;
+}
+.inventory-sashes .left-side-menu .user-box { margin: 0 0 10px; font-size: 16px; }
+.inventory-sashes #sidebar-menu .menu-title {
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0;
+    padding-block: 12px 6px;
+}
+.inventory-sashes #sidebar-menu > ul > li > a {
+    font: 700 16px/1.5 Cairo, sans-serif;
+    padding: 10px 14px;
+    min-height: 46px;
+}
+.inventory-sashes:not([data-leftbar-size="condensed"]) #sidebar-menu > ul > li > a {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+.inventory-sashes #sidebar-menu > ul > li > a > i {
+    font-size: 21px;
+    margin: 0;
+    min-width: 23px;
+}
+.inventory-sashes[data-leftbar-color="light"] #sidebar-menu > ul > li > a { color: var(--sash-muted); }
+.inventory-sashes #sidebar-menu > ul > li > a:is(.active,:hover,:focus-visible) {
+    background-color: var(--sash-soft);
+    color: var(--sash-link);
+    box-shadow: inset -4px 0 var(--sash-link);
+}
+.inventory-sashes[dir="rtl"][data-leftbar-size="condensed"] #sidebar-menu > ul > li:hover > a span { padding-inline-start: 24px; }
+@media (max-width: 600px) {
+    .inventory-sashes .content-page { padding-inline: 0; }
+}

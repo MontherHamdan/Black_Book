@@ -139,7 +139,14 @@
                     </dl>
                 </div>
 
-                <section class="border-top pt-3" aria-labelledby="orderDiscountPriceLabel">
+                @if($workshop ?? false)
+                    <dl id="orderDiscountSummary" class="border-top pt-3 mb-0" hidden>
+                        <dt>قيمة الخصم لكل طلب</dt>
+                        <dd class="fw-bold mb-0" id="orderDiscountValue"></dd>
+                        <dd class="small mb-0" id="orderDiscountUsage"></dd>
+                    </dl>
+                @endif
+                <section id="orderDiscountPrice" class="border-top pt-3" aria-labelledby="orderDiscountPriceLabel">
                     <div class="d-flex align-items-center gap-2 mb-2">
                         <h6 class="mb-0" id="orderDiscountPriceLabel">سعر هذا الطلب</h6>
                         <span id="orderDiscountLocked" class="badge badge-group-ok d-none">
@@ -166,4 +173,4 @@
     </div>
 </div>
 
-<script src="{{ asset('js/order-discount-details.js') }}" defer></script>
+<script src="{{ asset('js/order-discount-details.js') }}?v={{ filemtime(public_path('js/order-discount-details.js')) }}" defer></script>

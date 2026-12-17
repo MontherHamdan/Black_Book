@@ -23,13 +23,6 @@ trait LogesTechsIntegration
         }
         $invoiceNumber ??= 'ORD-'.$order->id;
 
-        $url = 'https://apisv2.logestechs.com/api/ship/request/by-email';
-
-        // 1. Get login data from .env file
-        $email = env('LOGESTECHS_EMAIL');
-        $password = env('LOGESTECHS_PASSWORD');
-        $companyId = env('LOGESTECHS_COMPANY_ID', 186);
-
         // Load relationships to access the logestechs_id of each area
         if ($order->delivery_target === 'university') {
             if ($order->diploma_id) {
@@ -84,7 +77,19 @@ trait LogesTechsIntegration
                 'message' => "الطلب #{$order->id}: بيانات التوصيل (المنطقة/المدينة/المحافظة) غير مرتبطة بنظام شركة التوصيل. يرجى تشغيل أمر المزامنة.",
             ];
         }
-        // 2. Prepare the order data (Payload) as required by the API
+        return $this->sendLogesTechsPackage($invoiceNumber, $quantity, $cod, $description, [
+            'name' => $order->username_ar, 'phone' => $order->delivery_number_one,
+            'second' => $order->delivery_number_two ?? '', 'address' => $order->address ?? 'No details',
+            'region' => $governorate->logestechs_id, 'city' => $city->logestechs_id, 'village' => $area->logestechs_id,
+        ]);
+    }
+
+    protected function sendLogesTechsPackage(string $invoiceNumber, int $quantity, float $cod, string $description, array $destination): array
+    {
+        $url = 'https://apisv2.logestechs.com/api/ship/request/by-email';
+        $email = config('services.logestechs.email');
+        $password = config('services.logestechs.password');
+        $companyId = config('services.logestechs.company_id');
         $payload = [
             'email' => $email,
             'password' => $password,
@@ -98,19 +103,19 @@ trait LogesTechsIntegration
                 'businessSenderName' => 'BlackBook',
                 'senderPhone' => config('services.logestechs.sender_phone'),
                 'senderPhone2' => config('services.logestechs.sender_phone_secondary'),
-                'receiverName' => $order->username_ar,
-                'receiverPhone' => $order->delivery_number_one,
-                'receiverPhone2' => $order->delivery_number_two ?? '',
+                'receiverName' => $destination['name'],
+                'receiverPhone' => $destination['phone'],
+                'receiverPhone2' => $destination['second'],
                 'serviceType' => 'STANDARD',
                 'shipmentType' => 'COD',
                 'quantity' => $quantity, // 🔴 الكمية الديناميكية
                 'description' => $description, // 🔴 الوصف
             ],
             'destinationAddress' => [
-                'addressLine1' => $order->address ?? 'No details',
-                'regionId' => optional($governorate)->logestechs_id,
-                'cityId' => optional($city)->logestechs_id,
-                'villageId' => optional($area)->logestechs_id,
+                'addressLine1' => $destination['address'],
+                'regionId' => $destination['region'],
+                'cityId' => $destination['city'],
+                'villageId' => $destination['village'],
             ],
             'originAddress' => config('services.logestechs.origin_address'),
         ];
@@ -133,7 +138,7 @@ trait LogesTechsIntegration
             $errorData = json_decode($errorBody, true);
 
             // الشحنة موجودة مسبقاً (timeout سبق حفظ الـ ID) — نجلبها
-            if ($response->status() === 403 && str_contains($errorBody, 'موجود مسبقا')) {
+            if ($response->status() === 403 && str_contains(json_encode($errorData ?? $errorBody, JSON_UNESCAPED_UNICODE), 'موجود مسبقا')) {
                 $searchResponse = Http::timeout(15)->withHeaders([
                     'company-id' => $companyId,
                     'Accept' => 'application/json',
@@ -145,7 +150,12 @@ trait LogesTechsIntegration
 
                 if ($searchResponse->successful()) {
                     $packages = $searchResponse->json();
-                    $existingId = $packages['data'][0]['id'] ?? ($packages[0]['id'] ?? null);
+                    $matches = collect($packages['data'] ?? $packages)->filter(fn ($item) => is_array($item));
+                    $existing = $matches->first(fn ($item) => ($item['invoiceNumber'] ?? $item['reference_number'] ?? null) === $invoiceNumber);
+                    if (! $existing && $matches->count() === 1 && ! isset($matches->first()['invoiceNumber']) && ! isset($matches->first()['reference_number'])) {
+                        $existing = $matches->first();
+                    }
+                    $existingId = $existing['id'] ?? null;
 
                     if ($existingId) {
                         return ['success' => true, 'data' => ['id' => $existingId]];
@@ -158,15 +168,7 @@ trait LogesTechsIntegration
                     return ['success' => true, 'data' => ['id' => $existingId]];
                 }
             }
-            Log::error('LogesTechs Integration Failed', [
-                'status' => $response->status(),
-                'body' => $errorBody,
-                'order_id' => $order->id,
-                'area_logestechs_id' => optional($area)->logestechs_id,
-                'city_logestechs_id' => optional($city)->logestechs_id,
-                'gov_logestechs_id' => optional($governorate)->logestechs_id,
-                'receiver_phone' => $order->delivery_number_one,
-            ]);
+            Log::error('LogesTechs Integration Failed', ['status' => $response->status(), 'invoice' => $invoiceNumber]);
 
             return [
                 'success' => false,
@@ -174,11 +176,11 @@ trait LogesTechsIntegration
             ];
 
         } catch (\Exception $e) {
-            Log::error('LogesTechs Connection Error: '.$e->getMessage());
+            Log::error('LogesTechs Connection Error', ['invoice' => $invoiceNumber]);
 
             return [
                 'success' => false,
-                'message' => 'تعذر الاتصال بشركة التوصيل: '.$e->getMessage(),
+                'message' => 'تعذر الاتصال بشركة التوصيل.',
             ];
         }
     }
@@ -188,7 +190,7 @@ trait LogesTechsIntegration
      */
     public function printLogesTechsAWB(array $logestechsIds)
     {
-        $companyId = env('LOGESTECHS_COMPANY_ID', 186);
+        $companyId = config('services.logestechs.company_id');
         $url = "https://apisv2.logestechs.com/api/guests/{$companyId}/packages/pdf";
 
         try {
@@ -219,10 +221,11 @@ trait LogesTechsIntegration
      */
     public function cancelLogesTechsShipment($logestechsOrderId)
     {
-        $companyId = env('LOGESTECHS_COMPANY_ID', 186);
-        $email = env('LOGESTECHS_EMAIL');
-        $password = env('LOGESTECHS_PASSWORD');
+        $companyId = config('services.logestechs.company_id');
+        $email = config('services.logestechs.email');
+        $password = config('services.logestechs.password');
 
+        $logestechsOrderId = rawurlencode((string) $logestechsOrderId);
         $url = "https://apisv2.logestechs.com/api/guests/{$companyId}/packages/{$logestechsOrderId}/cancel";
 
         try {
@@ -239,7 +242,7 @@ trait LogesTechsIntegration
                 return ['success' => true];
             }
 
-            Log::error('LogesTechs Cancel Shipment Failed: '.$response->body());
+            Log::error('LogesTechs Cancel Shipment Failed', ['status' => $response->status()]);
 
             return ['success' => false, 'message' => 'فشل إلغاء الشحنة من نظام شركة التوصيل.'];
 

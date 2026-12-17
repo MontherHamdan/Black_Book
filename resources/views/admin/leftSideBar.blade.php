@@ -54,6 +54,15 @@
             <ul id="side-menu">
                 <li class="menu-title">Navigation</li>
 
+                @if($currentUser->isAdmin() || (\Illuminate\Support\Facades\Schema::hasTable('workshop_staff') && \Illuminate\Support\Facades\DB::table('workshop_staff')->where('user_id',$currentUser->id)->where('active',true)->exists()))
+                    <li>
+                        <a href="{{ route('workshop.index') }}">
+                            <i class="mdi mdi-factory"></i>
+                            <span> إدارة المشغل </span>
+                        </a>
+                    </li>
+                @endif
+
                 {{-- Dashboard: الكل يشوفه --}}
                 <li>
                     <a href="{{ route('admin.dashboard') }}">

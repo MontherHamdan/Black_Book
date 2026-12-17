@@ -2,7 +2,7 @@
     const modal = document.getElementById('orderDiscountModal');
     const field = id => document.getElementById(id);
 
-    function renderBadge(discount) {
+    function renderBadge(discount, showCode = false) {
         if (!discount) {
             const empty = document.createElement('span');
             empty.className = 'no-discount';
@@ -15,7 +15,7 @@
             ? (discount.incomplete ? 'badge-group-warn' : 'badge-group-ok')
             : 'badge-individual';
         const type = discount.is_group ? 'مجموعة' : 'فردي';
-        const label = discount.is_group ? (discount.name || discount.code) : discount.code;
+        const label = discount.is_group && !showCode ? (discount.name || discount.code) : discount.code;
 
         button.type = 'button';
         button.className = `badge-discount order-discount-trigger ${variant}`;
@@ -89,6 +89,17 @@
             showGroupDetails(discount);
         }
 
+        const summary = field('orderDiscountSummary');
+        if (summary) {
+            const info = discount.summary;
+            summary.hidden = !info;
+            field('orderDiscountPrice').hidden = Boolean(info);
+            if (info) {
+                field('orderDiscountValue').textContent = info.percent ? `${info.value}%` : money(info.value);
+                field('orderDiscountUsage').textContent = discount.is_group ? '' : `استُخدم في ${info.count} طلب ملابس`;
+                return;
+            }
+        }
         field('orderDiscountLocked').classList.toggle('d-none', !discount.locked);
         field('orderDiscountOriginalPrice').textContent = money(discount.original_price);
         field('orderDiscountAmount').textContent = money(discount.discount_amount);
@@ -96,7 +107,7 @@
     });
 
     document.querySelectorAll('[data-order-discount-cell]').forEach(cell => {
-        cell.replaceWith(renderBadge(JSON.parse(cell.dataset.orderDiscountCell)));
+        cell.replaceWith(renderBadge(JSON.parse(cell.dataset.orderDiscountCell), cell.hasAttribute('data-show-code')));
     });
 
     window.orderDiscountDetails = { renderBadge };

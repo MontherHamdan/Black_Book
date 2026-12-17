@@ -6,9 +6,9 @@ use Illuminate\Database\Eloquent\Model;
 
 class ProductDetailedQuestion extends Model
 {
-    public const ANSWER_TYPES = ['text', 'image', 'both'];
+    public const ANSWER_TYPES = ['text', 'image', 'both', 'number'];
 
     public $timestamps = false;
 
-    protected $casts = ['is_required' => 'boolean'];
+    protected $casts = ['is_required' => 'boolean', 'is_placement' => 'boolean'];
 }

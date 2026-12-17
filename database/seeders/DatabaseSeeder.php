@@ -21,6 +21,7 @@ class DatabaseSeeder extends Seeder
                 AdminUserSeeder::class,
                 SvgSeeder::class,
                 UniversityMajorSeeder::class,
+                DeliveryLocationSeeder::class,
                 PageOptionSeeder::class,
             ]
         );

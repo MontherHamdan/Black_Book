@@ -1,16 +1,18 @@
 <div class="navbar-custom">
     <div class="container-fluid ps-0">
         <ul class="list-unstyled topnav-menu sash-topbar-actions mb-0">
+            @if($isAdmin)
             <li class="d-none d-sm-inline-block">
                 <a href="{{ route('workspace.select') }}" class="nav-link waves-effect waves-light"
-                    title="تبديل لوحة التحكم" style="font-family: 'Cairo', sans-serif;">
+                    title="{{ __('inventory_sashes.switch_workspace_title') }}" style="font-family: 'Cairo', sans-serif;">
                     <i class="mdi mdi-view-grid-outline me-1"></i>
-                    <span class="fw-semibold">تبديل اللوحة</span>
+                    <span class="fw-semibold">{{ __('inventory_sashes.switch_workspace') }}</span>
                 </a>
             </li>
 
+            @endif
             <li class="notification-list d-none d-lg-block">
-                <a href="javascript:void(0);" class="nav-link waves-effect waves-light" id="light-dark-mode"
+                <a href="javascript:void(0);" class="nav-link waves-effect waves-light" id="light-dark-mode" aria-label="{{ __('inventory_sashes.toggle_theme') }}"
                     type="button">
                     <i class="fe-sun noti-icon"></i>
                 </a>
@@ -27,7 +29,7 @@
                             $initials = collect(explode(' ', Auth::user()->name))
                                 ->filter(fn ($part) => strlen($part) > 0)
                                 ->take(2)
-                                ->map(fn ($part) => strtoupper(substr($part, 0, 1)))
+                                ->map(fn ($part) => mb_strtoupper(mb_substr($part, 0, 1)))
                                 ->implode('');
                         @endphp
                         <span class="rounded-circle d-inline-flex align-items-center justify-content-center"
@@ -40,20 +42,22 @@
                     </span>
                 </a>
                 <div class="dropdown-menu dropdown-menu-end profile-dropdown" style="font-family: 'Cairo', sans-serif;">
+                    @if($isAdmin)
                     <a href="{{ route('workspace.select') }}" class="dropdown-item notify-item">
                         <i class="mdi mdi-view-grid-outline me-1"></i>
-                        <span>تبديل لوحة التحكم</span>
+                        <span>{{ __('inventory_sashes.switch_workspace_title') }}</span>
                     </a>
                     <a href="{{ route('admin.dashboard') }}" class="dropdown-item notify-item">
                         <i class="mdi mdi-book-open-page-variant-outline me-1"></i>
-                        <span>لوحة تحكم الدفاتر</span>
+                        <span>{{ __('inventory_sashes.notebooks_dashboard') }}</span>
                     </a>
                     <div class="dropdown-divider"></div>
+                    @endif
                     <form action="{{ route('auth.logout') }}" method="POST">
                         @csrf
                         <button type="submit" class="dropdown-item notify-item">
                             <i class="fe-log-out me-1"></i>
-                            <span>تسجيل الخروج</span>
+                            <span>{{ __('inventory_sashes.logout') }}</span>
                         </button>
                     </form>
                 </div>
@@ -61,7 +65,7 @@
         </ul>
 
         <div class="logo-box">
-            <a href="{{ route('inventory-sashes.dashboard') }}" class="logo logo-light text-center">
+            <a href="{{ $home }}" class="logo logo-light text-center">
                 <span class="logo-sm">
                     <img src="{{ asset('assets/images/Asset 3@4x.png') }}" alt="" height="22">
                 </span>
@@ -69,7 +73,7 @@
                     <img src="{{ asset('assets/images/Asset 2.svg') }}" alt="" height="16">
                 </span>
             </a>
-            <a href="{{ route('inventory-sashes.dashboard') }}" class="logo logo-dark text-center">
+            <a href="{{ $home }}" class="logo logo-dark text-center">
                 <span class="logo-sm">
                     <img src="{{ asset('assets/images/Asset 3@4x.png') }}" alt="" height="22">
                 </span>
@@ -81,7 +85,7 @@
 
         <ul class="list-unstyled topnav-menu topnav-menu-left mb-0">
             <li>
-                <button class="button-menu-mobile waves-effect">
+                <button class="button-menu-mobile waves-effect" aria-label="{{ __('inventory_sashes.toggle_menu') }}">
                     <i class="fe-menu"></i>
                 </button>
             </li>

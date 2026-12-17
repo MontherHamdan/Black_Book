@@ -2,78 +2,117 @@
 
 @section('page_title', __('inventory_sashes.workspace'))
 
+@push('styles')
+    <link rel="stylesheet" href="{{ asset('css/sash-dashboard.css') }}?v={{ filemtime(public_path('css/sash-dashboard.css')) }}">
+@endpush
+
 @section('content')
-    <style>
-        .is-hero-card {
-            background: linear-gradient(135deg, #0f766e 0%, #0d9488 55%, #14b8a6 100%);
-            border: none;
-            border-radius: 18px;
-            color: #ffffff;
-            box-shadow: 0 14px 30px rgba(13, 148, 136, 0.22);
-        }
-
-        .is-stat-card {
-            border: 1px solid #e2e8f0;
-            border-radius: 16px;
-            transition: transform 0.2s ease, box-shadow 0.2s ease;
-        }
-
-        .is-stat-card:hover {
-            transform: translateY(-3px);
-            box-shadow: 0 10px 24px rgba(15, 23, 42, 0.08);
-        }
-
-        .is-icon-box {
-            width: 52px;
-            height: 52px;
-            border-radius: 14px;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 24px;
-        }
-    </style>
-
-    <div class="sash-text-start">
-        <div class="card is-hero-card mb-4">
-            <div class="card-body p-4 d-flex flex-wrap align-items-center justify-content-between gap-3">
-                <div>
-                    <span class="badge bg-white text-dark bg-opacity-75 rounded-pill px-3 py-1 mb-2 fw-bold">
-                        {{ __('inventory_sashes.workspace_badge') }}
-                    </span>
-                    <h2 class="text-white fw-bold mb-1">{{ __('inventory_sashes.dashboard') }}</h2>
-                    <p class="text-white-50 mb-0">
-                        {{ __('inventory_sashes.dashboard_description') }}
-                    </p>
-                </div>
-
-                <div class="d-flex flex-wrap gap-2">
-                    <a href="{{ route('workspace.select') }}" class="btn btn-light fw-bold rounded-pill px-3">
-                        <i class="mdi {{ app()->isLocale('ar') ? 'mdi-arrow-right' : 'mdi-arrow-left' }} me-1"></i>
-                        {{ __('inventory_sashes.back_to_workspace') }}
-                    </a>
-                    <a href="{{ route('admin.dashboard') }}" class="btn btn-outline-light fw-bold rounded-pill px-3">
-                        <i class="mdi mdi-book-open-page-variant-outline me-1"></i>
-                        {{ __('inventory_sashes.notebooks_dashboard') }}
-                    </a>
-                </div>
+<main class="sash-home sash-text-start">
+    <div class="home-heading">
+        <h1>{{ __('inventory_sashes.dashboard') }}</h1>
+        @if($counts)
+            <div class="home-actions">
+                <a class="home-button secondary" href="{{ route('workshop.groups') }}">
+                    <i class="mdi mdi-account-multiple-outline" aria-hidden="true"></i>{{ __('workshop.groups') }}
+                </a>
+                <a class="home-button" href="{{ route('workshop.orders') }}#create">
+                    <i class="mdi mdi-plus" aria-hidden="true"></i>{{ __('workshop.new_order') }}
+                </a>
+                <a class="home-button secondary" href="{{ route('workshop.production') }}#new">
+                    <i class="mdi mdi-plus" aria-hidden="true"></i>{{ __('workshop.new_batch') }}
+                </a>
             </div>
-        </div>
+        @endif
+    </div>
 
-        <div class="row g-3">
-            @foreach ([
-                ['stock.index', __('inventory_sashes.stock'), 'mdi-warehouse'],
-                ['products.index', __('inventory_sashes.products'), 'mdi-school-outline'],
-                ['bundles.index', __('inventory_sashes.bundles'), 'mdi-package-variant'],
-                ['stages.index', __('inventory_sashes.stages_and_staff'), 'mdi-format-list-numbered'],
-            ] as [$route, $label, $icon])
-                <div class="col-sm-6 col-lg-3">
-                    <a class="card is-stat-card card-body h-100 d-flex flex-row align-items-center gap-3" href="{{ route('inventory-sashes.'.$route) }}">
-                        <i class="mdi {{ $icon }} fs-2 text-success"></i>
-                        <span class="h5 mb-0">{{ $label }}</span>
-                    </a>
-                </div>
+    @if($counts)
+        <div class="home-counts">
+            @foreach([
+                ['unassigned', 'account-group-outline', 'blue'],
+                ['approvals', 'clipboard-check-outline', 'orange'],
+                ['help', 'help-circle-outline', 'red'],
+                ['dispatch', 'truck-delivery-outline', 'green'],
+            ] as [$key, $icon, $color])
+                <a class="card home-count {{ $color }}" href="{{ $key === 'dispatch' ? route('workshop.orders', ['status' => $key]) : route('workshop.index', ['view' => $key]) }}">
+                    <span class="home-symbol"><i class="mdi mdi-{{ $icon }}" aria-hidden="true"></i></span>
+                    <span>{{ __('workshop.'.$key) }}<strong>{{ number_format($counts[$key]) }}</strong></span>
+                    <i class="mdi mdi-chevron-left home-arrow" aria-hidden="true"></i>
+                </a>
             @endforeach
         </div>
-    </div>
+
+        <div class="home-main">
+            <section class="card home-orders">
+                <div class="home-heading">
+                    <h2><i class="mdi mdi-clipboard-list-outline" aria-hidden="true"></i>{{ __('workshop.open_orders') }}</h2>
+                    <a href="{{ route('workshop.orders') }}">{{ __('workshop.all_orders') }}<i class="mdi mdi-chevron-left home-arrow" aria-hidden="true"></i></a>
+                </div>
+                <form class="home-search" action="{{ route('workshop.orders') }}" method="get" role="search">
+                    <input type="search" name="search" placeholder="{{ __('workshop.lookup') }}" aria-label="{{ __('workshop.lookup') }}">
+                    <button class="home-button"><i class="mdi mdi-magnify" aria-hidden="true"></i>{{ __('workshop.search') }}</button>
+                </form>
+                @if($recent->isNotEmpty())
+                    <table>
+                        <thead>
+                        <tr>
+                            <th scope="col">{{ __('workshop.order_number') }}</th>
+                            <th scope="col">{{ __('workshop.customer') }}</th>
+                            <th scope="col">{{ __('workshop.quantity') }}</th>
+                            <th scope="col">{{ __('inventory_sashes.status') }}</th>
+                            <th scope="col"><span class="visually-hidden">{{ __('inventory_sashes.actions') }}</span></th>
+                        </tr>
+                        </thead>
+                        <tbody>
+                        @foreach($recent as $order)
+                            <tr>
+                                <td><bdi dir="ltr">#{{ $order->id }}</bdi></td>
+                                <th scope="row">{{ $order->customer }}</th>
+                                <td><span class="mobile-label">{{ __('workshop.quantity') }} </span>{{ $order->quantity }}</td>
+                                <td><span class="home-status {{ $order->progress }}">{{ __('workshop.progress.'.$order->progress) }}</span></td>
+                                <td><a class="home-details" href="{{ route('workshop.order', $order->id) }}">{{ __('workshop.show_order') }}<span class="visually-hidden"> #{{ $order->id }}</span></a></td>
+                            </tr>
+                        @endforeach
+                        </tbody>
+                    </table>
+                @else
+                    <p class="p-4 text-center">{{ __('workshop.empty') }}</p>
+                @endif
+            </section>
+            <section class="card home-links">
+                <h2><i class="mdi mdi-factory" aria-hidden="true"></i>{{ __('workshop.workshop') }}</h2>
+                @foreach([
+                    ['production', 'factory', route('workshop.production')],
+                    ['tasks', 'account-group-outline', route('workshop.index')],
+                    ['locations', 'layers-outline', route('workshop.locations')],
+                    ['staff', 'account-cash-outline', route('workshop.staff')],
+                    ['statement', 'wallet-outline', route('workshop.statement')],
+                    ['report_log', 'history', route('workshop.index', ['view' => 'reports'])],
+                ] as [$key, $icon, $url])
+                    <a href="{{ $url }}">
+                        <i class="mdi mdi-{{ $icon }}" aria-hidden="true"></i>{{ __('workshop.'.$key) }}
+                        @if($key === 'production' && $counts['missing'])
+                            <span class="home-status red">{{ __('workshop.missing', ['count' => $counts['missing']]) }}</span>
+                        @endif
+                        <i class="mdi mdi-chevron-left home-arrow" aria-hidden="true"></i>
+                    </a>
+                @endforeach
+            </section>
+        </div>
+    @endif
+
+    <section class="card home-catalog">
+        <h2><i class="mdi mdi-warehouse" aria-hidden="true"></i>{{ __('workshop.catalog') }}</h2>
+        <div>
+            @foreach([
+                ['stock', 'warehouse', 'stock'], ['products', 'school-outline', 'products'],
+                ['categories', 'tag-multiple-outline', 'categories'], ['bundles', 'package-variant', 'bundles'],
+                ['stages', 'format-list-numbered', 'stages_and_staff'],
+            ] as [$key, $icon, $label])
+                <a href="{{ route('inventory-sashes.'.$key.'.index') }}">
+                    <i class="mdi mdi-{{ $icon }}" aria-hidden="true"></i>{{ __('inventory_sashes.'.$label) }}
+                </a>
+            @endforeach
+        </div>
+    </section>
+</main>
 @endsection

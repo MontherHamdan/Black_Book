@@ -48,7 +48,9 @@ Route::post('/login', [AuthenticatedSessionController::class, 'store'])->name('a
 Route::post('/logout', [AuthenticatedSessionController::class, 'destroy'])->name('auth.logout');
 
 // Routes متاحة لأي يوزر مسجّل (Admin أو Designer)
-Route::middleware(['auth'])->group(function () {
+require __DIR__.'/workshop.php';
+
+Route::middleware(['auth', \App\Http\Middleware\EnsureNotebookUser::class])->group(function () {
     // Dashboard
     Route::get('/', [DashboardController::class, 'index'])->name('admin.dashboard');
     Route::put('/dashboard/orders/{id}/dismiss-notes', [DashboardController::class, 'dismissNotes'])->name('dashboard.dismissNotes');
@@ -128,9 +130,9 @@ Route::get('/admin/areas/{city_id}', [OrderWebController::class, 'adminGetAreas'
 });
 
 // Admin-only routes (إعدادات النظام)
-Route::middleware(['auth', 'admin'])->group(function () {
+Route::middleware(['auth', \App\Http\Middleware\EnsureNotebookUser::class, 'admin'])->group(function () {
 
-    Route::resource('users', UserController::class);
+    Route::resource('users', UserController::class)->middleware('strict.admin');
 
     // Order trash management (Admin strictly)
     Route::post('/orders/{id}/restore', [OrderWebController::class, 'restore'])->name('orders.restore');
@@ -276,6 +278,7 @@ Route::middleware(['auth', 'strict.admin'])->group(function () {
             Route::get('main-image', 'mainImage')->name('mainImage');
             Route::get('colors/{color}/image', 'colorImage')->whereNumber('color')->name('colorImage');
             Route::get('colors/{color}/images/{image}', 'colorImage')->whereNumber(['color', 'image'])->name('colorGalleryImage');
+            Route::get('options/{value}/image', 'optionImage')->whereNumber('value')->name('optionImage');
             Route::get('detailed-questions/{question}/illustration', 'questionIllustration')->whereNumber('question')->name('questionIllustration');
             Route::put('main-image', 'updateMainImage')->name('updateMainImage');
             Route::post('media', 'media')->name('media');

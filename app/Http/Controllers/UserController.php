@@ -127,7 +127,8 @@ class UserController extends Controller
             || DB::table('workshop_batches')->where('created_by', $user->id)->exists()
             || DB::table('workshop_reports')->where('reported_by', $user->id)->orWhere('reviewed_by', $user->id)->exists()
             || DB::table('workshop_help')->where('answered_by', $user->id)->exists()
-            || DB::table('workshop_units')->where('picked_by', $user->id)->exists())) {
+            || DB::table('workshop_units')->where('picked_by', $user->id)->exists()
+            || (Schema::hasTable('workshop_stock_entries') && DB::table('workshop_stock_entries')->where('created_by', $user->id)->exists()))) {
             return redirect()->route('workshop.staff', ['user'=>$user->id])->withErrors(['account'=>'هذا الحساب مرتبط بسجلات المشغل. عطّل صلاحياته بدل حذفه.']);
         }
         $user->delete();

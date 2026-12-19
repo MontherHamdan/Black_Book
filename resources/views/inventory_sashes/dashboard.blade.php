@@ -12,13 +12,13 @@
         <h1>{{ __('inventory_sashes.dashboard') }}</h1>
         @if($counts)
             <div class="home-actions">
-                <a class="home-button secondary" href="{{ route('workshop.groups') }}">
-                    <i class="mdi mdi-account-multiple-outline" aria-hidden="true"></i>{{ __('workshop.groups') }}
+                <a class="home-button secondary" href="{{ route('workshop.discount-codes.index') }}">
+                    <i class="mdi mdi-ticket-percent-outline" aria-hidden="true"></i>{{ __('workshop.discounts') }}
                 </a>
-                <a class="home-button" href="{{ route('workshop.orders') }}#create">
+                <a class="home-button" href="{{ route('workshop.order.new') }}">
                     <i class="mdi mdi-plus" aria-hidden="true"></i>{{ __('workshop.new_order') }}
                 </a>
-                <a class="home-button secondary" href="{{ route('workshop.production') }}#new">
+                <a class="home-button secondary" href="{{ route('workshop.production.new') }}">
                     <i class="mdi mdi-plus" aria-hidden="true"></i>{{ __('workshop.new_batch') }}
                 </a>
             </div>
@@ -82,6 +82,7 @@
                 <h2><i class="mdi mdi-factory" aria-hidden="true"></i>{{ __('workshop.workshop') }}</h2>
                 @foreach([
                     ['production', 'factory', route('workshop.production')],
+                    ['inventory', 'package-variant-closed', route('workshop.inventory')],
                     ['tasks', 'account-group-outline', route('workshop.index')],
                     ['locations', 'layers-outline', route('workshop.locations')],
                     ['staff', 'account-cash-outline', route('workshop.staff')],

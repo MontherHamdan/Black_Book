@@ -4,6 +4,7 @@ namespace App\Services\InventorySashes;
 
 use App\Models\InventorySashes\Product;
 use App\Models\User;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
 class WorkshopProduction
@@ -57,14 +58,50 @@ class WorkshopProduction
         }, 3);
     }
 
+    private function unassigned(int $stage, string $variant): Builder
+    {
+        return DB::table('workshop_units as u')->join('workshop_batches as b', 'b.id', 'u.batch_id')
+            ->where('b.variant', $variant)->where('u.stage_id', $stage)
+            ->whereNull('u.worker_id')->whereNull('u.report_id')->whereNull('u.help_id')
+            ->orderBy('u.line_id')->orderBy('u.id');
+    }
+
+    public static function queueSnapshot(array $ids): string
+    {
+        return hash('sha256', implode(',', $ids));
+    }
+
+    /** Divide this stage and variant's free pieces in queue order, across all pages. */
+    public function assignSplit(int $stage, string $variant, string $snapshot, array $allocations): int
+    {
+        WorkshopStock::check(count($allocations) > 0, 'اكتب كمية لموظف واحد على الأقل.');
+
+        return DB::transaction(function () use ($stage, $variant, $snapshot, $allocations) {
+            foreach ($allocations as $worker => $quantity) {
+                WorkshopStock::check(is_int($worker) && $worker > 0 && $quantity > 0, 'تحقق من الموظف والكمية.');
+                $this->member($worker, $stage);
+            }
+            $ids = $this->unassigned($stage, $variant)->lockForUpdate()->pluck('u.id')->all();
+            WorkshopStock::check(self::queueSnapshot($ids) === $snapshot, 'تغيّرت القطع المتاحة. راجع الكمية الجديدة وأعد التوزيع.');
+            WorkshopStock::check(array_sum($allocations) <= count($ids), 'مجموع الحصص أكبر من الكمية المتاحة للتوزيع.');
+
+            $offset = 0;
+            foreach ($allocations as $worker => $quantity) {
+                DB::table('workshop_units')->whereIntegerInRaw('id', array_slice($ids, $offset, $quantity))
+                    ->update(['worker_id' => $worker]);
+                $offset += $quantity;
+            }
+
+            return count($ids) - $offset;
+        }, 3);
+    }
+
     public function assignNext(array $input): void
     {
         DB::transaction(function () use ($input) {
             $this->member($input['worker_id'], $input['stage_id']);
-            $ids = DB::table('workshop_units as u')->join('workshop_batches as b', 'b.id', 'u.batch_id')
-                ->where('b.variant', $input['variant'])->where('u.stage_id', $input['stage_id'])
-                ->whereNotNull('u.line_id')->whereNull('u.worker_id')->whereNull('u.report_id')->whereNull('u.help_id')
-                ->orderBy('u.line_id')->orderBy('u.id')->limit((int) $input['quantity'])->lockForUpdate()->pluck('u.id');
+            $ids = $this->unassigned($input['stage_id'], $input['variant'])
+                ->whereNotNull('u.line_id')->limit((int) $input['quantity'])->lockForUpdate()->pluck('u.id');
             WorkshopStock::check($ids->count() === (int) $input['quantity'], 'عدد القطع غير الموزّعة أقل من الكمية المطلوبة.');
             DB::table('workshop_units')->whereIn('id', $ids)->update(['worker_id' => $input['worker_id']]);
         }, 3);

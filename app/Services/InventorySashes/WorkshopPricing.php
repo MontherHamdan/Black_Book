@@ -36,6 +36,17 @@ class WorkshopPricing
         return (int) round((float) $amount * 100);
     }
 
+    public function previewDiscount(DiscountCode $code): array
+    {
+        $count = $code->is_group ? $this->count($code) : 0;
+        $discount = $code->effectiveDiscount($count + 1);
+
+        return [
+            'is_group' => $code->is_group, 'orders' => $count,
+            'discount_type' => $discount['type'], 'discount_value' => $discount['value'],
+        ];
+    }
+
     public function unit(Product $product, array $line, bool $web): int
     {
         WorkshopStock::check($product->price !== null, 'سعر المنتج غير متوفر.');
@@ -72,10 +83,25 @@ class WorkshopPricing
     /** Caller holds the code lock. Only unapproved orders move to the current tier. */
     public function reprice(DiscountCode $code): void
     {
-        $cents = $this->cents($code->effectiveDiscount($this->count($code))['value']);
-        DB::table('workshop_orders')->where('discount_code_id', $code->id)->where('is_group', true)
-            ->whereNull('shipment_id')->whereNull('dispatched_at')
-            ->update(['discount_cents' => DB::raw("CASE WHEN subtotal_cents < $cents THEN subtotal_cents ELSE $cents END")]);
+        $count = $this->count($code);
+        $cents = $this->cents($code->effectiveDiscount($count)['value']);
+        $discount = "CASE WHEN subtotal_cents < $cents THEN subtotal_cents ELSE $cents END";
+        $changing = DB::table('workshop_orders')->where('discount_code_id', $code->id)->where('is_group', true)
+            ->whereNull('shipment_id')->whereNull('dispatched_at')->whereRaw("discount_cents <> $discount");
+        $orders = (clone $changing)->orderBy('id')->lockForUpdate()->get(['id', 'subtotal_cents', 'discount_cents']);
+        if ($orders->isEmpty()) {
+            return;
+        }
+
+        $changes = $orders->mapWithKeys(fn ($order) => [$order->id => [
+            'before' => $order->subtotal_cents - $order->discount_cents,
+            'after' => max(0, $order->subtotal_cents - $cents),
+        ]]);
+        $changing->update(['discount_cents' => DB::raw($discount)]);
+        DB::table('workshop_price_changes')->insert([
+            'discount_code_id' => $code->id, 'active_count' => $count, 'discount_cents' => $cents,
+            'changes' => json_encode($changes, JSON_THROW_ON_ERROR), 'created_at' => now(),
+        ]);
     }
 
     public function review(DiscountCode $code): array

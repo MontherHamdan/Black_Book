@@ -1,28 +1,65 @@
 <div id="lines" class="stack"></div>
-@if($sale)<button type="button" id="add" class="ghost">+ إضافة منتج أو تخصيص آخر</button>@endif
+@if($sale)
+    <button type="button" id="add" class="ghost"><i class="mdi mdi-plus" aria-hidden="true"></i> إضافة منتج آخر</button>
+    @foreach($products as $product)
+        @foreach($product->detailedQuestions as $question)
+            @if($question->suggestions)
+                <datalist id="suggestions-{{ $question->id }}">
+                    @foreach(preg_split('/\R/u', $question->suggestions, -1, PREG_SPLIT_NO_EMPTY) as $suggestion)
+                        <option value="{{ trim($suggestion) }}"></option>
+                    @endforeach
+                </datalist>
+            @endif
+        @endforeach
+    @endforeach
+@endif
 <template id="line">
     <div class="nest stack">
+        @if($sale)
+            <div class="ws-row">
+                <h3>المنتج <span data-line-number></span></h3>
+                <button type="button" class="danger push" data-remove><i class="mdi mdi-trash-can-outline" aria-hidden="true"></i> حذف المنتج</button>
+            </div>
+        @endif
         <div class="fields">
-            <label>المنتج<select required data-field="product_id">
-                <option value="">اختر المنتج</option>
-                @foreach($products as $product)<option value="{{ $product->id }}">{{ $product->name }}</option>@endforeach
-            </select></label>
-            <label class="short">الكمية<input type="number" min="1" max="10000" required data-field="quantity" value="1"></label>
-            @if($sale)<button type="button" class="danger" data-remove>حذف البند</button>@endif
+            <div class="ws-product-picker">
+                <label>المنتج</label>
+                <select required data-field="product_id" data-search-select="ابحث باسم المنتج">
+                    <option value="">اختر المنتج</option>
+                    @foreach($products as $product)<option value="{{ $product->id }}">{{ $product->name }}</option>@endforeach
+                </select>
+            </div>
+            <label class="short">الكمية<input type="number" min="1" max="10000" required data-field="quantity" value="{{ !empty($opening) ? '' : '1' }}"></label>
+            @if($sale)
+                <div class="ws-line-prices" data-prices hidden>
+                    <div>سعر القطعة<strong data-unit-price></strong></div>
+                    <div>الإضافات<strong data-extras-price></strong></div>
+                    <div>السعر النهائي<strong data-final-price></strong></div>
+                    <div data-quantity-total hidden>مجموع الكمية<strong data-line-price></strong></div>
+                </div>
+            @endif
         </div>
         <div data-options class="fields"></div>
         @if($sale)
-            <div class="fields">
+            <p data-placement-hint hidden></p>
+            <div class="fields" data-extras>
                 <label>ملاحظات التنفيذ<textarea data-field="details" maxlength="4000"></textarea></label>
-                <label>صورة أو شعار حتى 10 ميغابايت<input type="file" accept="image/png,image/jpeg,image/webp" data-field="attachment"></label>
+                <label data-attachment>صورة أو شعار حتى 10 ميغابايت<input type="file" accept="image/png,image/jpeg,image/webp" data-field="attachment"></label>
             </div>
-        @else
+        @elseif(empty($opening))
             <div data-preview class="stack"></div>
         @endif
     </div>
 </template>
 @foreach($products as $product)
-    <template id="spec-{{ $product->id }}">
+    <template id="spec-{{ $product->id }}" @if($sale)
+        data-price="{{ $product->price === null ? '' : $pricing->cents($product->price) }}"
+        data-extra="{{ $pricing->cents($product->extra_placement_price) }}" @endif>
+        @if(!empty($opening) && !$product->has_route)
+            <p class="notice warn">يمكنك تسجيل الرصيد الآن. قبل إدخال طلبات لهذا المنتج، حدّد
+                <a href="{{ route('inventory-sashes.products.show', $product) }}#stages" target="_blank" rel="noopener">مراحل الإنتاج</a>.
+            </p>
+        @endif
         @if($product->colors->count())
             <label>لون المنتج<select data-field="color" required>
                 <option value="">اختر اللون</option>
@@ -34,28 +71,58 @@
             <label>{{ $group->name }}
                 <select data-field="options" data-key="{{ $group->id }}" @required($group->is_required)>
                     <option value="">اختر {{ $group->name }}</option>
-                    @foreach($group->values as $option)<option value="{{ $option->id }}" @selected($option->is_default)>{{ $option->name }}</option>@endforeach
+                    @foreach($group->values as $option)
+                        @php
+                            $delta = $sale ? $pricing->cents($option->price_delta) : 0;
+                        @endphp
+                        <option value="{{ $option->id }}" @selected($option->is_default) @if($delta) data-delta="{{ $delta }}" @endif>
+                            {{ $option->name }}@if($delta) (&lrm;{{ $delta > 0 ? '+' : '' }}{{ $option->price_delta }} د.أ)@endif
+                        </option>
+                    @endforeach
                 </select>
             </label>
         @endforeach
         @if($sale)
-            @foreach($product->detailedQuestions as $q)
-                @continue($q->answer_type==='image')
-                <label data-when="{{ $q->show_when_value_id }}">{{ $q->prompt }}
-                    <input data-field="answers" data-key="{{ $q->id }}" maxlength="500" @required($q->is_required && $q->answer_type!=='both')
-                        @if($q->answer_type==='number') type="number" min="0.01" step="any" @endif>
+            @foreach($product->questions as $q)
+                <label>{{ $q->prompt }}
+                    <input data-field="basic" data-key="{{ $q->id }}" maxlength="500" required>
                 </label>
+            @endforeach
+            @foreach($product->detailedQuestions as $q)
+                @if($q->answer_type !== 'image')
+                    <label data-when="{{ $q->show_when_value_id }}">{{ $q->prompt }}
+                        <input data-field="answers" data-key="{{ $q->id }}" maxlength="500" @required($q->is_required)
+                            @if($q->is_placement) data-placement @endif
+                            @if($q->suggestions) list="suggestions-{{ $q->id }}" @endif
+                            @if($q->answer_type === 'number') type="number" min="0.01" step="any" @endif>
+                    </label>
+                @endif
+                @if(in_array($q->answer_type, ['image', 'both']))
+                    <label data-image data-when="{{ $q->show_when_value_id }}">{{ $q->prompt }} · حتى 10 ميغابايت
+                        <input type="file" accept="image/png,image/jpeg,image/webp" data-field="images" data-key="{{ $q->id }}" @required($q->is_required)>
+                    </label>
+                @endif
             @endforeach
         @endif
     </template>
-    @unless($sale)
+    @unless($sale || !empty($opening))
     <template id="usage-{{ $product->id }}">
         @forelse($steps->get($product->id,[]) as $step)
-            <div data-when="{{ $conditions[$product->id][$step->stage_id] ?? '' }}">
-                <b>{{ $stages[$step->stage_id]->name_ar }}</b> · {{ $stages[$step->stage_id]->per_order ? 'مع طلب الزبون' : 'للمخزون' }}
-                @foreach($materials->get($step->id,[]) as $item)
-                    <p>{{ $item->name }} · <strong data-amount="{{ $item->quantity_per_piece }}" data-balance="{{ $item->quantity }}"></strong> {{ $item->unit }} من أصل {{ $item->quantity }}</p>
-                @endforeach
+            <div class="ws-phase" data-when="{{ $conditions[$product->id][$step->stage_id]->option_id ?? '' }}">
+                <div>
+                    <b>{{ $stages[$step->stage_id]->name_ar }}</b>
+                    <small>{{ $stages[$step->stage_id]->per_order ? 'بعد الحجز للزبون' : 'للمخزون' }}</small>
+                </div>
+                <div>
+                    @foreach($materials->get($step->id,[]) as $item)
+                        <div class="ws-material">
+                            <b>{{ $item->name }}</b>
+                            <span>المطلوب <strong data-amount="{{ $item->quantity_per_piece }}" data-balance="{{ $item->quantity }}"></strong> {{ $item->unit }}</span>
+                            <span>المتوفر {{ $item->quantity }} {{ $item->unit }}</span>
+                            <strong class="ws-shortage" hidden>الرصيد غير كافٍ</strong>
+                        </div>
+                    @endforeach
+                </div>
             </div>
         @empty
             <p class="warn">هذا المنتج بحاجة إلى تعريف مسار إنتاج أولاً.</p>
@@ -67,22 +134,44 @@
     $defaults = [];
     if (!$sale && $prefill) {
         $options = json_decode($prefill['line']->options,true);
-        $defaults = ['product_id'=>$prefill['line']->product_id,'quantity'=>min(10000,$prefill['missing']),'color'=>$options['color']??null,'options'=>$options];
+        $defaults = ['product_id'=>$prefill['line']->product_id,'quantity'=>empty($opening) ? min(10000,$prefill['missing']) : '', 'color'=>$options['color']??null,'options'=>$options];
     }
-    $initial = $sale ? array_values(old('lines',[[]])) : [old('product_id') ? session()->getOldInput() : $defaults];
+    $oldLines = old('lines', []);
+    $initial = $sale ? (is_array($oldLines) ? array_values(array_filter($oldLines, 'is_array')) : []) : [old('product_id') ? session()->getOldInput() : $defaults];
 @endphp
+@push('scripts')
 <script>
 (() => {
     const sale = @json($sale);
+    const searchable = window.jQuery?.fn.select2 && typeof SashSelect !== 'undefined';
     const lines = document.getElementById('lines');
+    const addButton = document.getElementById('add');
     let count = 0;
+    function summarize() {
+        if (!sale) return;
+        let total = 0;
+        [...lines.children].forEach((row, index) => {
+            row.querySelector('[data-line-number]').textContent = index + 1;
+            row.querySelector('[data-remove]').hidden = lines.childElementCount === 1;
+            if (row.querySelector('[data-field=product_id]').value) {
+                total += Math.max(0, Number(row.querySelector('[data-field=quantity]').value));
+            }
+        });
+        document.getElementById('order-quantity').textContent = 'عدد القطع ' + total;
+        addButton.disabled = lines.childElementCount >= 100;
+        lines.dispatchEvent(new Event('lineschange'));
+    }
     function add(values = {}) {
         const index = count++;
         const row = document.getElementById('line').content.firstElementChild.cloneNode(true);
         const product = row.querySelector('[data-field=product_id]');
+        const productLabel = row.querySelector('.ws-product-picker label');
+        product.id = 'ws-product-' + index;
+        productLabel.htmlFor = product.id;
         const quantity = row.querySelector('[data-field=quantity]');
         const spec = row.querySelector('[data-options]');
         const preview = row.querySelector('[data-preview]');
+        const extras = row.querySelector('[data-extras]');
         function bind(container, data) {
             container.querySelectorAll('[data-field]').forEach(field => {
                 const {field: name, key} = field.dataset;
@@ -97,33 +186,74 @@
                 el.hidden = !!el.dataset.when && !choices.includes(el.dataset.when);
                 el.querySelectorAll('input').forEach(input=>input.disabled=el.hidden);
             });
+            if (sale) {
+                const attachment = row.querySelector('[data-attachment]');
+                attachment.hidden = !!extras.querySelector('[data-field=images]:enabled');
+                attachment.querySelector('input').disabled = attachment.hidden;
+            }
             row.querySelectorAll('[data-amount]').forEach(el=>{
                 const amount = Number((el.dataset.amount * quantity.value).toFixed(6));
                 el.textContent = amount;
-                el.classList.toggle('danger',amount > Number(el.dataset.balance));
+                el.closest('.ws-material').querySelector('.ws-shortage').hidden = amount <= Number(el.dataset.balance);
             });
         }
         function select(data) {
             spec.replaceChildren();
             preview?.replaceChildren();
+            if (extras) {
+                extras.hidden = !product.value;
+                extras.querySelectorAll('[data-image]').forEach(el => el.remove());
+            }
             if (product.value) {
                 spec.append(document.getElementById('spec-'+product.value).content.cloneNode(true));
                 if (preview) preview.append(document.getElementById('usage-'+product.value).content.cloneNode(true));
                 bind(spec,data);
+                spec.querySelectorAll('[data-image]').forEach(el => extras.append(el));
             }
             update();
         }
         bind(row,values);
         select(values);
-        product.addEventListener('change',()=>select({}));
-        row.addEventListener('input',update);
-        row.querySelector('[data-remove]')?.addEventListener('click',()=>{
-            if (lines.childElementCount>1) row.remove();
+        function changeProduct() {
+            select({});
+            summarize();
+        }
+        spec.addEventListener('change', update);
+        quantity.addEventListener('input', () => {
+            update();
+            summarize();
+        });
+        row.querySelector('[data-remove]')?.addEventListener('click', () => {
+            if (lines.childElementCount > 1) {
+                if (searchable) SashSelect.destroy(row);
+                row.remove();
+                summarize();
+            }
         });
         lines.append(row);
+        if (searchable) {
+            SashSelect.init(row);
+            $(product).on('change.sash', changeProduct);
+            const picker = row.querySelector('.select2-selection');
+            productLabel.id = product.id + '-label';
+            picker.setAttribute('aria-labelledby', productLabel.id + ' ' + picker.getAttribute('aria-labelledby'));
+            // The label must open only Select2, without activating the native menu.
+            productLabel.addEventListener('click', event => {
+                event.preventDefault();
+                $(product).select2('open');
+            });
+            return picker;
+        }
+        product.addEventListener('change', changeProduct);
+        return product;
     }
-    document.getElementById('add')?.addEventListener('click',()=>add());
+    addButton?.addEventListener('click', () => {
+        add().focus();
+        summarize();
+    });
     const initial = {{ Illuminate\Support\Js::from($initial) }};
-    initial.forEach(add);
+    (initial.length ? initial : [{}]).forEach(add);
+    summarize();
 })();
 </script>
+@endpush

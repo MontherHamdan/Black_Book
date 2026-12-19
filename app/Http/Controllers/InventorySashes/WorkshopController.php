@@ -8,6 +8,7 @@ use App\Services\InventorySashes\WorkshopProduction;
 use App\Services\InventorySashes\WorkshopStock;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 class WorkshopController extends Controller
@@ -29,12 +30,12 @@ class WorkshopController extends Controller
         $id = $request->user()->id;
         $view = $request->query('view');
         $view = $permissions['admin']
-            ? (in_array($view, ['unassigned', 'approvals', 'reports', 'help', 'answered'], true) ? $view : 'tasks')
+            ? (in_array($view, ['unassigned', 'assigned', 'approvals', 'reports', 'help', 'answered'], true) ? $view : 'tasks')
             : 'employee';
 
         $data = compact('manager', 'view');
-        if (in_array($view, ['tasks', 'unassigned', 'employee'], true)) {
-            $data += $this->tasks($request, $manager, $view === 'unassigned');
+        if (in_array($view, ['tasks', 'unassigned', 'assigned', 'employee'], true)) {
+            $data += $this->tasks($request, $manager);
             $data['shortages'] = $manager ? collect($this->stock->needs())->sum('missing') : 0;
         }
         if (in_array($view, ['approvals', 'reports', 'employee'], true)) {
@@ -47,7 +48,7 @@ class WorkshopController extends Controller
         return view('inventory_sashes.workshop.index', $data);
     }
 
-    private function tasks(Request $request, bool $manager, bool $unassigned): array
+    private function tasks(Request $request, bool $manager): array
     {
         $id = $request->user()->id;
         $stages = DB::table('production_stages as s')->join('stage_users as su', 'su.stage_id', 's.id')
@@ -55,26 +56,33 @@ class WorkshopController extends Controller
         $workers = $manager ? DB::table('stage_users as m')->join('workshop_staff as p', 'm.user_id', 'p.user_id')
             ->join('users as w', 'm.user_id', 'w.id')->where('p.active', true)->orderBy('w.name')
             ->get(['m.stage_id', 'w.name', 'w.id'])->groupBy('stage_id') : collect();
-        $tasks = DB::table('workshop_units as u')->join('workshop_batches as b', 'u.batch_id', 'b.id')
+        $scope = $manager && in_array($request->query('view'), ['unassigned', 'assigned'], true)
+            ? $request->query('view') : 'tasks';
+        $queue = DB::table('workshop_units as u')->join('workshop_batches as b', 'u.batch_id', 'b.id')
             ->join('production_stages as s', 'u.stage_id', 's.id')
             ->leftJoin('users as w', 'w.id', 'u.worker_id')
             ->whereNull('u.report_id')->whereNull('u.help_id')
-            ->when($unassigned, fn ($q) => $q->whereNull('u.worker_id'))
-            ->when(! $manager, fn ($q) => $q->where('u.worker_id', $id)->whereIn('u.stage_id', $stages->keys()))
+            ->when(! $manager, fn ($q) => $q->where('u.worker_id', $id)->whereIn('u.stage_id', $stages->keys()));
+
+        $counts = [];
+        if ($manager) {
+            $totals = (clone $queue)->selectRaw('COUNT(*) AS total, COUNT(u.worker_id) AS assigned')->first();
+            $counts = ['tasks' => (int) $totals->total, 'unassigned' => $totals->total - $totals->assigned, 'assigned' => (int) $totals->assigned];
+        }
+        $tasks = $queue->when($scope === 'unassigned', fn ($q) => $q->whereNull('u.worker_id'))
+            ->when($scope === 'assigned', fn ($q) => $q->whereNotNull('u.worker_id'))
             ->orderBy('u.line_id')->orderBy('u.id')
             ->get(['u.id', 'u.batch_id', 'u.location_id', 'u.worker_id', 'u.line_id', 'u.stage_id', 's.name_ar', 'w.name', 'b.label', 'b.variant']);
-        $groups = $tasks->groupBy(fn ($u) => $u->stage_id.'-'.$u->variant);
-        $categories = $this->categories($groups);
-        $filter = $request->query('category');
-        if (is_string($filter) && isset($categories[$filter])) {
-            $groups = $groups->only($categories[$filter]['groups']);
-        }
-        $pages = $groups->map(function ($items, $key) use ($request) {
+        $queueData = $this->taskGroups($request, $tasks, $manager);
+        $pages = $queueData['groups']->map(function ($items, $key) use ($request, $manager) {
             $piles = $items->groupBy(fn ($u) => $u->line_id ? 'u'.$u->id : implode('-', [$u->batch_id, $u->worker_id, $u->location_id]))->values();
+            if ($manager) {
+                $piles = $piles->sortBy(fn ($pile) => $pile->first()->worker_id !== null)->values();
+            }
             $page = $key === $request->query('group') ? max(1, min((int) ceil($piles->count() / 20), $request->integer('page'))) : 1;
 
             return new LengthAwarePaginator($piles->forPage($page, 20), $piles->count(), 20, $page,
-                ['path' => route('workshop.index'), 'query' => ['group' => $key] + $request->only('category', 'view'), 'fragment' => 'group-'.$key]);
+                ['path' => route('workshop.index'), 'query' => ['group' => $key] + $request->only('category', 'stage', 'view'), 'fragment' => 'group-'.$key]);
         });
         $lineIds = $pages->flatMap(fn ($page) => $page->getCollection()->map(fn ($pile) => $pile->first()->line_id))->filter()->unique();
         $lines = DB::table('workshop_lines')->whereIn('id', $lineIds)->get(['id', 'order_id', 'details', 'attachment', 'images'])->keyBy('id');
@@ -82,7 +90,56 @@ class WorkshopController extends Controller
             $q->whereNull('order_id')->orWhereIn('order_id', $lines->pluck('order_id'));
         }))->orderBy('stand')->orderBy('shelf')->get()->keyBy('id');
 
-        return compact('stages', 'workers', 'tasks', 'groups', 'categories', 'pages', 'lines', 'places');
+        return $queueData + compact('stages', 'workers', 'tasks', 'pages', 'lines', 'places', 'scope', 'counts');
+    }
+
+    /** Filter only the visible queue, preserving the FIFO order of individual customer pieces. */
+    private function taskGroups(Request $request, Collection $tasks, bool $manager): array
+    {
+        $groups = $tasks->groupBy(fn ($unit) => $unit->stage_id.'-'.$unit->variant);
+        $categories = $this->categories($groups, $manager);
+        $filter = $request->query('category');
+        $stage = $request->query('stage');
+        if ($manager && is_string($filter) && str_starts_with($filter, 'stage-')) {
+            // Links saved before the separate stage filter.
+            $stage = substr($filter, 6);
+        }
+        $filter = is_string($filter) && isset($categories[$filter]) ? $filter : null;
+        if ($filter !== null) {
+            $groups = $groups->only($categories[$filter]['groups']);
+        }
+        if (! $manager) {
+            return compact('groups', 'categories');
+        }
+
+        // A short recipe may skip intermediate steps. Keep shared finishing stages at the end.
+        $stageNames = $tasks->pluck('name_ar', 'stage_id');
+        $positions = DB::table('product_stages')->whereIn('stage_id', $stageNames->keys())
+            ->groupBy('stage_id')->selectRaw('stage_id, MAX(position) AS last_position')->pluck('last_position', 'stage_id');
+        $visible = $groups->groupBy(fn ($items) => $items->first()->stage_id);
+        $stageCounts = $stageNames->sortBy(fn ($name, $id) => $positions->get($id, PHP_INT_MAX))
+            ->map(fn ($name, $id) => [
+                'name' => $name, 'quantity' => $visible->get($id, collect())->sum(fn ($items) => $items->count()),
+            ]);
+        $stageFilter = is_string($stage) && $stageCounts->has($stage) ? (int) $stage : null;
+        if ($stageFilter !== null) {
+            $groups = $groups->filter(fn ($items) => $items->first()->stage_id === $stageFilter);
+        }
+        $allocation = $groups->map(function ($items) {
+            $free = $items->whereNull('worker_id');
+
+            return [
+                'free' => $free->count(),
+                'snapshot' => WorkshopProduction::queueSnapshot($free->pluck('id')->all()),
+                'personalized' => $free->whereNotNull('line_id')->count(),
+                'workers' => $items->whereNotNull('worker_id')->groupBy('worker_id')->map(fn ($pieces) => [
+                    'name' => $pieces->first()->name, 'quantity' => $pieces->count(),
+                ]),
+            ];
+        });
+        $groups = $groups->sortBy(fn ($items, $key) => $allocation[$key]['free'] === 0);
+
+        return compact('groups', 'categories', 'filter', 'stageFilter', 'stageCounts', 'allocation');
     }
 
     private function reports(array $permissions, int $id, string $view): LengthAwarePaginator
@@ -111,7 +168,7 @@ class WorkshopController extends Controller
     }
 
     /** Count each attribute within the employee's own queue, across combinations of fabric and color. */
-    private function categories($groups): array
+    private function categories($groups, bool $manager): array
     {
         if ($groups->count() < 2) {
             return [];
@@ -124,7 +181,7 @@ class WorkshopController extends Controller
             $batch = $batches[$items->first()->batch_id];
             $product = $products[$batch->product_id];
             $options = json_decode($batch->options, true);
-            $labels = ['stage-'.$items->first()->stage_id => $items->first()->name_ar];
+            $labels = $manager ? ['product-'.$product->id => $product->name] : ['stage-'.$items->first()->stage_id => $items->first()->name_ar];
             if ($color = $product->colors->find($options['color'] ?? 0)) {
                 $labels['color-'.$color->id] = $product->name.' · '.$color->name;
             }
@@ -143,19 +200,66 @@ class WorkshopController extends Controller
         return array_filter($categories, fn ($entry) => count($entry['groups']) < $groups->count());
     }
 
+    private function productionSetup(): array
+    {
+        $stages = DB::table('production_stages')->orderBy('name_ar')->get()->keyBy('id');
+        $steps = DB::table('product_stages')->orderBy('position')->get()->groupBy('product_id');
+        $conditions = DB::table('workshop_conditions')->get()->groupBy('product_id')->map->keyBy('stage_id');
+
+        return [$stages, $steps, $conditions];
+    }
+
     public function production(Request $request)
     {
+        // Older shortage links used /production?line=…#new.
+        if ($request->filled('line')) {
+            return redirect()->route('workshop.production.new', ['line' => $request->integer('line')]);
+        }
+
+        [$stages, $steps, $conditions] = $this->productionSetup();
+        $products = $request->user()->isAdmin()
+            ? Product::with('optionGroups.values')->where('is_active', true)->inDisplayOrder()->get()
+            : collect();
+        $needs = collect($this->stock->needs())->sortByDesc('missing')->values()->map(function ($row) use ($steps, $conditions, $stages) {
+            $options = json_decode($row['line']->options, true);
+            $parts = explode(' · ', $row['line']->label);
+            $row['name'] = implode(' · ', array_splice($parts, 0, isset($options['color']) ? 2 : 1));
+            $row['details'] = implode(' · ', $parts);
+            $row['inProduction'] = array_sum($row['working']);
+            if ($row['missing']) {
+                $product = $row['line']->product_id;
+                foreach ($steps->get($product, []) as $step) {
+                    $condition = $conditions[$product][$step->stage_id] ?? null;
+                    if (! $condition || ($options[$condition->group_id] ?? null) === $condition->option_id) {
+                        $row['firstStage'] = $stages[$step->stage_id]->name_ar;
+                        break;
+                    }
+                }
+            }
+
+            return $row;
+        });
+        $totals = [
+            'demand' => $needs->sum('demand'), 'ready' => $needs->sum('ready'),
+            'working' => $needs->sum('inProduction'), 'missing' => $needs->sum('missing'),
+        ];
+        $batches = DB::table('workshop_batches')->whereNotExists(fn ($query) => $query->selectRaw('1')
+            ->from('workshop_stock_entries')->whereColumn('batch_id', 'workshop_batches.id'))
+            ->orderByDesc('id')->paginate(20)->fragment('history');
+
+        return view('inventory_sashes.workshop.production', compact('products', 'stages', 'needs', 'totals', 'steps', 'conditions', 'batches'));
+    }
+
+    public function createBatch(Request $request)
+    {
+        [$stages, $steps, $conditions] = $this->productionSetup();
         $products = Product::with(['colors', 'optionGroups.values'])->where('is_active', true)->inDisplayOrder()->get();
-        $stages = DB::table('production_stages')->orderBy('name_ar')->get()->keyBy('id');
-        $needs = collect($this->stock->needs())->sortByDesc('missing')->values()->all();
-        $prefill = collect($needs)->first(fn ($row) => $row['line']->id === $request->integer('line') && $row['missing']);
-        $steps = DB::table('product_stages')->orderBy('position')->get()->groupBy('product_id');
-        $conditions = DB::table('workshop_conditions')->get()->groupBy('product_id')->map->pluck('option_id', 'stage_id');
+        $line = $request->integer('line');
+        $prefill = $line ? collect($this->stock->needs())->first(fn ($row) => $row['line']->id === $line && $row['missing']) : null;
         $materials = DB::table('product_stage_materials as m')->join('stock_items as i', 'm.stock_item_id', 'i.id')
             ->get(['m.product_stage_id', 'm.quantity_per_piece', 'i.name', 'i.unit', 'i.quantity'])->groupBy('product_stage_id');
-        $batches = DB::table('workshop_batches')->orderByDesc('id')->paginate(20);
 
-        return view('inventory_sashes.workshop.production', compact('products', 'stages', 'needs', 'prefill', 'steps', 'conditions', 'materials', 'batches'));
+        return view('inventory_sashes.workshop.production-create', compact('products', 'stages', 'steps', 'conditions', 'materials', 'prefill'));
     }
 
     public function stage(int $stage, Request $request)
@@ -192,17 +296,53 @@ class WorkshopController extends Controller
 
     public function assign(Request $request)
     {
-        $this->work->assign($request->validate(self::TASK + ['unit_id' => 'required|integer|min:1', 'worker_id' => 'nullable|integer|min:1']), $request->user()->id);
+        $data = $request->validate(self::TASK + ['unit_id' => 'required|integer|min:1', 'worker_id' => 'nullable|integer|min:1']);
+        $this->work->assign($data, $request->user()->id);
 
-        return back()->with('success', 'تم تحديث توزيع القطع.');
+        return $this->assignmentResult($data);
+    }
+
+    public function assignSplit(Request $request)
+    {
+        $data = $request->validate([
+            'stage_id' => 'required|integer|min:1',
+            'variant' => 'required|string|size:64',
+            'snapshot' => 'required|string|size:64',
+            'allocations' => 'required|array',
+            'allocations.*' => 'nullable|integer|min:0',
+        ], [
+            'allocations.required' => 'اكتب كمية لموظف واحد على الأقل.',
+            'allocations.*.integer' => 'أدخل عددًا صحيحًا من القطع لكل موظف.',
+            'allocations.*.min' => 'لا يمكن توزيع كمية سالبة.',
+        ]);
+        $allocations = array_filter(array_map('intval', $data['allocations']));
+        $remaining = $this->work->assignSplit($data['stage_id'], $data['variant'], $data['snapshot'], $allocations);
+        $quantity = array_sum($allocations);
+        $pieces = $quantity.($quantity >= 3 && $quantity <= 10 ? ' قطع' : ' قطعة');
+
+        return back()->with('success', "تم توزيع $pieces. المتبقي بدون توزيع $remaining.");
     }
 
     public function assignNext(Request $request)
     {
-        $this->work->assignNext($request->validate(['variant' => 'required|string|size:64', 'worker_id' => 'required|integer|min:1',
-            'stage_id' => 'required|integer|min:1', 'quantity' => 'required|integer|between:1,10000']));
+        $data = $request->validate(['variant' => 'required|string|size:64', 'worker_id' => 'required|integer|min:1',
+            'stage_id' => 'required|integer|min:1', 'quantity' => 'required|integer|between:1,10000']);
+        $this->work->assignNext($data);
 
-        return back()->with('success', 'تم توزيع القطع حسب أولوية دخول الطلبات.');
+        return $this->assignmentResult($data);
+    }
+
+    private function assignmentResult(array $data)
+    {
+        $quantity = (int) $data['quantity'];
+        $pieces = $quantity.($quantity >= 3 && $quantity <= 10 ? ' قطع' : ' قطعة');
+        if (empty($data['worker_id'])) {
+            return back()->with('success', "أُعيدت $pieces إلى قائمة انتظار التوزيع.");
+        }
+        $worker = DB::table('users')->where('id', $data['worker_id'])->value('name');
+        $stage = DB::table('production_stages')->where('id', $data['stage_id'])->value('name_ar');
+
+        return back()->with('success', "تم إسناد $pieces إلى $worker في مرحلة $stage.");
     }
 
     public function report(Request $request)

@@ -1,18 +1,31 @@
 @extends('inventory_sashes.workshop.layout')
 @php($p = request()->attributes->get('workshop'))
-@section('title', $p['admin'] ? 'إدارة المشغل' : 'المهام والمتابعة')
+@section('title', match ($view) {
+    'tasks', 'assigned', 'unassigned' => 'توزيع العمل',
+    'approvals', 'reports' => 'اعتماد الإنجازات',
+    'help', 'answered' => 'طلبات المساعدة',
+    default => 'المهام والمتابعة',
+})
+@if(isset($tasks) && $manager)
+    @push('styles')
+        <link rel="stylesheet" href="{{ asset('assets/css/workshop-tasks.css') }}?v={{ filemtime(public_path('assets/css/workshop-tasks.css')) }}">
+    @endpush
+@endif
 @section('actions')
-    @if($manager)<a class="ws-button" href="{{ route('workshop.production') }}#new">أمر إنتاج جديد</a>@endif
-    @if($p['sales'])<a class="ws-button ghost" href="{{ route('workshop.orders') }}#create">طلب زبون جديد</a>@endif
+    @if($manager)<a class="ws-button" href="{{ route('workshop.production.new') }}">أمر إنتاج جديد</a>@endif
+    @if($p['sales'])<a class="ws-button ghost" href="{{ route('workshop.order.new') }}">طلب زبون جديد</a>@endif
     @if(!$p['admin'] && ($p['collect'] || $p['dispatch']))<a href="{{ route('workshop.orders') }}">فتح قائمة التجميع والتوصيل</a>@endif
 @endsection
 @section('workshop_content')
 @if($p['admin'])
-    <nav class="ws-tabs" aria-label="أقسام المشغل">
-        @foreach(['tasks'=>'كل المهام','unassigned'=>'غير موزّع','approvals'=>'بانتظار الاعتماد','reports'=>'سجل الإنجازات','help'=>'بانتظار الرد','answered'=>'الردود السابقة'] as $key=>$label)
-            <a href="{{ route('workshop.index',['view'=>$key]) }}" @if($view===$key) aria-current="page" @endif>{{ $label }}</a>
-        @endforeach
-    </nav>
+    @unless(isset($tasks))
+        <nav class="ws-tabs" aria-label="أقسام المشغل">
+            @php($tabs = isset($tickets) ? ['help'=>'بانتظار الرد', 'answered'=>'الردود السابقة'] : ['approvals'=>'بانتظار الاعتماد', 'reports'=>'سجل الإنجازات'])
+            @foreach($tabs as $key => $label)
+                <a href="{{ route('workshop.index', ['view' => $key]) }}" @if($view === $key) aria-current="page" @endif>{{ $label }}</a>
+            @endforeach
+        </nav>
+    @endunless
 @else
 <div class="grid">
     <section><p>{{ $manager ? 'قطع بانتظار العمل أو التوزيع' : 'القطع المطلوبة منك' }}</p><div class="metric">{{ $tasks->count() }}</div></section>
@@ -22,9 +35,6 @@
         @else<div class="metric">0</div>@endif
     </section>
 </div>
-@endif
-@if(!empty($shortages))
-    <div class="notice warn">تحتاج الطلبات المفتوحة إلى إنتاج {{ $shortages }} قطعة إضافية. <a href="{{ route('workshop.production') }}">استعراض النقص حسب المنتج والمرحلة</a></div>
 @endif
 @if(isset($tickets) && ($p['admin'] || $tickets->count()))
 <section id="help" class="stack">
@@ -54,101 +64,12 @@
 </section>
 @endif
 @isset($tasks)
-<section class="stack" id="tasks">
-    <h2>{{ $manager ? 'توزيع العمل حسب المرحلة والمنتج' : 'مهامي حسب المرحلة والمنتج' }} · {{ $tasks->count() }} قطعة</h2>
-    @if($categories)
-        @php($byStage = collect($categories)->filter(fn ($item, $key) => str_starts_with($key, 'stage-')))
-        @php($byProduct = collect($categories)->diffKeys($byStage))
-        <div class="ws-row">
-            <a class="tag ghost" href="{{ route('workshop.index', request()->only('view')) }}#tasks">الكل</a>
-            @foreach($byStage as $id=>$category)
-                <a @class(['tag', 'ghost'=>request('category')!==$id, 'warn'=>request('category')===$id]) href="{{ route('workshop.index',['category'=>$id] + request()->only('view')) }}#tasks">{{ $category['label'] }} × {{ $category['quantity'] }}</a>
-            @endforeach
-        </div>
-        @if($byProduct->isNotEmpty())
-            <details @if(!$manager || $byProduct->has(request('category'))) open @endif>
-                <summary>حسب اللون ونوع المنتج</summary>
-                <div class="ws-row">
-                    @foreach($byProduct as $id=>$category)
-                        <a @class(['tag','warn'=>request('category')===$id]) href="{{ route('workshop.index',['category'=>$id] + request()->only('view')) }}#tasks">{{ $category['label'] }} × {{ $category['quantity'] }}</a>
-                    @endforeach
-                </div>
-            </details>
-        @endif
+<section @class(['stack' => !$manager, 'ws-distribution' => $manager]) id="tasks">
+    @if($manager)
+        @include('inventory_sashes.workshop.distribution')
+    @else
+        @include('inventory_sashes.workshop.employee-tasks')
     @endif
-    @forelse($groups as $key=>$items)
-        @php($first = $items->first())
-        @php($available = $items->whereNotNull('line_id')->whereNull('worker_id')->count())
-        <details class="nest" id="group-{{ $key }}" @if(request('group')===$key || request()->filled('category') || ($view === 'unassigned' && $groups->count() === 1)) open @endif>
-            <summary><span class="tag">{{ $items->count() }} قطعة</span> {{ $first->name_ar }} · {{ $first->label }}</summary>
-            @if($manager && $available>1)
-                <div class="panel stack">
-                    <b>توزيع قطع الطلبات حسب الأقدم · {{ $available }} غير موزّعة</b>
-                    <form class="fields" method="post" action="{{ route('workshop.assign-next') }}">@csrf
-                        <input type="hidden" name="variant" value="{{ $first->variant }}">
-                        <input type="hidden" name="stage_id" value="{{ $first->stage_id }}">
-                        <label>الموظف<select required name="worker_id"><option value="">اختر الموظف</option>
-                            @foreach($workers->get($first->stage_id,[]) as $worker)<option value="{{ $worker->id }}">{{ $worker->name }}</option>@endforeach
-                        </select></label>
-                        <label class="short">الكمية<input name="quantity" required type="number" min="1" max="{{ min(10000,$available) }}"></label>
-                        <button>توزيع الدفعة</button>
-                    </form>
-                </div>
-            @endif
-            @foreach($pages[$key] as $pile)
-                @php($unit = $pile->first())
-                @php($line = $lines->get($unit->line_id))
-                @php($place = $places->get($unit->location_id))
-                <div class="panel stack">
-                    <div class="ws-row">
-                        <b>أمر #{{ $unit->batch_id }}</b> · {{ $pile->count() }} قطعة
-                        @if($manager)<span class="tag">{{ $unit->name ?: 'غير موزّع' }}</span>@endif
-                        @if($line) طلب #{{ $line->order_id }} · قطعة #{{ $unit->id }} @endif
-                        @if($place)<span class="push">من {{ $place->stand }} {{ $place->shelf }}</span>@endif
-                    </div>
-                    @if($line?->details)<div class="copy">{{ $line->details }}</div>@endif
-                    @if($line?->attachment)<a target="_blank" rel="noopener" href="{{ route('workshop.file',$unit->line_id) }}">عرض الصورة المرفقة</a>@endif
-                    @foreach(json_decode($line?->images ?? '[]') as $index => $image)
-                        <a href="{{ route('workshop.file',[$line->id,'image'=>$index]) }}" target="_blank" rel="noopener">عرض صورة · {{ $image->label }}</a>
-                    @endforeach
-                    @if($manager)
-                        <form method="post" class="fields" action="{{ route('workshop.assign') }}">@csrf
-                            @include('inventory_sashes.workshop.task')
-                            <label>الموظف<select name="worker_id" @required(!$unit->worker_id)><option value="">{{ $unit->worker_id ? 'إلغاء التعيين' : 'اختر الموظف' }}</option>
-                            @foreach($workers->get($unit->stage_id,[]) as $worker)<option value="{{ $worker->id }}" @selected($unit->worker_id === $worker->id)>{{ $worker->name }}</option>@endforeach
-                            </select></label>
-                            <button class="ghost">{{ $unit->worker_id ? 'تحديث التوزيع' : 'تسليم للموظف' }}</button>
-                        </form>
-                    @endif
-                    @if($manager)<details><summary>تسجيل الإنجاز بالنيابة عن الموظف</summary>@endif
-                    <form action="{{ route('workshop.report') }}" method="post" class="fields">@csrf
-                        <input type="hidden" name="submission" value="{{ Str::uuid() }}">
-                        @include('inventory_sashes.workshop.task')
-                        @if($manager && !$unit->worker_id)
-                            <label>أنجز العمل<select required name="worker_id"><option value="">اختر الموظف</option>
-                            @foreach($workers->get($unit->stage_id,[]) as $worker)<option value="{{ $worker->id }}">{{ $worker->name }}</option>@endforeach
-                            </select></label>
-                        @endif
-                        @include('inventory_sashes.workshop.destination',['orderId'=>$line?->order_id])
-                        <button>تسجيل الإنجاز</button>
-                    </form>
-                    @if($manager)</details>@endif
-                    @if($unit->worker_id === auth()->id())
-                        <details><summary>طلب مساعدة</summary>
-                            <form method="post" action="{{ route('workshop.help') }}" class="fields">@csrf
-                                @include('inventory_sashes.workshop.task')
-                                <label>شو بدّه توضيح؟<input name="question" required maxlength="2000"></label>
-                                <button class="ghost">إرسال للمتابعة</button>
-                            </form>
-                        </details>
-                    @endif
-                </div>
-            @endforeach
-            @include('inventory_sashes.workshop.pages',['pages'=>$pages[$key]])
-        </details>
-    @empty
-        <p>{{ $view === 'unassigned' ? 'لا توجد قطع بانتظار التوزيع.' : 'لا توجد مهام مفتوحة حاليًا.' }}</p>
-    @endforelse
     @if($stages->count())
         <details class="entry"><summary>سجّل إنجازًا من كمية غير موزّعة للمخزون</summary>
             <form action="{{ route('workshop.report') }}" method="post" class="fields">@csrf

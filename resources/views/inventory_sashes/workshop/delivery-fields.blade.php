@@ -1,51 +1,44 @@
-<div class="fields">
-    <label>مكان التسليم
-        <select name="delivery_target" id="delivery-target">
-            <option value="home">عنوان الزبون</option>
-            <option value="group" @selected(old('delivery_target')==='group')>عنوان المجموعة من الكود</option>
-        </select>
-    </label>
-    <label data-destination>المحافظة<select name="governorate_id" required></select></label>
-    <label data-destination>المدينة<select name="city_id" required></select></label>
-    <label data-destination>الحي<select name="area_id" required></select></label>
-    <label data-destination>تفاصيل العنوان<input name="address" maxlength="250" value="{{ old('address') }}"></label>
+@php
+    $place = old('delivery_target', 'home');
+    $places = ['home' => ['عنوان الزبون', 'home-outline'], 'university' => ['جامعة', 'school-outline'], 'college' => ['كلية', 'domain']];
+    if (!is_string($place) || !isset($places[$place])) $place = 'home';
+@endphp
+<fieldset id="delivery-target">
+    <legend>مكان التوصيل</legend>
+    <div class="ws-places">
+        @foreach($places as $type => [$name, $icon])
+            <label>
+                <input type="radio" name="delivery_target" value="{{ $type }}" @checked($place === $type)>
+                <i class="mdi mdi-{{ $icon }}" aria-hidden="true"></i>
+                {{ $name }}
+            </label>
+        @endforeach
+    </div>
+</fieldset>
+<div class="fields" data-place="home" @if($place !== 'home') hidden @endif>
+    <label>المحافظة<select name="governorate_id" data-old="{{ old('governorate_id') }}" required></select></label>
+    <label>المدينة<select name="city_id" data-old="{{ old('city_id') }}" required></select></label>
+    <label>الحي<select name="area_id" data-old="{{ old('area_id') }}" required></select></label>
+    <label>تفاصيل العنوان<input name="address" maxlength="250" value="{{ old('address') }}" placeholder="الشارع ورقم المبنى"></label>
 </div>
-<script>
-(() => {
-    const target = document.getElementById('delivery-target');
-    const fields = [...target.form.querySelectorAll('[data-destination] select')];
-    const paths = ['governorates','cities','areas'];
-    const original = @json([old('governorate_id'),old('city_id'),old('area_id')]);
-    let version = 0;
-    async function load(level, restore = false) {
-        const current = ++version;
-        for (const field of fields.slice(level)) field.replaceChildren(new Option('اختر',''));
-        if (level && !fields[level-1].value) return;
-        const field = fields[level];
-        try {
-            const response = await fetch('/api/v1/locations/' + paths[level] + (level ? '/' + fields[level-1].value : ''));
-            const { data } = await response.json();
-            if (current !== version) return;
-            for (const item of data) field.add(new Option(item.name_ar || item.name_en, item.id));
-            if (restore && original[level]) {
-                field.value = original[level];
-                if (level < 2) load(level+1,true);
-            }
-        } catch {
-            if (current === version) field.replaceChildren(new Option('تعذّر التحميل، حدّث الصفحة',''));
-        }
-    }
-    function toggle() {
-        const grouped = target.value === 'group';
-        for (const label of target.form.querySelectorAll('[data-destination]')) {
-            label.hidden = grouped;
-            label.querySelector('select,input').disabled = grouped;
-        }
-        if (!grouped && !fields[0].length) load(0,true);
-    }
-    fields[0].onchange = () => load(1);
-    fields[1].onchange = () => load(2);
-    target.onchange = toggle;
-    toggle();
-})();
-</script>
+@foreach($campuses as $type => $items)
+    @php($name = $type === 'college' ? 'الكلية' : 'الجامعة')
+    <div class="ws-campus" data-place="{{ $type }}" @if($place !== $type) hidden @endif>
+        <label for="campus-{{ $type }}">اسم {{ $name }}</label>
+        <select id="campus-{{ $type }}" name="institution_id" required @disabled($place !== $type)
+                data-search-select="ابحث باسم {{ $name }}" aria-describedby="campus-address">
+            <option value="">اختر {{ $name }}</option>
+            @foreach($items as $item)
+                <option value="{{ $item->id }}" @selected($place === $type && (string) old('institution_id') === (string) $item->id)
+                        data-address="{{ implode('، ', array_unique(array_filter([$item->governorate, $item->town, $item->area]))) }}">{{ $item->name }}</option>
+            @endforeach
+        </select>
+        @if($items->isEmpty())<p class="notice warn">لا توجد أسماء مسجّلة في هذه القائمة.</p>@endif
+    </div>
+@endforeach
+<p id="campus-address" role="status" hidden></p>
+<div class="notice" id="group-address" hidden>
+    <input type="hidden" name="delivery_target" value="group" disabled>
+    <strong>عنوان توصيل المجموعة</strong>
+    <div></div>
+</div>

@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 
 /** Search keys only. Never apply these rules to saved names or design files. */
 final class OrderSearchText
@@ -20,7 +21,7 @@ final class OrderSearchText
 
     private readonly array $bindings;
 
-    public function __construct(Builder $query, string $search)
+    public function __construct(Builder|QueryBuilder $query, string $search)
     {
         $expression = 'LOWER(%s)';
         $bindings = [];
@@ -59,10 +60,10 @@ final class OrderSearchText
         return strtr(mb_strtolower($text, 'UTF-8'), self::LETTERS);
     }
 
-    public function whereAny(Builder $query, string ...$columns): void
+    public function whereAny(Builder|QueryBuilder $query, string ...$columns): void
     {
-        $query->where(function (Builder $fields) use ($columns) {
-            $grammar = $fields->getQuery()->getGrammar();
+        $query->where(function (Builder|QueryBuilder $fields) use ($columns) {
+            $grammar = $fields->getConnection()->getQueryGrammar();
             foreach ($columns as $column) {
                 $fields->orWhereRaw(sprintf($this->expression, $grammar->wrap($column)), $this->bindings);
             }

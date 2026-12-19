@@ -1,9 +1,12 @@
 <?php
 
+use App\Http\Controllers\DiscountCodeController;
 use App\Http\Controllers\InventorySashes\WorkshopController as Work;
 use App\Http\Controllers\InventorySashes\WorkshopGroupController as Groups;
+use App\Http\Controllers\InventorySashes\WorkshopInventoryController as Inventory;
 use App\Http\Controllers\InventorySashes\WorkshopOrderController as Orders;
 use App\Http\Controllers\InventorySashes\WorkshopStaffController as Staff;
+use App\Http\Controllers\PlanWebController;
 use App\Http\Middleware\WorkshopAccess;
 use Illuminate\Support\Facades\Route;
 
@@ -17,7 +20,12 @@ Route::middleware('auth')->prefix('inventory-sashes/workshop')->name('workshop.'
         Route::get('statement', [Staff::class, 'statement'])->name('statement');
     });
     Route::middleware($access.':admin')->group(function () {
+        Route::get('product-stock/new', [Inventory::class, 'create'])->name('inventory.new');
+        Route::post('product-stock', [Inventory::class, 'store'])->name('inventory.store');
         Route::post('orders/{order}/cancel-waybill', [Orders::class, 'cancelWaybill'])->name('waybill.cancel');
+        Route::get('discount-codes', [Groups::class, 'index'])->name('discount-codes.index');
+        Route::resource('discount-codes', DiscountCodeController::class)->except(['index', 'show']);
+        Route::resource('plans', PlanWebController::class)->except('show');
         Route::get('groups', [Groups::class, 'index'])->name('groups');
         Route::get('groups/{code}', [Groups::class, 'show'])->name('group');
         Route::post('groups/{code}/approve', [Groups::class, 'approve'])->name('group.approve');
@@ -31,16 +39,25 @@ Route::middleware('auth')->prefix('inventory-sashes/workshop')->name('workshop.'
         Route::post('condition', [Work::class, 'condition'])->name('condition');
     });
     Route::middleware($access.':supervise')->group(function () {
+        Route::get('product-stock', [Inventory::class, 'index'])->name('inventory');
+        Route::get('product-stock/{variant}', [Inventory::class, 'units'])->where('variant', '[a-f0-9]{64}')->name('inventory.units');
         Route::get('production', [Work::class, 'production'])->name('production');
+        Route::get('production/create', [Work::class, 'createBatch'])->name('production.new');
         Route::post('batches', [Work::class, 'start'])->name('batch');
         Route::post('assign', [Work::class, 'assign'])->name('assign');
+        Route::post('assign-split', [Work::class, 'assignSplit'])->name('assign-split');
         Route::post('assign-next', [Work::class, 'assignNext'])->name('assign-next');
     });
     Route::post('help/{ticket}', [Work::class, 'answer'])->middleware($access.':follow')->name('answer');
+    Route::get('orders/create', [Orders::class, 'createForm'])->middleware($access.':sales')->name('order.new');
+    Route::get('orders/discount', [Orders::class, 'discount'])->middleware($access.':sales')->name('order.discount');
     Route::middleware($access.':sales,follow,collect,dispatch,supervise')->group(function () {
         Route::get('orders', [Orders::class, 'index'])->name('orders');
-        Route::get('orders/{order}', [Orders::class, 'show'])->name('order');
+        Route::get('orders/export', [Orders::class, 'export'])->name('orders.export');
+        Route::get('orders/{order}', [Orders::class, 'show'])->whereNumber('order')->name('order');
     });
+    Route::get('shipments/{shipment}', [Orders::class, 'shipment'])->whereNumber('shipment')
+        ->middleware($access.':follow,dispatch')->name('shipment');
     Route::post('orders', [Orders::class, 'create'])->middleware($access.':sales')->name('order.create');
     Route::post('orders/{order}/pick/{unit}', [Orders::class, 'pick'])->middleware($access.':collect')->name('pick');
     Route::post('orders/{order}/waybill', [Orders::class, 'waybill'])->middleware($access.':dispatch')->name('waybill');

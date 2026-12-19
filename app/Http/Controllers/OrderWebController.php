@@ -250,8 +250,15 @@ class OrderWebController extends Controller
         // 🚨 8) نظام تنبيهات خصم المجموعات 🚨
         // =========================
         $groupWarning = null;
+        $groupOrders = null;
 
-        if ($order->discountCode && $order->discountCode->is_group) {
+        if ($order->isGroupOrder()) {
+            // Discount group membership spans shipping batches and is independent of the display name.
+            $groupOrders = $order->discountCode->orders()->notCanceled()
+                ->visibleInOrderList($authUser)
+                ->orderBy('id')
+                ->get(['id', 'username_ar', 'username_en', 'status']);
+
             // Group progress must never recalculate the saved order price.
             $group = $this->discountDetails->groupStats($order->discountCode);
             if ($group['incomplete'] && $order->group_pricing_batch_id === null) {
@@ -284,12 +291,13 @@ class OrderWebController extends Controller
 
             // Config الحالات
             'statusConfigHeader' => $statusConfig,
-            'statusConfig' => $statusConfig,
+            'statusConfig' => $this->statusConfig(),
             'currentStatusHeader' => $currentStatusHeader,
             'canChangeStatusHeader' => $canChangeStatusHeader,
             'canChangeDesignerHeader' => $canChangeDesignerHeader,
             'designerNameHeader' => $designerNameHeader,
             'groupNameHeader' => $groupNameHeader,
+            'groupOrders' => $groupOrders,
             'graduateNameHeader' => $graduateNameHeader,
 
             // تبويب "معلومات الخريج"
@@ -477,21 +485,9 @@ class OrderWebController extends Controller
             'city',
         ])->withExists(['notes' => fn ($notes) => $notes->where('content', '<>', '')]);
 
-        $authUser = auth()->user();
-        if ($authUser->isDesigner() && ! $authUser->canManageOrders()) {
-            if ($request->query('from') === 'dashboard' && is_string($statusFilter)
-                && array_key_exists($statusFilter, $this->statusConfig())) {
-                $query->visibleOnDashboard($authUser);
-            } else {
-                $query->whereNotIn('status', [Order::STATUS_PREPARING, Order::STATUS_OUT_FOR_DELIVERY]);
-            }
-            if ($authUser->isPenalized()) {
-                $query->where(function ($q) {
-                    $q->whereNotNull('designer_id')
-                        ->orWhere('status', '!=', 'new_order');
-                });
-            }
-        }
+        $fromDashboard = $request->query('from') === 'dashboard' && is_string($statusFilter)
+            && array_key_exists($statusFilter, $this->statusConfig());
+        $query->visibleInOrderList($request->user(), $fromDashboard);
 
         if (! empty($designerFilter)) {
             if ($designerFilter === 'unassigned') {

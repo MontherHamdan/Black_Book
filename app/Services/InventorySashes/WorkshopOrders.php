@@ -6,6 +6,7 @@ use App\Models\InventorySashes\Product;
 use App\Models\Plan;
 use App\Models\User;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
@@ -53,13 +54,24 @@ class WorkshopOrders
         return DB::query()->fromSub($orders, 'orders_with_progress');
     }
 
+    /** One list of products per order, including all lines when filtering by a single product. */
+    public static function productNames(Collection $orders): Collection
+    {
+        return DB::table('workshop_lines as l')->join('products as p', 'p.id', 'l.product_id')
+            ->whereIn('l.order_id', $orders->pluck('id'))
+            ->groupBy('l.order_id', 'p.id', 'p.name', 'p.order_display')
+            ->orderByRaw('p.order_display IS NULL')->orderBy('p.order_display')->orderBy('p.id')
+            ->get(['l.order_id', 'p.name'])->groupBy('order_id')
+            ->map(fn ($lines) => $lines->pluck('name')->join('، '));
+    }
+
     public function create(array $input, ?User $user): int
     {
         $files = [];
         try {
             return DB::transaction(function () use ($input, $user, &$files) {
                 $web = $user === null;
-                $checkout = $web || isset($input['code']) || isset($input['delivery_target']);
+                $checkout = $web || isset($input['code']) || isset($input['delivery_target']) || isset($input['expected_cents']);
                 $code = $this->pricing->code($input['code'] ?? null, true);
                 $ids = array_merge(array_column($input['lines'], 'product_id'), $input['gifts'] ?? []);
                 $products = Product::whereIn('id', $ids)
@@ -121,7 +133,7 @@ class WorkshopOrders
                     }
                     $details = [];
                     $images = [];
-                    if ($web) {
+                    if ($checkout || isset($line['basic'])) {
                         foreach ($product->questions as $question) {
                             $value = $line['basic'][$question->id] ?? null;
                             WorkshopStock::check(filled($value), 'أكمل حقل '.$question->prompt);
@@ -141,14 +153,14 @@ class WorkshopOrders
                         }
                         $value = $line['answers'][$question->id] ?? null;
                         $image = $path && in_array($question->answer_type, ['image', 'both']);
-                        if ($web && isset($line['images'][$question->id]) && in_array($question->answer_type, ['image', 'both'])) {
+                        if (isset($line['images'][$question->id]) && in_array($question->answer_type, ['image', 'both'])) {
                             $file = $line['images'][$question->id]->store('workshop', 'local');
                             WorkshopStock::check((bool) $file, 'تعذّر حفظ الصورة.');
                             $files[] = $file;
                             $images[] = ['label' => $question->prompt, 'path' => $file];
                             $image = true;
                         }
-                        if ($web && $question->is_required && $question->answer_type === 'both') {
+                        if ($checkout && $question->is_required && $question->answer_type === 'both') {
                             WorkshopStock::check($image && filled($value), 'أكمل النص والصورة لحقل '.$question->prompt);
                         }
                         WorkshopStock::check(! $question->is_required || $image || ($question->answer_type !== 'image' && filled($value)), 'أكمل حقل '.$question->prompt);
@@ -164,7 +176,11 @@ class WorkshopOrders
                         'details' => trim(implode("\n", $details)), 'attachment' => $path,
                     ]);
                     if ($route['stock_steps'] === 0) {
-                        $this->stock->batch($spec, $route, $line['quantity'], $user?->id, Str::uuid()->toString(), $id);
+                        $this->stock->allocate($spec['variant']);
+                        $remaining = $line['quantity'] - DB::table('workshop_units')->where('line_id', $id)->count();
+                        if ($remaining > 0) {
+                            $this->stock->batch($spec, $route, $remaining, $user?->id, Str::uuid()->toString(), $id);
+                        }
                     } else {
                         $variants[$spec['variant']] = true;
                     }
@@ -182,7 +198,7 @@ class WorkshopOrders
                         DB::table('workshop_orders')->where('id', $order)
                             ->update(['subtotal_cents' => $subtotal, 'discount_cents' => $discount]);
                     }
-                    if ($web && (int) $input['expected_cents'] !== $subtotal - $discount) {
+                    if (($web || isset($input['expected_cents'])) && (int) $input['expected_cents'] !== $subtotal - $discount) {
                         throw ValidationException::withMessages([
                             'expected_cents' => 'تغيّر السعر. راجع المجموع قبل تأكيد الطلب مجددًا.',
                         ]);
@@ -200,9 +216,9 @@ class WorkshopOrders
         }
     }
 
-    public function location(array $data): void
+    public function location(array $data): int
     {
-        DB::transaction(function () use ($data) {
+        return DB::transaction(function () use ($data) {
             $shelf = $data['shelf'] ?? '';
             $order = $data['order_id'] ?? null;
             if ($order) {
@@ -212,7 +228,7 @@ class WorkshopOrders
             $stand = DB::table('workshop_locations')->where('stand', $data['stand'])->lockForUpdate()->get();
             WorkshopStock::check($stand->isEmpty() || ($shelf !== '' && ! $stand->contains('shelf', '')), 'الستاند محجوز بالكامل أو يحتوي رفوفًا.');
             WorkshopStock::check(! $stand->contains('shelf', $shelf), 'هذا الرف مسجّل مسبقًا.');
-            DB::table('workshop_locations')->insert(['stand' => $data['stand'], 'shelf' => $shelf,
+            return DB::table('workshop_locations')->insertGetId(['stand' => $data['stand'], 'shelf' => $shelf,
                 'kind' => $data['kind'], 'order_id' => $order]);
         }, 3);
     }
@@ -226,7 +242,7 @@ class WorkshopOrders
             }
             $place = DB::table('workshop_locations')->where('id', $location)->lockForUpdate()->first();
             abort_unless($place, 404);
-            WorkshopStock::check(! DB::table('workshop_units')->where('location_id', $location)->whereNull('picked_at')->exists()
+            WorkshopStock::check(! DB::table('workshop_units')->where('location_id', $location)->whereNull('picked_at')->whereNull('withdrawal_id')->exists()
                 && ! DB::table('workshop_reports')->where('location_id', $location)->where('status', 'pending')->exists(),
                 'لا يمكن تغيير حجز موقع عليه قطع أو إنجازات بانتظار الاعتماد.');
             DB::table('workshop_locations')->where('id', $location)->update(['order_id' => $order]);

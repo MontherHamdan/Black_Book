@@ -45,6 +45,10 @@ const SashSelect = {
                         search.placeholder = select.dataset.searchSelect;
                         search.setAttribute('aria-label', select.dataset.searchSelect);
                         search.focus();
+                        // After Escape, Select2 can ignore the next paste until it sees a keystroke.
+                        if (select.dataset.field === 'product_id' && !search.value) {
+                            search.dispatchEvent(new Event('input'));
+                        }
                     }
                 }, 0);
             });

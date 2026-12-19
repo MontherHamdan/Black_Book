@@ -79,6 +79,57 @@
             cursor: zoom-in;
         }
 
+        .order-group-chip .order-header-main,
+        .order-group-chip .order-header-body {
+            min-width: 0;
+        }
+
+        .order-group-chip .order-header-icon,
+        .order-group-trigger {
+            flex-shrink: 0;
+        }
+
+        .order-group-trigger {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 4px 9px;
+            border: 0;
+            border-radius: 20px;
+            background: #e0e7ff;
+            color: #3730a3;
+            font-weight: 700;
+        }
+
+        .order-group-trigger::after {
+            content: "";
+            position: absolute;
+            inset: 0;
+            z-index: 2;
+            border-radius: 18px;
+        }
+
+        .order-group-trigger:hover::after,
+        .order-group-trigger:focus-visible::after {
+            box-shadow: inset 0 0 0 2px #6366f1;
+        }
+
+        #groupOrdersModal [aria-current="page"] {
+            color: #312e81;
+            background: #eef2ff;
+        }
+
+        #groupOrdersModal .badge {
+            background: #4338ca;
+        }
+
+        #groupOrdersModal .btn-outline-primary {
+            --ct-btn-color: #4338ca;
+            --ct-btn-border-color: #a5b4fc;
+            --ct-btn-hover-bg: #4338ca;
+            --ct-btn-hover-border-color: #4338ca;
+        }
+
         /* 🔹 Order Page Header & Top Bar */
         .order-page-header {
             background: linear-gradient(135deg, #ffffff 0%, #f8fafc 100%) !important;
@@ -620,31 +671,34 @@
                 </div>
 
                 {{-- 👥 اسم المجموعة --}}
-                <div class="order-header-chip order-header-chip-muted position-relative">
+                <div class="order-header-chip order-header-chip-muted order-group-chip position-relative gap-2">
                     <div class="order-header-main">
                         <div class="order-header-icon">
                             <i class="fas fa-users"></i>
                         </div>
                         <div class="order-header-body">
                             <span class="order-header-label">المجموعة</span>
-                            <span class="order-header-value d-flex align-items-center gap-2">
-                                @if ($groupNameHeader)
-                                    {{ $groupNameHeader }}
-                                    {{-- 🚨 أيقونة التحذير (تفتح المودال) --}}
-                                    @if (isset($groupWarning))
-                                        <button type="button" class="btn btn-link p-0 border-0 text-danger"
-                                            data-bs-toggle="modal" data-bs-target="#groupWarningModal"
-                                            title="تفاصيل التنبيه"
-                                            style="animation: pulse 1.5s infinite; line-height:1;">
-                                            <i class="fas fa-exclamation-triangle fa-lg"></i>
-                                        </button>
-                                    @endif
-                                @else
-                                    <span class="text-muted">غير متوفر</span>
-                                @endif
+                            <span class="order-header-value {{ $groupNameHeader === null ? 'text-muted' : '' }}">
+                                {{ $groupNameHeader ?? 'غير متوفر' }}
                             </span>
                         </div>
                     </div>
+                    @if (isset($groupOrders))
+                        <button type="button" class="order-group-trigger" data-bs-toggle="modal"
+                            data-bs-target="#groupOrdersModal" aria-controls="groupOrdersModal" aria-haspopup="dialog"
+                            aria-label="عرض طلبات مجموعة {{ $groupNameHeader }}" title="عرض طلبات المجموعة">
+                            {{ $groupOrders->count() }}
+                            <i class="fas fa-chevron-down fa-xs" aria-hidden="true"></i>
+                        </button>
+                    @endif
+                    @if (isset($groupWarning))
+                        <button type="button" class="btn btn-link p-0 border-0 text-danger position-relative"
+                            data-bs-toggle="modal" data-bs-target="#groupWarningModal"
+                            title="تفاصيل التنبيه" aria-label="تفاصيل تنبيه الخصم"
+                            style="z-index: 3; animation: pulse 1.5s infinite; line-height:1;">
+                            <i class="fas fa-exclamation-triangle fa-lg" aria-hidden="true"></i>
+                        </button>
+                    @endif
                 </div>
 
                 {{-- 🎓 اسم الخريج --}}
@@ -3262,7 +3316,10 @@
             }
         </script>
     @endif
-    {{-- Modal التنبيه الخاص بخصم المجموعة --}}
+    @if (isset($groupOrders))
+        @include('admin.order.partials.group-orders')
+    @endif
+
     {{-- Modal التنبيه الإبداعي لخصم المجموعة --}}
     @if (isset($groupWarning))
         <div class="modal fade" id="groupWarningModal" tabindex="-1" aria-hidden="true"

@@ -9,6 +9,7 @@ use App\Services\InventorySashes\WorkshopPricing;
 use App\Services\OrderDiscountDetails;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class WorkshopGroupController extends Controller
 {
@@ -16,26 +17,21 @@ class WorkshopGroupController extends Controller
 
     public function index()
     {
-        $counts = DB::table('workshop_orders')->where('is_group', true)->groupBy('discount_code_id')
-            ->selectRaw('discount_code_id, COUNT(*) AS orders_count, COUNT(*) - COUNT(shipment_id) AS pending_count');
-        $codes = DiscountCode::where('is_group', true)->with('plan')
+        $counts = DB::table('workshop_orders')->whereNotNull('discount_code_id')->groupBy('discount_code_id')
+            ->selectRaw('discount_code_id, COUNT(*) AS orders_count,
+                SUM(CASE WHEN is_group = 1 AND shipment_id IS NULL AND dispatched_at IS NULL THEN 1 ELSE 0 END) AS pending_group_orders_count');
+        $discountCodes = DiscountCode::with(['plan', 'university', 'governorate', 'city', 'area'])
             ->leftJoinSub($counts, 'counts', 'counts.discount_code_id', 'discount_codes.id')
-            ->select('discount_codes.*', 'counts.orders_count', 'counts.pending_count')
-            ->orderByDesc('pending_count')->orderByDesc('discount_codes.id')->paginate(25);
-        $individual = DiscountCode::where('is_group', false)->orderByDesc('id')->paginate(15, ['*'], 'individual');
-        $usage = DB::table('workshop_orders')->whereIn('discount_code_id', $individual->pluck('id'))
-            ->groupBy('discount_code_id')->selectRaw('discount_code_id, COUNT(*) AS usage_count')->pluck('usage_count', 'discount_code_id');
+            ->selectRaw('discount_codes.*, COALESCE(counts.orders_count, 0) AS orders_count,
+                COALESCE(counts.pending_group_orders_count, 0) AS pending_group_orders_count')
+            ->orderByDesc('discount_codes.id')->get();
         $ladder = Plan::ladder();
+        $details = $discountCodes->mapWithKeys(fn ($code) => [
+            $code->id => $this->discounts->forWorkshopCode($code, (int) $code->orders_count, $ladder),
+        ]);
+        $plans = Plan::orderBy('title')->get(['id', 'title']);
 
-        $details = [];
-        foreach ($codes as $code) {
-            $details[$code->id] = $this->discounts->forWorkshopCode($code, (int) $code->orders_count, $ladder);
-        }
-        foreach ($individual as $code) {
-            $details[$code->id] = $this->discounts->forWorkshopCode($code, (int) $usage->get($code->id, 0));
-        }
-
-        return view('inventory_sashes.workshop.groups', compact('codes', 'ladder', 'individual', 'usage', 'details'));
+        return view('admin.discount-codes.index', compact('discountCodes', 'details', 'plans') + ['discountPrefix' => 'workshop.']);
     }
 
     public function show(int $code, WorkshopPricing $pricing)
@@ -47,10 +43,24 @@ class WorkshopGroupController extends Controller
                 SUM(o.subtotal_cents - o.discount_cents) AS total, MAX(o.logestechs_order_id) AS waybill, MAX(o.dispatched_at) AS dispatched_at')
             ->orderByDesc('s.id')->get();
 
-        $review = $pricing->review($group);
+        try {
+            $review = $pricing->review($group);
+        } catch (ValidationException $exception) {
+            return redirect()->route('workshop.discount-codes.edit', $group)->withErrors($exception->errors());
+        }
+        $orders = DB::table('workshop_orders')->where('discount_code_id', $code)->where('is_group', true)
+            ->orderByRaw('shipment_id IS NOT NULL')->orderBy('id')
+            ->get(['id', 'customer', 'subtotal_cents', 'discount_cents', 'shipment_id', 'dispatched_at']);
+
+        // Approvals are already archived with their original price, including pre-audit shipments.
+        $events = DB::table('workshop_price_changes')->where('discount_code_id', $code)
+            ->selectRaw('id, created_at, active_count, discount_cents, changes, NULL AS shipment_id')
+            ->unionAll(DB::table('workshop_shipments')->where('discount_code_id', $code)
+                ->selectRaw('id, approved_at, active_count, discount_cents, NULL AS changes, id AS shipment_id'))
+            ->orderByDesc('created_at')->orderByDesc('shipment_id')->orderByDesc('id')->limit(30)->get();
         $codeDetails = $this->discounts->forWorkshopCode($group, $review['count']);
 
-        return view('inventory_sashes.workshop.group', compact('group', 'shipments', 'codeDetails') + $review);
+        return view('inventory_sashes.workshop.group', compact('group', 'shipments', 'codeDetails', 'orders', 'events') + $review);
     }
 
     public function approve(int $code, Request $request, WorkshopPricing $pricing)

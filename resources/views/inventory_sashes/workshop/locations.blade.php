@@ -1,6 +1,9 @@
 @extends('inventory_sashes.workshop.layout')
 @php($p = request()->attributes->get('workshop'))
 @section('title', 'الستاندات والرفوف')
+@section('actions')
+    @if($p['supervise'])<a class="ws-button ghost" href="{{ route('workshop.inventory') }}">مخزون المنتجات</a>@endif
+@endsection
 @section('workshop_content')
 <section class="stack">
     <h2>إضافة موقع تخزين</h2>

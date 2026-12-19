@@ -47,7 +47,7 @@ class WorkshopStock
             'options' => $encoded, 'variant' => hash('sha256', $product->id.'|'.$encoded)];
     }
 
-    public function recipe(Product $product, array $spec): array
+    public function recipe(Product $product, array $spec, bool $allowUnconfigured = false): array
     {
         $steps = ProductRecipe::read($product);
         $stages = DB::table('production_stages')->whereIn('id', array_column($steps, 'stage_id'))->get()->keyBy('id');
@@ -68,7 +68,7 @@ class WorkshopStock
             }
             $recipe[] = $step;
         }
-        self::check(count($recipe) > 0, 'حدّد مراحل الإنتاج للمنتج أولاً.');
+        self::check(count($recipe) > 0 || ($allowUnconfigured && ! $steps), 'حدّد مراحل الإنتاج للمنتج أولاً.');
 
         return ['recipe' => json_encode($recipe, JSON_THROW_ON_ERROR), 'stock_steps' => $stock];
     }
@@ -89,34 +89,58 @@ class WorkshopStock
         }, 3);
     }
 
-    public function batch(array $spec, array $route, int $quantity, ?int $creator, string $key, ?int $line = null): int
+    public function batch(array $spec, array $route, int $quantity, ?int $creator, string $key, ?int $line = null, ?int $readyLocation = null): int
     {
         $batch = DB::table('workshop_batches')->insertGetId($spec + $route + [
             'created_by' => $creator, 'submission' => $key, 'created_at' => now(), 'quantity' => $quantity,
         ]);
-        $stage = json_decode($route['recipe'], true, flags: JSON_THROW_ON_ERROR)[0]['stage_id'];
+        // A counted blank has already completed every stock step. Only personalization remains.
+        $stage = $readyLocation ? null : json_decode($route['recipe'], true, flags: JSON_THROW_ON_ERROR)[0]['stage_id'];
         for ($i = 0; $i < $quantity; $i += 250) {
             DB::table('workshop_units')->insert(array_fill(0, min(250, $quantity - $i), [
                 'batch_id' => $batch, 'stage_id' => $stage, 'line_id' => $line,
+                'location_id' => $readyLocation, 'step' => $readyLocation ? $route['stock_steps'] : 0,
             ]));
         }
 
         return $batch;
     }
 
+    public function available(string $variant): \Illuminate\Database\Query\Builder
+    {
+        return DB::table('workshop_units as u')->join('workshop_batches as b', 'b.id', 'u.batch_id')
+            ->where('b.variant', $variant)->whereNull('u.line_id')->whereNull('u.stage_id')
+            ->whereNull('u.withdrawal_id')->whereNull('u.picked_at');
+    }
+
     /** Match oldest outstanding demand against completed, unreserved blanks of the same specification. */
     public function allocate(string $variant): void
     {
-        $waiting = DB::table('workshop_lines as l')->leftJoin('workshop_units as u', 'u.line_id', 'l.id')
+        $waiting = DB::table('workshop_lines as l')->join('workshop_orders as o', 'o.id', 'l.order_id')
+            ->whereNull('o.dispatched_at')->leftJoin('workshop_units as u', 'u.line_id', 'l.id')
             ->where('l.variant', $variant)->groupBy('l.id', 'l.quantity')->orderBy('l.id')
             ->havingRaw('COUNT(u.id) < l.quantity')->selectRaw('l.id, l.quantity - COUNT(u.id) AS needed')->get();
         if ($waiting->isEmpty()) {
             return;
         }
-        $units = DB::table('workshop_units as u')->join('workshop_batches as b', 'b.id', 'u.batch_id')
-            ->where('b.variant', $variant)->whereNull('u.line_id')->whereNull('u.stage_id')
+        $units = $this->available($variant)
             ->orderBy('u.id')->limit((int) $waiting->sum('needed'))->lockForUpdate()
-            ->get(['u.id', 'u.step', 'b.recipe']);
+            ->get(['u.id', 'u.step', 'b.recipe', 'b.id as batch_id', 'b.product_id', 'b.options']);
+
+        // Blanks counted before the product had a route still require personalization on reservation.
+        $deferred = $units->whereStrict('recipe', '[]');
+        if ($deferred->isNotEmpty()) {
+            $sample = $deferred->first();
+            $route = $this->recipe(Product::findOrFail($sample->product_id), ['options' => $sample->options]);
+            $batches = $deferred->pluck('batch_id')->unique();
+            DB::table('workshop_batches')->whereIn('id', $batches)->update($route);
+            DB::table('workshop_units')->whereIn('batch_id', $batches)->whereNull('withdrawal_id')
+                ->update(['step' => $route['stock_steps']]);
+            foreach ($deferred as $blank) {
+                $blank->step = $route['stock_steps'];
+                $blank->recipe = $route['recipe'];
+            }
+        }
         $index = 0;
         foreach ($waiting as $line) {
             $groups = [];
@@ -164,6 +188,7 @@ class WorkshopStock
             ->groupBy('l.variant')->get();
         $lines = DB::table('workshop_lines')->whereIn('id', $demand->pluck('sample'))->get()->keyBy('id');
         $supply = DB::table('workshop_units as u')->join('workshop_batches as b', 'b.id', 'u.batch_id')
+            ->whereNull('u.withdrawal_id')
             ->leftJoin('workshop_lines as l', 'l.id', 'u.line_id')->leftJoin('workshop_orders as o', 'o.id', 'l.order_id')
             ->leftJoin('production_stages as s', 'u.stage_id', 's.id')->whereNull('o.dispatched_at')
             ->selectRaw('b.variant, u.step, u.line_id IS NULL AS unclaimed, s.name_ar, COUNT(*) AS qty')

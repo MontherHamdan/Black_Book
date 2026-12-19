@@ -204,6 +204,26 @@ class Order extends Model
         return $query;
     }
 
+    public function scopeVisibleInOrderList(Builder $query, User $user, bool $fromDashboard = false): Builder
+    {
+        if (! $user->isDesigner() || $user->canManageOrders()) {
+            return $query;
+        }
+
+        if ($fromDashboard) {
+            $query->visibleOnDashboard($user);
+        } else {
+            $query->whereNotIn('status', [self::STATUS_PREPARING, self::STATUS_OUT_FOR_DELIVERY]);
+        }
+
+        if ($user->isPenalized()) {
+            $query->where(fn (Builder $orders) => $orders->whereNotNull('designer_id')
+                ->orWhere('status', '!=', self::STATUS_NEW_ORDER));
+        }
+
+        return $query;
+    }
+
     public function scopeNotDispatched(Builder $query): Builder
     {
         return $query->whereNull('logestechs_order_id')->whereNull('dispatched_at')

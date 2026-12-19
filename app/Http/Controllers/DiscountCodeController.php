@@ -9,9 +9,10 @@ use App\Models\Governorate;
 use App\Models\Plan;
 use App\Models\University;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
-class DiscountCodeController extends Controller
+class DiscountCodeController extends DiscountManagementController
 {
     private const AVAILABILITY_RULES = [
         'is_active' => 'sometimes|required|boolean',
@@ -19,14 +20,6 @@ class DiscountCodeController extends Controller
         'ends_on' => 'nullable|date_format:Y-m-d',
     ];
     private const EXPECTED_ORDER_COUNT_RULE = 'nullable|integer|min:1|max:1000000';
-
-    public function __construct()
-    {
-        $this->middleware(function ($request, $next) {
-            abort_unless($request->user()?->isAdmin() || $request->user()?->isSupervisor(), 403);
-            return $next($request);
-        });
-    }
 
     public function index()
     {
@@ -44,7 +37,7 @@ class DiscountCodeController extends Controller
                 ->groupBy('discount_code_id')->selectRaw('discount_code_id, COUNT(*) AS usage_count')->pluck('usage_count', 'discount_code_id')
             : null;
 
-        return view('admin.discount-codes.index', compact('discountCodes', 'workshopUsage'));
+        return $this->managementView('discount-codes.index', compact('discountCodes', 'workshopUsage'));
     }
 
     public function create()
@@ -55,7 +48,7 @@ class DiscountCodeController extends Controller
         $cities = City::all();
         $areas = Area::all();
 
-        return view('admin.discount-codes.create', compact('plans', 'universities', 'governorates', 'cities', 'areas'));
+        return $this->managementView('discount-codes.create', compact('plans', 'universities', 'governorates', 'cities', 'areas'));
     }
 
     public function store(Request $request)
@@ -72,14 +65,14 @@ class DiscountCodeController extends Controller
         if ($isGroup) {
             $rules['plan_id'] = 'required|exists:plans,id';
             $rules['expected_order_count'] = self::EXPECTED_ORDER_COUNT_RULE;
-            $data['discount_value'] = null;
-            $data['discount_type'] = null;
             $rules['user_phone_number'] = 'required|string|max:20';
             $rules['delivery_number_two'] = 'nullable|string|max:20';
-            $rules['university_id'] = 'nullable|exists:universities,id';
-            $rules['governorate_id'] = 'nullable|exists:governorates,id';
-            $rules['city_id'] = 'nullable|exists:cities,id';
-            $rules['area_id'] = 'nullable|exists:areas,id';
+            $rules += $request->routeIs('workshop.*') ? $this->deliveryRules($request) : [
+                'university_id' => 'nullable|exists:universities,id',
+                'governorate_id' => 'nullable|exists:governorates,id',
+                'city_id' => 'nullable|exists:cities,id',
+                'area_id' => 'nullable|exists:areas,id',
+            ];
         } else {
             $rules['discount_value'] = 'required|numeric|min:0';
             $rules['discount_type'] = 'required|in:percentage,byJd';
@@ -98,10 +91,9 @@ class DiscountCodeController extends Controller
             $data['discount_type'] = null;
             $data['user_phone_number'] = $request->user_phone_number;
             $data['delivery_number_two'] = $request->delivery_number_two;
-            $data['university_id'] = $request->university_id;
-            $data['governorate_id'] = $request->governorate_id;
-            $data['city_id'] = $request->city_id;
-            $data['area_id'] = $request->area_id;
+            foreach (['university_id', 'governorate_id', 'city_id', 'area_id'] as $key) {
+                $data[$key] = $validated[$key] ?? null;
+            }
         } else {
             $data['plan_id'] = null;
             $data['discount_value'] = $request->discount_value;
@@ -114,9 +106,9 @@ class DiscountCodeController extends Controller
             $data['area_id'] = null;
         }
 
-        $discountCode = DiscountCode::create($data);
+        DiscountCode::create($data);
 
-        return redirect()->route('discount-codes.index')->with('success', 'Discount code created successfully.');
+        return $this->returnToList('discount-codes', 'Discount code created successfully.');
     }
 
     public function edit(DiscountCode $discountCode)
@@ -128,7 +120,7 @@ class DiscountCodeController extends Controller
         $cities = City::all();
         $areas = Area::all();
 
-        return view('admin.discount-codes.edit', compact('discountCode', 'plans', 'universities', 'governorates', 'cities', 'areas'));
+        return $this->managementView('discount-codes.edit', compact('discountCode', 'plans', 'universities', 'governorates', 'cities', 'areas'));
     }
 
     public function update(Request $request, DiscountCode $discountCode)
@@ -148,16 +140,7 @@ class DiscountCodeController extends Controller
             $rules['user_phone_number'] = 'required|string|max:20';
             $rules['delivery_number_two'] = 'nullable|string|max:20';
 
-            // --- تحقق صارم من مكان التوصيل ---
-            $rules['delivery_target'] = 'required|in:university,home';
-            if ($request->delivery_target === 'university') {
-                $rules['university_id'] = 'required|exists:universities,id';
-            } else {
-                $rules['governorate_id'] = 'required|exists:governorates,id';
-                $rules['city_id'] = 'required|exists:cities,id';
-                $rules['area_id'] = 'required|exists:areas,id';
-            }
-
+            $rules += $this->deliveryRules($request);
         } else {
             $rules['discount_value'] = 'required|numeric|min:0';
             $rules['discount_type'] = 'required|in:percentage,byJd';
@@ -226,7 +209,27 @@ class DiscountCodeController extends Controller
             }
         }, 3);
 
-        return redirect()->route('discount-codes.index')->with('success', 'Discount code updated successfully.');
+        return $this->returnToList('discount-codes', 'Discount code updated successfully.');
+    }
+
+    private function deliveryRules(Request $request): array
+    {
+        $rules = ['delivery_target' => 'required|in:university,home'];
+        if ($request->delivery_target === 'university') {
+            return $rules + ['university_id' => 'required|integer|exists:universities,id'];
+        }
+
+        $rules += [
+            'governorate_id' => 'required|integer|exists:governorates,id',
+            'city_id' => 'required|integer|exists:cities,id',
+            'area_id' => 'required|integer|exists:areas,id',
+        ];
+        if ($request->routeIs('workshop.*')) {
+            $rules['city_id'] = ['required', 'integer', Rule::exists('cities', 'id')->where('governorate_id', $request->integer('governorate_id'))];
+            $rules['area_id'] = ['required', 'integer', Rule::exists('areas', 'id')->where('city_id', $request->integer('city_id'))];
+        }
+
+        return $rules;
     }
 
     private function validateAvailabilityDates(array $data, ?DiscountCode $code = null): void
@@ -255,7 +258,7 @@ class DiscountCodeController extends Controller
             $locked->delete();
         });
 
-        return redirect()->route('discount-codes.index')->with('success', 'Discount code deleted successfully.');
+        return $this->returnToList('discount-codes', 'Discount code deleted successfully.');
     }
     public function reviewGroup(DiscountCode $discountCode)
     {

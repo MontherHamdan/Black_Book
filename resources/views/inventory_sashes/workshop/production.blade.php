@@ -1,47 +1,40 @@
 @extends('inventory_sashes.workshop.layout')
 @php($p = request()->attributes->get('workshop'))
 @section('title', 'الإنتاج والاحتياج')
+@push('styles')
+    <link rel="stylesheet" href="{{ asset('assets/css/workshop-production.css') }}?v={{ filemtime(public_path('assets/css/workshop-production.css')) }}">
+@endpush
 @section('actions')
-    <a class="ws-button" href="#new">أمر إنتاج جديد</a>
-    @if($p['admin'])<a href="{{ route('inventory-sashes.products.index') }}">تعريف المنتجات واستهلاك المواد</a>@endif
+    <a class="ws-button" href="{{ route('workshop.production.new') }}"><i class="mdi mdi-plus" aria-hidden="true"></i> أمر إنتاج جديد</a>
+    <a href="{{ route('workshop.inventory') }}"><i class="mdi mdi-package-variant-closed" aria-hidden="true"></i> مخزون المنتجات</a>
+    @if($p['admin'])<a href="{{ route('inventory-sashes.products.index') }}">المنتجات واستهلاك المواد</a>@endif
 @endsection
 @section('workshop_content')
-<section class="stack">
-    <h2>تغطية الطلبات المفتوحة</h2>
-    <p>الجاهز يشمل القطع المحجوزة للتخصيص والتجميع. يُحسب النقص بعد احتساب القطع الموجودة قيد الإنتاج.</p>
-    @forelse($needs as $row)
-        <div class="entry stack">
-            <b>{{ $row['line']->label }}</b>
-            <div class="ws-row">
-                <span>مطلوب {{ $row['demand'] }}</span><span class="tag">جاهز أو محجوز {{ $row['ready'] }}</span>
-                @foreach($row['working'] as $name=>$count)<span class="tag warn">{{ $name }} × {{ $count }}</span>@endforeach
-                @if($row['missing'])
-                    @php($first = $steps->get($row['line']->product_id,collect())->first(fn($step)=>!isset($conditions[$row['line']->product_id][$step->stage_id]) || in_array($conditions[$row['line']->product_id][$step->stage_id],json_decode($row['line']->options,true))))
-                    <a href="{{ route('workshop.production',['line'=>$row['line']->id]) }}#new" class="ws-button push">فتح أمر {{ $first ? $stages[$first->stage_id]->name_ar : 'إنتاج' }} لـ {{ $row['missing'] }} قطعة ناقصة</a>
-                @else<span class="muted push">لا حاجة لأمر إضافي</span>@endif
+<nav class="ws-tabs ws-production-tabs" role="tablist" aria-label="الإنتاج والاحتياج">
+    <a id="needs-tab" href="#needs" class="active" role="tab" data-bs-toggle="tab" data-bs-target="#needs-panel"
+       aria-controls="needs-panel" aria-selected="true">
+        <i class="mdi mdi-clipboard-list-outline" aria-hidden="true"></i> احتياج الطلبات
+    </a>
+    <a id="history-tab" href="#history" role="tab" data-bs-toggle="tab" data-bs-target="#history-panel"
+       aria-controls="history-panel" aria-selected="false">
+        <i class="mdi mdi-history" aria-hidden="true"></i> سجل الأوامر
+    </a>
+</nav>
+<div class="tab-content">
+    @include('inventory_sashes.workshop.production-needs')
+    <section id="history-panel" class="tab-pane stack" role="tabpanel" aria-labelledby="history-tab" tabindex="0">
+        <h2>سجل أوامر الإنتاج</h2>
+        @forelse($batches as $batch)
+            <div class="entry ws-row ws-batch-row">
+                <bdi class="tag ghost">#{{ $batch->id }}</bdi>
+                <b>{{ $batch->label }}</b>
+                <strong>{{ $batch->quantity }} قطعة</strong>
+                <small dir="ltr">{{ $batch->created_at }}</small>
             </div>
-        </div>
-    @empty<p>لا توجد طلبات مفتوحة.</p>@endforelse
-</section>
-<section id="new" class="stack">
-    <h2>أمر إنتاج للمخزون</h2>
-    <p>تظهر الكمية المتوقعة لكل مرحلة. يُخصم الاستهلاك الفعلي عند اعتماد كل دفعة منجزة.</p>
-    <form method="post" action="{{ route('workshop.batch') }}" class="stack">
-        @csrf
-        <input type="hidden" name="submission" value="{{ old('submission',Str::uuid()) }}">
-        @include('inventory_sashes.workshop.products',['sale'=>false])
-        <button>فتح أمر وتوزيع العمل</button>
-    </form>
-</section>
-<section class="stack">
-    <h2>أوامر الإنتاج</h2>
-    @forelse($batches as $batch)
-        <div class="entry ws-row"><b>#{{ $batch->id }}</b> {{ $batch->label }} <span class="tag">{{ $batch->quantity }} قطعة</span>
-            <small class="push">{{ $batch->created_at }}</small>
-        </div>
-    @empty<p>لا توجد أوامر بعد.</p>@endforelse
-    @include('inventory_sashes.workshop.pages',['pages'=>$batches])
-</section>
+        @empty<p>لا توجد أوامر بعد.</p>@endforelse
+        @include('inventory_sashes.workshop.pages',['pages'=>$batches])
+    </section>
+</div>
 @if($p['admin'])
     <details class="panel stack"><summary>توقيت المراحل وشروط التنفيذ</summary>
         <p>رتّب مراحل المخزون قبل مراحل التخصيص. توقيت كل مرحلة مشترك بين المنتجات. تحتفظ الأوامر الموجودة بمسارها عند الإنشاء.</p>
@@ -66,7 +59,7 @@
                         <select name="option_id" aria-label="شرط المرحلة"><option value="">جميع المواصفات</option>
                             @foreach($product->optionGroups->where('display','choice') as $group)
                                 @foreach($group->values as $value)
-                                    <option value="{{ $value->id }}" @selected(($conditions[$product->id][$step->stage_id]??null)===$value->id)>{{ $group->name }} · {{ $value->name }}</option>
+                                    <option value="{{ $value->id }}" @selected(($conditions[$product->id][$step->stage_id]->option_id ?? null)===$value->id)>{{ $group->name }} · {{ $value->name }}</option>
                                 @endforeach
                             @endforeach
                         </select>
@@ -78,3 +71,23 @@
     </details>
 @endif
 @endsection
+@push('scripts')
+<script>
+(() => {
+    const tabs = document.querySelector('.ws-production-tabs');
+    function openTab() {
+        if (location.hash === '#new') {
+            location.replace(@js(route('workshop.production.new')));
+            return;
+        }
+        const id = location.hash === '#history' ? 'history-tab' : 'needs-tab';
+        bootstrap.Tab.getOrCreateInstance(document.getElementById(id)).show();
+    }
+    openTab();
+    window.addEventListener('hashchange', openTab);
+    tabs.addEventListener('shown.bs.tab', event => {
+        history.replaceState(null, '', event.target.hash);
+    });
+})();
+</script>
+@endpush

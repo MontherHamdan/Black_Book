@@ -592,6 +592,81 @@ class OrderInternalNotesHighlightTest extends TestCase
         $this->assertFalse($row['has_internal_notes']);
     }
 
+    public function test_order_header_links_to_active_orders_on_the_same_group_code_across_batches(): void
+    {
+        $first = $this->createOrderWithGroup();
+        $middle = Order::create(['discount_code_id' => 1, 'username_ar' => 'ليان', 'status' => Order::STATUS_NEW_ORDER]);
+        $last = Order::create(['discount_code_id' => 1, 'username_en' => 'Omar', 'status' => Order::STATUS_OUT_FOR_DELIVERY]);
+        $last->forceFill(['group_pricing_batch_id' => 9])->save();
+        Order::create(['discount_code_id' => 1, 'username_ar' => 'ملغي', 'status' => Order::STATUS_CANCELED]);
+        Order::create(['discount_code_id' => 1, 'username_ar' => 'محذوف', 'status' => Order::STATUS_NEW_ORDER])->delete();
+        Order::create(['discount_code_id' => 2, 'username_ar' => 'مجموعة ثانية', 'status' => Order::STATUS_NEW_ORDER]);
+
+        $this->get(route('orders.show', $middle))->assertOk()
+            ->assertViewHas('groupOrders', fn ($orders) => $orders->modelKeys() === [$first->id, $middle->id, $last->id])
+            ->assertSee('data-bs-target="#groupOrdersModal"', false)
+            ->assertSee('data-bs-target="#groupWarningModal"', false)
+            ->assertSee('طلبات المجموعة (3)')
+            ->assertSeeInOrder(['id="groupOrdersModal"', 'href="'.route('orders.show', $first).'"',
+                'aria-current="page"', 'الطلب الحالي', 'href="'.route('orders.show', $last).'"', 'Omar', 'خرج مع التوصيل'], false)
+            ->assertSee('rel="prev"', false)->assertSee('rel="next"', false);
+
+        $this->get(route('orders.show', $last))->assertOk()->assertSee('href="'.route('orders.show', $middle).'"', false)
+            ->assertSee('rel="prev"', false)->assertDontSee('rel="next"', false);
+        $this->get(route('orders.show', $first))->assertOk()->assertDontSee('rel="prev"', false)
+            ->assertSee('rel="next"', false);
+    }
+
+    public function test_group_navigation_respects_designer_visibility_and_excludes_individual_codes(): void
+    {
+        $current = $this->createOrderWithGroup();
+        Schema::create('settings', function (Blueprint $table) {
+            $table->string('key');
+            $table->string('value')->nullable();
+        });
+        $designer = User::findOrFail(2);
+        $this->actingAs($designer);
+        foreach ([Order::STATUS_PREPARING, Order::STATUS_OUT_FOR_DELIVERY] as $status) {
+            Order::create(['discount_code_id' => 1, 'status' => $status]);
+        }
+        $unassigned = Order::create(['discount_code_id' => 1, 'status' => Order::STATUS_NEW_ORDER]);
+        $this->get(route('orders.show', $current))->assertOk()
+            ->assertViewHas('groupOrders', fn ($orders) => $orders->modelKeys() === [$current->id, $unassigned->id]);
+
+        $designer->penalized_until = now()->addHour();
+        $this->get(route('orders.show', $current))->assertOk()->assertSee('طلبات المجموعة (1)')
+            ->assertDontSee('rel="next"', false)->assertDontSee('rel="prev"', false);
+
+        DB::table('discount_codes')->where('id', 1)->update(['is_group' => false]);
+        $this->get(route('orders.show', $current))->assertOk()->assertDontSee('id="groupOrdersModal"', false);
+        $current->update(['discount_code_id' => null]);
+        $this->get(route('orders.show', $current))->assertOk()->assertDontSee('data-bs-target="#groupOrdersModal"', false);
+    }
+
+    private function createOrderWithGroup(): Order
+    {
+        $order = $this->signInSupervisorWithOrderAssignedToAnotherDesigner();
+        $this->createOrderDetailsCatalog();
+        Schema::table('orders', fn (Blueprint $table) => $table->unsignedBigInteger('group_pricing_batch_id')->nullable());
+        Schema::table('discount_codes', function (Blueprint $table) {
+            $table->boolean('is_group')->default(true);
+            $table->unsignedBigInteger('plan_id')->default(1);
+        });
+        Schema::create('plans', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedInteger('min_orders')->nullable();
+            $table->unsignedInteger('person_number');
+        });
+        DB::table('plans')->insert(['person_number' => 5]);
+        DB::table('discount_codes')->insert([
+            ['id' => 1, 'discount_code' => 'CLASS1', 'code_name' => 'دفعة التخرج'],
+            ['id' => 2, 'discount_code' => 'CLASS2', 'code_name' => 'دفعة التخرج'],
+        ]);
+        $order->update(['discount_code_id' => 1, 'username_ar' => 'جمان']);
+
+        return $order;
+    }
+
     private function signInSupervisorWithOrderAssignedToAnotherDesigner(): Order
     {
         DB::table('users')->insert([

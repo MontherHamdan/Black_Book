@@ -134,6 +134,19 @@ class GroupPricingTiersTest extends TestCase
         $this->assertEquals($this->discountOnOrdersPage($individualOrder), $discounts[$individualOrder->id]);
     }
 
+    public function test_notebook_discount_pages_keep_their_own_links_and_counts(): void
+    {
+        $this->actAsAdmin();
+        $code = $this->code();
+        $this->order($code);
+        $this->get(route('discount-codes.index'))->assertOk()
+            ->assertSee('1 طلب فعّال للدفاتر')
+            ->assertSee(route('discount-codes.group', $code))->assertSee(route('discount-codes.edit', $code))
+            ->assertDontSee(route('workshop.discount-codes.edit', $code))->assertDontSee('workshop-discounts.js');
+        $this->get(route('plans.index'))->assertOk()->assertSee(route('plans.create'))
+            ->assertSee(route('plans.edit', $this->small))->assertDontSee(route('workshop.plans.edit', $this->small));
+    }
+
     public function test_expected_order_count_tracks_active_orders_without_changing_group_prices(): void
     {
         $this->actAsAdmin();

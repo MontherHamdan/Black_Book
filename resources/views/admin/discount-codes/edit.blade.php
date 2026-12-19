@@ -1,6 +1,6 @@
-@extends('admin.layout')
+@extends('admin.discount-codes.layout')
 
-@section('content')
+@section('discountContent')
     <div class="row">
         <div class="col-12">
             <div class="card shadow-sm border-0">
@@ -15,7 +15,7 @@
                         </div>
                     @endif
 
-                    <form action="{{ route('discount-codes.update', $discountCode->id) }}" method="POST">
+                    <form action="{{ route($discountPrefix.'discount-codes.update', $discountCode->id) }}" method="POST">
                         @csrf
                         @method('PUT')
                         <h4 class="mb-4 text-primary"><i class="fas fa-edit me-2"></i>Edit Discount Code</h4>
@@ -173,7 +173,8 @@
                             </div>
                         </div>
 
-                        {{-- ═══ Tiers Section (Individual ONLY) ═══ --}}
+                        {{-- The legacy notebook tier editor is not used by the workshop pricing service. --}}
+                        @unless($discountPrefix)
                         <div class="card border rounded-4 mb-4 individual-fields shadow-sm" id="tiersSection">
                             <div
                                 class="card-header bg-light d-flex justify-content-between align-items-center rounded-top-4 border-bottom-0">
@@ -197,8 +198,9 @@
                             </div>
                         </div>
 
+                        @endunless
                         <div class="text-end">
-                            <a href="{{ route('discount-codes.index') }}" class="btn btn-outline-secondary me-2">Cancel</a>
+                            <a href="{{ route($discountPrefix.'discount-codes.index') }}" class="btn btn-outline-secondary me-2">Cancel</a>
                             <button type="submit" class="btn btn-primary px-4"><i class="fas fa-save me-1"></i>Update
                                 Discount Code</button>
                         </div>
@@ -208,6 +210,7 @@
         </div>
     </div>
 
+    @unless($discountPrefix)
     <script>
         let tierIndex = 0;
 
@@ -266,133 +269,7 @@
             });
         });
 
-        // Logic to switch between Individual and Group types
-        document.addEventListener('DOMContentLoaded', function () {
-            const radioButtons = document.querySelectorAll('input[name="is_group"]');
-            const individualFields = document.querySelectorAll('.individual-fields');
-            const groupFields = document.querySelectorAll('.group-fields');
-            const discountValueInput = document.getElementById('discount_value');
-            const discountTypeSelect = document.getElementById('discount_type');
-            const planSelect = document.getElementById('plan_id');
-            const expectedOrderCount = document.getElementById('expected_order_count');
-
-            function toggleFields(isGroup) {
-                expectedOrderCount.disabled = !isGroup;
-                if (isGroup) {
-                    individualFields.forEach(el => el.style.display = 'none');
-                    groupFields.forEach(el => el.style.display = 'block');
-
-                    discountValueInput.removeAttribute('required');
-                    discountTypeSelect.removeAttribute('required');
-                    planSelect.setAttribute('required', 'required');
-                    document.getElementById('user_phone_number').setAttribute('required', 'required');
-                } else {
-                    individualFields.forEach(el => el.style.display = 'block');
-                    groupFields.forEach(el => el.style.display = 'none');
-
-                    discountValueInput.setAttribute('required', 'required');
-                    discountTypeSelect.setAttribute('required', 'required');
-                    planSelect.removeAttribute('required');
-                    document.getElementById('user_phone_number').removeAttribute('required');
-                }
-            }
-
-            // Run on load to set initial state (based on old() value)
-            const initialIsGroup = document.querySelector('input[name="is_group"]:checked').value === '1';
-            toggleFields(initialIsGroup);
-
-            // Run on change
-            radioButtons.forEach(radio => {
-                radio.addEventListener('change', (e) => {
-                    toggleFields(e.target.value === '1');
-                });
-            });
-            // Logic to switch between University and Home delivery
-            const deliveryRadios = document.querySelectorAll('input[name="delivery_target"]');
-            const uniFields = document.querySelectorAll('.delivery-uni-fields');
-            const homeFields = document.querySelectorAll('.delivery-home-fields');
-
-            function toggleDeliveryFields(target) {
-                if (target === 'university') {
-                    uniFields.forEach(el => el.style.display = 'block');
-                    homeFields.forEach(el => el.style.display = 'none');
-                } else {
-                    uniFields.forEach(el => el.style.display = 'none');
-                    homeFields.forEach(el => el.style.display = 'block');
-                }
-            }
-
-            const initialTarget = document.querySelector('input[name="delivery_target"]:checked').value;
-            toggleDeliveryFields(initialTarget);
-
-            deliveryRadios.forEach(radio => {
-                radio.addEventListener('change', (e) => toggleDeliveryFields(e.target.value));
-            });
-
-            // --- Logic for Dependent Dropdowns (Governorate -> City -> Area) ---
-            const allCities = @json($cities);
-            const allAreas = @json($areas);
-
-            const govSelect = document.getElementById('governorate_id');
-            const citySelect = document.getElementById('city_id');
-            const areaSelect = document.getElementById('area_id');
-
-            // القيم القديمة (أو المحفوظة بالداتابيس)
-            const savedCityId = "{{ old('city_id', $discountCode->city_id) }}";
-            const savedAreaId = "{{ old('area_id', $discountCode->area_id) }}";
-
-            function populateCities(govId, selectedCity = null) {
-                citySelect.innerHTML = '<option value="" selected disabled>Select City</option>';
-                areaSelect.innerHTML = '<option value="" selected disabled>Select Area</option>';
-                areaSelect.disabled = true;
-
-                if (govId) {
-                    const filteredCities = allCities.filter(c => c.governorate_id == govId);
-                    filteredCities.forEach(city => {
-                        const opt = document.createElement('option');
-                        opt.value = city.id;
-                        opt.textContent = city.name_ar || city.name_en;
-                        if (selectedCity && selectedCity == city.id) opt.selected = true;
-                        citySelect.appendChild(opt);
-                    });
-                    citySelect.disabled = false;
-                } else {
-                    citySelect.disabled = true;
-                }
-            }
-
-            function populateAreas(cityId, selectedArea = null) {
-                areaSelect.innerHTML = '<option value="" selected disabled>Select Area</option>';
-
-                if (cityId) {
-                    const filteredAreas = allAreas.filter(a => a.city_id == cityId);
-                    filteredAreas.forEach(area => {
-                        const opt = document.createElement('option');
-                        opt.value = area.id;
-                        opt.textContent = area.name_ar || area.name_en;
-                        if (selectedArea && selectedArea == area.id) opt.selected = true;
-                        areaSelect.appendChild(opt);
-                    });
-                    areaSelect.disabled = false;
-                } else {
-                    areaSelect.disabled = true;
-                }
-            }
-
-            govSelect.addEventListener('change', function () {
-                populateCities(this.value);
-            });
-
-            citySelect.addEventListener('change', function () {
-                populateAreas(this.value);
-            });
-
-            if (govSelect.value) {
-                populateCities(govSelect.value, savedCityId);
-                if (savedCityId) {
-                    populateAreas(savedCityId, savedAreaId);
-                }
-            }
-        });
     </script>
+    @endunless
+    @include('admin.discount-codes.form-script')
 @endsection

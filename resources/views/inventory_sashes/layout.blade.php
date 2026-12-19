@@ -61,7 +61,7 @@
     </script>
 
     <script src="{{ asset('assets/libs/select2/js/select2.min.js') }}"></script>
-    <script src="{{ asset('assets/js/sash-select.js') }}"></script>
+    <script src="{{ asset('assets/js/sash-select.js') }}?v={{ filemtime(public_path('assets/js/sash-select.js')) }}"></script>
     @stack('scripts')
 </body>
 

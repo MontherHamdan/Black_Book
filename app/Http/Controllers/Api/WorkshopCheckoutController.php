@@ -18,17 +18,14 @@ class WorkshopCheckoutController extends Controller
     {
         $data = $request->validate(['code' => 'required|string|max:255']);
         $code = $pricing->code($data['code']);
-        $count = $code->is_group ? $pricing->count($code) : 0;
-        $discount = $code->effectiveDiscount($count + 1);
         if ($code->is_group) {
             WorkshopDelivery::destination([], $code);
         }
 
         return response()->json([
             'success' => true, 'id' => $code->id, 'discount_code' => $code->discount_code,
-            'code_name' => $code->code_name, 'is_group' => $code->is_group,
-            'discount_type' => $discount['type'], 'discount_value' => $discount['value'],
-            'orders' => $count, 'tiers' => $code->is_group ? Plan::ladderTiers() : [],
+            'code_name' => $code->code_name, 'tiers' => $code->is_group ? Plan::ladderTiers() : [],
+            ...$pricing->previewDiscount($code),
         ])->header('Cache-Control', 'no-store');
     }
 

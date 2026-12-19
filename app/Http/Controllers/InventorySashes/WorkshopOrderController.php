@@ -2,15 +2,21 @@
 
 namespace App\Http\Controllers\InventorySashes;
 
+use App\Exports\WorkshopOrdersExport;
 use App\Http\Controllers\Controller;
 use App\Models\DiscountCode;
 use App\Models\InventorySashes\Product;
 use App\Models\Plan;
-use App\Services\InventorySashes\WorkshopPricing;
 use App\Services\InventorySashes\WorkshopDelivery;
 use App\Services\InventorySashes\WorkshopOrders;
+use App\Services\InventorySashes\WorkshopPricing;
 use App\Services\InventorySashes\WorkshopStock;
 use App\Services\OrderDiscountDetails;
+use App\Support\CustomerPhone;
+use App\Support\OrderSearchText;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -19,7 +25,7 @@ class WorkshopOrderController extends Controller
 {
     public function __construct(private WorkshopOrders $orders, private OrderDiscountDetails $discounts) {}
 
-    private function visible(Request $request)
+    private function visible(Request $request): Builder
     {
         $p = $request->attributes->get('workshop');
         $orders = DB::table('workshop_orders as o')->leftJoin('users as creator', 'creator.id', 'o.created_by');
@@ -32,59 +38,187 @@ class WorkshopOrderController extends Controller
 
     public function index(Request $request)
     {
-        $products = $request->attributes->get('workshop')['sales']
-            ? Product::with(['colors', 'optionGroups.values', 'detailedQuestions'])->where('is_active', true)->inDisplayOrder()->get() : collect();
-        $term = $request->query('search', $request->query('number'));
-        $search = is_string($term) ? trim($term) : '';
-        $status = $request->query('status');
-        if (! in_array($status, ['preparing', 'collect', 'group', 'dispatch', 'sent'], true)) {
-            $status = null;
-        }
+        $filters = $this->filters($request);
         $visible = $this->visible($request);
-        $couponId = $request->integer('discount_code_id');
-        if ($couponId) {
-            $visible->where('o.discount_code_id', $couponId);
-        }
-        if ($search !== '') {
-            $id = ltrim($search, '#');
-            if (ctype_digit($id) && ($request->filled('number') || str_starts_with($search, '#') || strlen($id) < 7)) {
-                $visible->where('o.id', (int) $id);
-            } else {
-                $permissions = $request->attributes->get('workshop');
-                $visible->where(function ($query) use ($request, $permissions, $search) {
-                    $query->where('o.customer', 'like', '%'.$search.'%')->orWhere('o.coupon', $search)
-                        ->orWhere(function ($phone) use ($request, $permissions, $search) {
-                            if (! $permissions['follow'] && ! $permissions['dispatch']) {
-                                $phone->where('o.created_by', $request->user()->id);
-                            }
-                            $phone->where('o.phone', 'like', '%'.$search.'%');
-                        });
-                });
-            }
-        }
-        $orders = $this->orders->withProgress($visible)
-            ->when($status, fn ($q) => $q->where('progress', $status))
-            ->orderByRaw('CASE WHEN dispatched_at IS NULL THEN 0 ELSE 1 END')->orderByDesc('id')
-            ->paginate(25)->withQueryString();
+        $filterProducts = Product::inDisplayOrder()->whereIn('id', (clone $visible)
+            ->join('workshop_lines as line', 'line.order_id', 'o.id')->select('line.product_id'))->pluck('name', 'id');
+        $codes = (clone $visible)->select('o.coupon')->whereNotNull('o.coupon')->distinct()->orderBy('o.coupon')->pluck('o.coupon');
+
+        $creators = (clone $visible)->select('o.created_by', 'creator.name')->distinct()->orderBy('creator.name')->get();
+        $hasFilters = collect($filters)->contains(fn ($value) => $value !== '' && $value !== 0);
+        $pageSizes = [10, 25, 50, 100];
+        $perPage = $request->integer('per_page', 25);
+        $orders = $this->filteredOrders($visible, $filters, $request)
+            ->paginate(in_array($perPage, $pageSizes, true) ? $perPage : 25)->withQueryString();
 
         $discountsByOrder = $this->discounts->forWorkshopOrders($orders->getCollection());
+        $orderProducts = WorkshopOrders::productNames($orders->getCollection());
 
-        return view('inventory_sashes.workshop.orders', compact('products', 'orders', 'search', 'status', 'couponId', 'discountsByOrder'));
+        return view('inventory_sashes.workshop.orders', compact(
+            'orders', 'orderProducts', 'filters', 'filterProducts', 'codes', 'creators', 'hasFilters', 'pageSizes', 'discountsByOrder'
+        ));
+    }
+
+    public function export(Request $request)
+    {
+        $filters = $this->filters($request);
+        $orders = $this->filteredOrders($this->visible($request), $filters, $request);
+        $p = $request->attributes->get('workshop');
+        $contactOwner = $p['follow'] || $p['dispatch'] ? null : $request->user()->id;
+
+        return (new WorkshopOrdersExport($orders, $contactOwner))->download();
+    }
+
+    private function filters(Request $request): array
+    {
+        $request->validateWithBag('orderFilters', [
+            'created_by' => ['nullable', 'string', 'regex:/^(web|[1-9][0-9]*)$/D'],
+            'date_from' => ['nullable', 'date_format:Y-m-d'],
+            'date_to' => ['nullable', 'date_format:Y-m-d', ...($request->filled('date_from') ? ['after_or_equal:date_from'] : [])],
+        ], [
+            'created_by.*' => 'اختر موظفًا أو المتجر الإلكتروني.',
+            'date_from.date_format' => 'تاريخ البداية غير صحيح.',
+            'date_to.date_format' => 'تاريخ النهاية غير صحيح.',
+            'date_to.after_or_equal' => 'تاريخ النهاية لازم يكون نفس تاريخ البداية أو بعده.',
+        ]);
+
+        $filters = [];
+        foreach (['search', 'number', 'customer', 'phone', 'code', 'status', 'created_by', 'date_from', 'date_to'] as $key) {
+            $value = $request->query($key);
+            $filters[$key] = is_string($value) ? trim($value) : '';
+        }
+        if (! isset(__('workshop.progress')[$filters['status']])) {
+            $filters['status'] = '';
+        }
+        $filters['product_id'] = $request->integer('product_id');
+        $filters['discount_code_id'] = $request->integer('discount_code_id');
+
+        return $filters;
+    }
+
+    private function filteredOrders(Builder $orders, array $filters, Request $request): Builder
+    {
+        if ($filters['created_by'] === 'web') {
+            $orders->whereNull('o.created_by');
+        } elseif ($filters['created_by'] !== '') {
+            $orders->where('o.created_by', $filters['created_by']);
+        }
+        if ($filters['date_from'] !== '') {
+            $orders->where('o.created_at', '>=', $filters['date_from'].' 00:00:00');
+        }
+        if ($filters['date_to'] !== '') {
+            $orders->where('o.created_at', '<', CarbonImmutable::parse($filters['date_to'])->addDay()->startOfDay());
+        }
+        if ($filters['product_id']) {
+            // Match any line, but count all pieces when computing the order's status.
+            $orders->whereExists(fn (Builder $lines) => $lines->selectRaw('1')->from('workshop_lines')
+                ->whereColumn('order_id', 'o.id')->where('product_id', $filters['product_id']));
+        }
+        if ($filters['discount_code_id']) {
+            $orders->where('o.discount_code_id', $filters['discount_code_id']);
+        }
+        foreach (['customer' => 'o.customer', 'code' => 'o.coupon'] as $key => $column) {
+            if ($filters[$key] !== '') {
+                (new OrderSearchText($orders, $filters[$key]))->whereAny($orders, $column);
+            }
+        }
+        if ($filters['number'] !== '') {
+            $number = CustomerPhone::asciiDigits($filters['number']);
+            $orders->where('o.id', preg_match('/^#?\s*(\d+)$/D', $number, $match) ? $match[1] : 0);
+        }
+        if ($filters['phone'] !== '') {
+            $orders->where(fn ($q) => $this->filterPhone($q, $filters['phone'], $request));
+        }
+
+        // The dashboard also links here with one quick search term.
+        $search = $filters['search'];
+        if (preg_match('/^(?:#\s*(\d+)|(\d{1,6}))$/D', CustomerPhone::asciiDigits($search), $match)) {
+            $orders->where('o.id', $match[2] ?? $match[1]);
+        } elseif ($search !== '') {
+            $orders->where(function (Builder $q) use ($search, $request) {
+                (new OrderSearchText($q, $search))->whereAny($q, 'o.customer', 'o.coupon');
+                $q->orWhere(fn ($phone) => $this->filterPhone($phone, $search, $request));
+            });
+        }
+
+        return $this->orders->withProgress($orders)
+            ->when($filters['status'], fn ($q, $status) => $q->where('progress', $status))
+            ->orderByRaw('CASE WHEN dispatched_at IS NULL THEN 0 ELSE 1 END')->orderByDesc('id');
+    }
+
+    private function filterPhone(Builder $query, string $term, Request $request): void
+    {
+        $permissions = $request->attributes->get('workshop');
+        if (! $permissions['follow'] && ! $permissions['dispatch']) {
+            $query->where('o.created_by', $request->user()->id);
+        }
+        $digits = preg_replace('/[\s().-]/u', '', CustomerPhone::asciiDigits($term));
+        if (! preg_match('/^\+?\d+$/D', $digits)) {
+            $query->whereRaw('1 = 0');
+
+            return;
+        }
+
+        $digits = preg_replace('/^(?:\+|00)?962(?=7)/', '0', $digits);
+        $variants = [$digits];
+        if (str_starts_with($digits, '07')) {
+            $variants[] = '962'.substr($digits, 1);
+        }
+        $query->where(function (Builder $q) use ($variants) {
+            foreach ($variants as $value) {
+                $q->orWhereRaw("REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(o.phone, ' ', ''), '-', ''), '(', ''), ')', ''), '.', '') LIKE ?", ['%'.$value.'%']);
+            }
+        });
+    }
+
+    public function createForm(WorkshopPricing $pricing)
+    {
+        $products = Product::with(['colors', 'optionGroups.values', 'questions', 'detailedQuestions'])
+            ->where('is_active', true)->inDisplayOrder()->get();
+        $campuses = WorkshopDelivery::campuses();
+
+        return view('inventory_sashes.workshop.order-create', compact('products', 'pricing', 'campuses'));
+    }
+
+    public function discount(Request $request, WorkshopPricing $pricing): JsonResponse
+    {
+        $data = $request->validate(['code' => 'required|string|max:255']);
+        $code = $pricing->code($data['code']);
+        $destination = $code->is_group ? WorkshopDelivery::destination([], $code) : [];
+
+        return response()->json($pricing->previewDiscount($code) + [
+            'group_address' => $destination['address'] ?? null,
+        ])->header('Cache-Control', 'private, no-store');
     }
 
     public function create(Request $request)
     {
         $rules = ['submission' => 'required|uuid', 'customer' => 'required|string|max:255', 'phone' => 'required|string|max:40',
-            'address' => 'nullable|required_without:delivery_target|string|max:250',
+            'address' => 'exclude_if:delivery_target,university,college,group|nullable|required_without:delivery_target|string|max:250',
             'code' => 'nullable|required_if:delivery_target,group|string|max:255',
-            'delivery_target' => 'nullable|in:home,group',
-            'governorate_id' => 'nullable|integer', 'city_id' => 'nullable|integer', 'area_id' => 'nullable|integer', 'lines' => 'required|array|min:1|max:100',
+            'delivery_target' => 'nullable|in:home,university,college,group',
+            'institution_id' => 'exclude_unless:delivery_target,university,college|required|integer|min:1',
+            'expected_cents' => 'nullable|integer|min:0',
+            'governorate_id' => 'exclude_unless:delivery_target,home|required|integer',
+            'city_id' => 'exclude_unless:delivery_target,home|required|integer',
+            'area_id' => 'exclude_unless:delivery_target,home|required|integer',
+            'lines' => 'required|array|min:1|max:100',
+            'lines.*.basic' => 'sometimes|array', 'lines.*.basic.*' => 'nullable|string|max:500',
+            'lines.*.images' => 'sometimes|array', 'lines.*.images.*' => 'nullable|image|mimes:png,jpeg,jpg,webp|max:10240',
             'lines.*.answers' => 'sometimes|array', 'lines.*.answers.*' => 'nullable|string|max:500',
             'lines.*.details' => 'nullable|string|max:4000', 'lines.*.attachment' => 'nullable|image|mimes:png,jpeg,jpg,webp|max:10240'];
         foreach (WorkshopController::SPEC as $field => $rule) {
             $rules['lines.*.'.$field] = $rule;
         }
-        $data = $request->validate($rules);
+        $data = $request->validate($rules, [
+            'institution_id.*' => 'اختر اسم الجامعة أو الكلية من القائمة.',
+            'governorate_id.*' => 'اختر المحافظة.', 'city_id.*' => 'اختر المدينة.', 'area_id.*' => 'اختر الحي.',
+        ]);
+        if (isset($data['institution_id'])) {
+            // The storefront stores both kinds of campus under the university target.
+            $data['institution_type'] = $data['delivery_target'];
+            $data['delivery_target'] = 'university';
+        }
         WorkshopStock::check(array_sum(array_column($data['lines'], 'quantity')) <= 10000, 'الحد الأقصى للطلب ١٠ آلاف قطعة.');
         $id = $this->orders->create($data, $request->user());
 
@@ -127,6 +261,32 @@ class WorkshopOrderController extends Controller
         return view('inventory_sashes.workshop.order', compact('order', 'lines', 'units', 'shipment', 'members', 'receiver', 'revision', 'discount'));
     }
 
+    public function shipment(int $shipment): JsonResponse
+    {
+        $batch = DB::table('workshop_shipments')->find($shipment, ['destination']);
+        abort_unless($batch, 404);
+
+        // A code can have several shipments. Use only the membership and address fixed at approval.
+        $orders = DB::table('workshop_orders')->where('shipment_id', $shipment)->orderBy('id')
+            ->get(['id', 'customer', 'coupon', 'subtotal_cents', 'discount_cents']);
+        abort_if($orders->isEmpty(), 404);
+        $members = $orders->map(fn ($order) => [
+            'id' => $order->id,
+            'name' => $order->customer,
+            'amount_cents' => $order->subtotal_cents - $order->discount_cents,
+            'url' => route('workshop.order', $order->id),
+        ]);
+
+        $destination = json_decode($batch->destination, true, flags: JSON_THROW_ON_ERROR);
+
+        return response()->json([
+            'code' => $orders->first()->coupon,
+            'address' => $destination['address'],
+            'orders' => $members,
+            'total_cents' => $members->sum('amount_cents'),
+        ])->header('Cache-Control', 'private, no-store');
+    }
+
     public function attachment(int $line, Request $request)
     {
         $line = DB::table('workshop_lines')->where('id', $line)->first();
@@ -151,7 +311,7 @@ class WorkshopOrderController extends Controller
         $orders = DB::table('workshop_orders')->whereNull('dispatched_at')->orderBy('id')->pluck('id');
         $stock = DB::table('workshop_units as u')->join('workshop_batches as b', 'b.id', 'u.batch_id')
             ->leftJoin('workshop_lines as l', 'l.id', 'u.line_id')->leftJoin('production_stages as s', 's.id', 'u.stage_id')
-            ->whereNotNull('u.location_id')->whereNull('u.picked_at')
+            ->whereNotNull('u.location_id')->whereNull('u.picked_at')->whereNull('u.withdrawal_id')
             ->groupBy('u.location_id', 'b.label', 'l.order_id', 's.name_ar')
             ->selectRaw('u.location_id, b.label, l.order_id, s.name_ar, COUNT(*) as qty')->get()->groupBy('location_id');
 

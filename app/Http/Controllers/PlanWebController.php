@@ -8,26 +8,18 @@ use App\Services\GroupPricing;
 use App\Services\PlanRanges;
 use Illuminate\Http\Request;
 
-class PlanWebController extends Controller
+class PlanWebController extends DiscountManagementController
 {
-    public function __construct()
-    {
-        $this->middleware(function ($request, $next) {
-            abort_unless($request->user()?->isAdmin() || $request->user()?->isSupervisor(), 403);
-            return $next($request);
-        });
-    }
-
     public function index()
     {
         // Ladder order first; plans still without a range last.
         $plans = Plan::orderByRaw('min_orders is null')->orderBy('min_orders')->orderByDesc('id')->get();
-        return view('admin.plans.index', compact('plans'));
+        return $this->managementView('plans.index', compact('plans'));
     }
 
     public function create()
     {
-        return view('admin.plans.create');
+        return $this->managementView('plans.create');
     }
 
     public function store(Request $request, GroupPricing $pricing)
@@ -35,12 +27,12 @@ class PlanWebController extends Controller
         $fields = $this->fields($request);
         $pricing->changeLadder(fn () => Plan::create($this->withRange($fields, $request)));
 
-        return redirect()->route('plans.index')->with('success', 'Plan created successfully.');
+        return $this->returnToList('plans', 'Plan created successfully.');
     }
 
     public function edit(Plan $plan)
     {
-        return view('admin.plans.edit', compact('plan'));
+        return $this->managementView('plans.edit', compact('plan'));
     }
 
     public function update(Request $request, Plan $plan, GroupPricing $pricing)
@@ -48,7 +40,7 @@ class PlanWebController extends Controller
         $fields = $this->fields($request);
         $pricing->changeLadder(fn () => $plan->update($this->withRange($fields, $request, $plan)));
 
-        return redirect()->route('plans.index')->with('success', 'Plan updated successfully.');
+        return $this->returnToList('plans', 'Plan updated successfully.');
     }
 
     public function destroy(Plan $plan, GroupPricing $pricing)
@@ -56,7 +48,7 @@ class PlanWebController extends Controller
         abort_if(DiscountCode::where('plan_id', $plan->id)->exists(), 422, 'الخطة مستخدمة بأكواد خصم ولا يمكن حذفها.');
         $pricing->changeLadder(fn () => $plan->delete());
 
-        return redirect()->route('plans.index')->with('success', 'Plan deleted successfully.');
+        return $this->returnToList('plans', 'Plan deleted successfully.');
     }
 
     private function fields(Request $request): array

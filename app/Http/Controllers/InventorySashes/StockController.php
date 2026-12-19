@@ -69,6 +69,7 @@ class StockController extends Controller
         return \Illuminate\Support\Facades\Schema::hasTable('workshop_batches')
             && DB::table('workshop_batches')->whereExists(function ($query) {
                 $query->selectRaw('1')->from('workshop_units')->whereColumn('batch_id', 'workshop_batches.id')
+                    ->whereNull('withdrawal_id')
                     ->where(fn ($q) => $q->whereNotNull('stage_id')->orWhereNull('line_id'));
             })->select('recipe')->cursor()->contains(function ($batch) use ($item) {
                 foreach (json_decode($batch->recipe, true) as $step) {

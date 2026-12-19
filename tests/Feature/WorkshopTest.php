@@ -21,6 +21,9 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
+use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 use Tests\TestCase;
 
 class WorkshopTest extends TestCase
@@ -62,7 +65,7 @@ class WorkshopTest extends TestCase
             $t->string('password');
             $t->timestamps();
         });
-        foreach (['2026_12_07_*', '2026_12_08_*', '2026_12_14_*', '2026_12_16_010000*', '2026_12_16_020000*', '2026_12_17_010000*', '2026_12_17_020000*'] as $pattern) {
+        foreach (['2026_12_07_*', '2026_12_08_*', '2026_12_14_*', '2026_12_16_010000*', '2026_12_16_020000*', '2026_12_17_010000*', '2026_12_17_020000*', '2026_12_18_010000*', '2026_12_18_020000*'] as $pattern) {
             foreach (glob(database_path("migrations/$pattern")) as $file) {
                 (require $file)->up();
             }
@@ -141,6 +144,124 @@ class WorkshopTest extends TestCase
         $this->assertDatabaseHas('users', ['email' => 'new@example.org', 'role' => 'workshop', 'is_admin' => false]);
     }
 
+    public function test_distribution_separates_unassigned_work_from_staff_and_pending_reports(): void
+    {
+        DB::table('workshop_staff')->update(['pay_type' => 'salary']);
+        $batch = $this->start(50);
+        $cut = $this->stages['DEMO-CUT'];
+        $sew = $this->stages['DEMO-SEW'];
+        $unit = DB::table('workshop_units')->where('batch_id', $batch)->min('id');
+        $this->post(route('workshop.assign'), [
+            'batch_id' => $batch, 'stage_id' => $cut, 'unit_id' => $unit, 'worker_id' => $this->worker->id, 'quantity' => 20,
+        ])->assertSessionHasNoErrors()->assertSessionHas('success', fn ($message) => str_contains($message, '20') && str_contains($message, $this->worker->name));
+
+        $index = fn ($query = []) => $this->get(route('workshop.index', $query + ['view' => 'tasks']))->assertOk();
+        $page = $index()->assertSee('بانتظار التوزيع')->assertSee('تأكيد التوزيع')
+            ->assertViewHas('counts', ['tasks' => 50, 'unassigned' => 30, 'assigned' => 20]);
+        $row = $page->viewData('allocation')->first();
+        $this->assertSame(30, $row['free']);
+        $this->assertSame(['name' => $this->worker->name, 'quantity' => 20], $row['workers'][$this->worker->id]);
+        $index(['view' => 'unassigned'])->assertViewHas('tasks', fn ($units) => $units->count() === 30 && $units->whereNotNull('worker_id')->isEmpty());
+        $index(['view' => 'assigned'])->assertViewHas('tasks', fn ($units) => $units->count() === 20 && $units->whereNull('worker_id')->isEmpty());
+        $this->actingAs($this->other);
+        $index(['view' => 'assigned'])->assertViewHas('tasks', fn ($units) => $units->isEmpty())->assertDontSee('تأكيد التوزيع');
+
+        $report = $this->report($batch, $cut, 20, $this->worker, $unit);
+        $this->actingAs($this->admin);
+        $index()->assertViewHas('counts', ['tasks' => 30, 'unassigned' => 30, 'assigned' => 0]);
+        $this->approve($report);
+        $index(['category' => 'stage-'.$cut])->assertViewHas('stageFilter', $cut)
+            ->assertViewHas('groups', fn ($groups) => $groups->count() === 1 && $groups->first()->count() === 30);
+        $index(['stage' => $sew])->assertViewHas('stageCounts', fn ($stages) => $stages[$cut]['quantity'] === 30 && $stages[$sew]['quantity'] === 20)
+            ->assertViewHas('groups', fn ($groups) => $groups->count() === 1 && $groups->first()->count() === 20);
+
+        $this->spec['color'] = $this->sash->colors[1]->id;
+        $this->start(6);
+        $index(['stage' => $sew, 'category' => 'color-'.$this->spec['color']])
+            ->assertViewHas('stageCounts', fn ($stages) => $stages[$cut]['quantity'] === 6 && $stages[$sew]['quantity'] === 0)
+            ->assertSee('لا توجد قطع بهذه المواصفات في المرحلة المختارة.')->assertSee('مسح الفلاتر');
+    }
+
+    private function splitQueue(int $stage, int $batch): array
+    {
+        $variant = DB::table('workshop_batches')->where('id', $batch)->value('variant');
+        $page = $this->get(route('workshop.index', ['view' => 'unassigned']))->assertOk();
+        $snapshot = $page->viewData('allocation')[$stage.'-'.$variant]['snapshot'];
+        $page->assertSee(route('workshop.assign-split'))->assertSee('المتبقي بدون توزيع')
+            ->assertSee('data-snapshot="'.$snapshot.'"', false);
+
+        return ['stage_id' => $stage, 'variant' => $variant, 'snapshot' => $snapshot];
+    }
+
+    public function test_split_assigns_only_free_matching_pieces_and_reports_the_remaining_quantity(): void
+    {
+        $cut = $this->stages['DEMO-CUT'];
+        $batch = $this->start(25);
+        $this->start(25);
+        $this->spec['color'] = $this->sash->colors[1]->id;
+        $different = $this->start(6);
+        $url = route('workshop.assign-split');
+        $queue = $this->splitQueue($cut, $batch);
+        $first = $this->worker->id;
+        $second = $this->other->id;
+
+        $this->post($url, $queue + ['allocations' => [$first => '20', $second => '30']])
+            ->assertSessionHasNoErrors()->assertSessionHas('success', fn ($message) => str_contains($message, 'المتبقي بدون توزيع 0'));
+        $this->assertSame(20, DB::table('workshop_units')->where('worker_id', $first)->count());
+        $this->assertSame(30, DB::table('workshop_units')->where('worker_id', $second)->count());
+        $this->assertSame(6, DB::table('workshop_units')->where('batch_id', $different)->whereNull('worker_id')->count());
+        $this->get(route('workshop.index'))->assertViewHas('counts', ['tasks' => 56, 'unassigned' => 6, 'assigned' => 50]);
+
+        $queue = $this->splitQueue($cut, $different);
+        $this->post($url, $queue + ['allocations' => [$first => 2, $second => 1]])
+            ->assertSessionHasNoErrors()->assertSessionHas('success', fn ($message) => str_contains($message, 'المتبقي بدون توزيع 3'));
+        // A second submission still fits the remaining quantity but must not run twice.
+        $this->post($url, $queue + ['allocations' => [$first => 2, $second => 1]])->assertSessionHasErrors('workshop');
+        $this->assertSame(3, DB::table('workshop_units')->whereNull('worker_id')->count());
+        $this->post($url, $this->splitQueue($cut, $different) + ['allocations' => [$first => '', $second => '3']])
+            ->assertSessionHasNoErrors();
+        $this->assertSame(22, DB::table('workshop_units')->where('worker_id', $first)->count());
+        $this->assertSame(34, DB::table('workshop_units')->where('worker_id', $second)->count());
+        $this->get(route('workshop.index'))->assertDontSee('data-distribute=', false);
+    }
+
+    public function test_invalid_splits_and_unauthorized_users_cannot_change_any_assignments(): void
+    {
+        $cut = $this->stages['DEMO-CUT'];
+        $queue = $this->splitQueue($cut, $this->start(50));
+        $url = route('workshop.assign-split');
+        $one = $this->worker->id;
+        $two = $this->other->id;
+        $this->actingAs($this->worker)->post($url, $queue + ['allocations' => [$one => 1]])->assertForbidden();
+        $this->actingAs($this->admin);
+        foreach ([[$one => 30, $two => 21], [$one => 0, $two => null], [$one => 20, 'invalid' => 3],
+            [$one => 20, $two => -1], [$one => 20, $two => '1.5']] as $invalid) {
+            $this->post($url, $queue + ['allocations' => $invalid])->assertSessionHasErrors();
+        }
+        DB::table('stage_users')->where('user_id', $two)->where('stage_id', $cut)->delete();
+        $this->post($url, $queue + ['allocations' => [$one => 20, $two => 30]])->assertSessionHasErrors('workshop');
+        $this->assertSame(50, DB::table('workshop_units')->whereNull('worker_id')->count());
+    }
+
+    public function test_supervisor_can_split_personalized_pieces_across_pages_in_customer_order(): void
+    {
+        DB::table('workshop_staff')->update(['pay_type' => 'salary']);
+        DB::table('workshop_staff')->where('user_id', $this->other->id)->update(['supervise' => true]);
+        $batch = $this->start(30);
+        $this->post(route('workshop.order.create'), $this->order(20))->assertSessionHasNoErrors();
+        $this->post(route('workshop.order.create'), $this->order(10))->assertSessionHasNoErrors();
+        foreach (['DEMO-CUT', 'DEMO-SEW'] as $stage) {
+            $this->approve($this->report($batch, $this->stages[$stage], 30, $this->worker));
+        }
+        $this->actingAs($this->other);
+        $queue = $this->splitQueue($this->stages['DEMO-PLAN'], $batch);
+        $this->post(route('workshop.assign-split'), $queue + ['allocations' => [$this->worker->id => 20, $this->other->id => 8]])
+            ->assertSessionHasNoErrors();
+        $this->assertSame(range(1, 20), DB::table('workshop_units')->where('worker_id', $this->worker->id)->orderBy('id')->pluck('id')->all());
+        $this->assertSame(range(21, 28), DB::table('workshop_units')->where('worker_id', $this->other->id)->orderBy('id')->pluck('id')->all());
+        $this->assertSame(2, DB::table('workshop_units')->whereNull('worker_id')->count());
+    }
+
     public function test_partial_approvals_employee_prices_materials_and_shortage(): void
     {
         $cut = $this->stages['DEMO-CUT'];
@@ -173,9 +294,397 @@ class WorkshopTest extends TestCase
         $this->post(route('workshop.order.create'), $this->order(60))->assertSessionHasNoErrors();
         $needs = app(WorkshopStock::class)->needs()[0];
         $this->assertEquals([60, 40, [10], 10], [$needs['demand'], $needs['ready'], array_values($needs['working']), $needs['missing']]);
-        $this->get(route('workshop.production', ['line' => 1]))->assertOk()->assertSee('10 قطعة ناقصة');
-        $this->get(route('workshop.index'))->assertOk();
+        $this->get(route('workshop.production'))->assertOk()
+            ->assertViewHas('totals', ['demand' => 60, 'ready' => 40, 'working' => 10, 'missing' => 10])
+            ->assertViewHas('needs', fn ($rows) => $rows->first()['inProduction'] === 10)
+            ->assertSee('data-coverage="missing"', false);
+        $this->get(route('workshop.production.new', ['line' => 1]))->assertOk()
+            ->assertSee('data-field="product_id" data-search-select="ابحث باسم المنتج"', false)
+            ->assertViewHas('prefill', fn ($row) => $row['missing'] === 10)
+            ->assertSee('10 قطعة ناقصة');
+        $this->get(route('workshop.index'))->assertOk()->assertViewHas('shortages', 10)->assertSee('10 قطع إضافية');
         $this->get(route('workshop.staff', ['user' => $this->worker->id]))->assertOk();
+    }
+
+    public function test_production_tabs_and_standalone_order_form_keep_the_same_permissions_and_history(): void
+    {
+        $overview = route('workshop.production');
+        $create = route('workshop.production.new');
+        $this->actingAs($this->worker)->get($create)->assertForbidden();
+        DB::table('workshop_staff')->where('user_id', $this->worker->id)->update(['supervise' => true]);
+        $this->get($create)->assertOk()->assertSee($overview)->assertSee($overview.'#history')
+            ->assertSee('action="'.route('workshop.batch').'"', false)->assertSee('data-preview', false)
+            ->assertDontSee('إجمالي القطع في الطلبات المفتوحة')->assertViewMissing('batches')->assertViewMissing('needs');
+        $this->get($overview)->assertOk()->assertSee($create)->assertSee('لا توجد أوامر بعد.')
+            ->assertSee('aria-controls="needs-panel"', false)->assertSee('aria-controls="history-panel"', false)
+            ->assertDontSee('توقيت المراحل وشروط التنفيذ')->assertDontSee('إنشاء الأمر وتوزيع العمل')->assertViewMissing('materials');
+        $this->from($create)->post(route('workshop.batch'), $this->spec + ['submission' => (string) Str::uuid(), 'quantity' => 0])
+            ->assertSessionHasErrors('quantity')->assertRedirect($create);
+        $this->assertDatabaseCount('workshop_batches', 0);
+        $this->actingAs($this->admin);
+        for ($i = 0; $i < 21; $i++) {
+            app(WorkshopStock::class)->start($this->spec + ['submission' => (string) Str::uuid(), 'quantity' => 1], $this->admin->id);
+        }
+        $this->get($overview)->assertOk()->assertSee('توقيت المراحل وشروط التنفيذ')->assertSee($overview.'?page=2#history')
+            ->assertSee('إجمالي القطع في الطلبات المفتوحة')->assertSee('سجل أوامر الإنتاج')->assertDontSee('id="lines"', false);
+        $this->get($overview.'?page=2')->assertOk()->assertSee($overview.'?page=1#history')
+            ->assertViewHas('batches', fn ($batches) => $batches->count() === 1 && $batches->first()->id === 1);
+        $this->get(route('workshop.index'))->assertOk()->assertSee($create);
+    }
+
+    public function test_production_coverage_groups_matching_orders_and_stops_suggesting_batches_when_covered(): void
+    {
+        $url = route('workshop.production');
+        $this->actingAs($this->admin)->get($url)->assertOk()->assertSee('لا توجد طلبات مفتوحة');
+        $this->post(route('workshop.order.create'), $this->order(4))->assertSessionHasNoErrors();
+        $this->post(route('workshop.order.create'), $this->order(2))->assertSessionHasNoErrors();
+        $this->start(5);
+        $link = route('workshop.production.new', ['line' => 1]);
+        $this->get(route('workshop.production', ['line' => 1]))->assertRedirect($link);
+        $this->get(route('workshop.inventory'))->assertOk()->assertSee($link);
+        $this->get($url)->assertOk()->assertViewHas('needs', fn ($rows) => $rows->count() === 1)
+            ->assertViewHas('totals', ['demand' => 6, 'ready' => 0, 'working' => 5, 'missing' => 1])
+            ->assertSee($link);
+        $this->start(1);
+        $this->get($url)->assertOk()->assertDontSee($link)
+            ->assertViewHas('totals', ['demand' => 6, 'ready' => 0, 'working' => 6, 'missing' => 0])
+            ->assertSee('data-coverage="covered"', false)->assertSee('لا يلزم أمر جديد');
+        $this->get($link)->assertOk()->assertViewHas('prefill', fn ($row) => $row === null)
+            ->assertSee('لم يعد هناك نقص');
+    }
+
+    public function test_production_action_starts_at_the_first_stage_matching_each_variant(): void
+    {
+        $type = $this->sash->optionGroups->firstWhere('name', 'نوع الوشاح');
+        $royal = $type->values->firstWhere('name', 'ملكي')->id;
+        $this->actingAs($this->admin)->post(route('workshop.condition'), [
+            'product_id' => $this->sash->id, 'stage_id' => $this->stages['DEMO-CUT'], 'option_id' => $royal,
+        ])->assertSessionHasNoErrors();
+        $order = $this->order(1);
+        $order['lines'][1] = $order['lines'][0];
+        $order['lines'][1]['options'][$type->id] = $royal;
+        $this->post(route('workshop.order.create'), $order)->assertSessionHasNoErrors();
+
+        $stages = DB::table('production_stages')->pluck('name_ar', 'code');
+        $this->get(route('workshop.production'))->assertOk()
+            ->assertViewHas('needs', fn ($rows) => $rows->pluck('firstStage', 'line.id')->all() == [
+                1 => $stages['DEMO-SEW'], 2 => $stages['DEMO-CUT'],
+            ]);
+    }
+
+    private function opening(int $quantity): array
+    {
+        return $this->spec + ['submission' => (string) Str::uuid(), 'quantity' => $quantity,
+            'location_id' => $this->shelf, 'kind' => 'opening'];
+    }
+
+    public function test_inventory_opening_matches_only_exact_variants_and_bypasses_production(): void
+    {
+        $create = route('workshop.order.create');
+        $this->actingAs($this->admin)->post($create, $this->order(2))->assertSessionHasNoErrors();
+        $different = $this->order(3);
+        $different['lines'][0]['color'] = $this->sash->colors[1]->id;
+        $this->post($create, $different)->assertSessionHasNoErrors();
+        $royal = $this->order(1);
+        $type = $this->sash->optionGroups->firstWhere('name', 'نوع الوشاح');
+        $royal['lines'][0]['options'][$type->id] = $type->values->firstWhere('name', 'ملكي')->id;
+        $this->post($create, $royal)->assertSessionHasNoErrors();
+        $link = route('workshop.inventory.new', ['line' => 1]);
+        $this->get(route('workshop.production.new', ['line' => 1]))->assertOk()->assertSee($link);
+        $this->get($link)->assertOk()->assertViewHas('prefill', fn ($row) => $row['line']->id === 1);
+        $stock = DB::table('stock_items')->pluck('quantity', 'id');
+        $opening = $this->opening(8);
+        foreach ([1, 2] as $_) {
+            $this->post(route('workshop.inventory.store'), $opening)->assertSessionHasNoErrors()
+                ->assertRedirect(route('workshop.inventory'));
+        }
+        $this->assertDatabaseCount('workshop_stock_entries', 1);
+        $this->assertDatabaseHas('workshop_stock_entries', ['allocated' => 2, 'delta' => 8, 'created_by' => $this->admin->id]);
+        $this->assertDatabaseCount('workshop_units', 8);
+        $this->assertDatabaseCount('workshop_reports', 0);
+        $this->assertEquals($stock, DB::table('stock_items')->pluck('quantity', 'id'));
+        $variant = DB::table('workshop_lines')->where('id', 1)->value('variant');
+        $this->assertSame(6, app(WorkshopStock::class)->available($variant)->count());
+        $this->assertSame(2, DB::table('workshop_units')->where('line_id', 1)->where('location_id', $this->shelf)
+            ->where('stage_id', $this->stages['DEMO-PLAN'])->where('step', 2)->count());
+        $this->get(route('workshop.inventory'))->assertOk()->assertViewHas('rows', function ($rows) use ($variant) {
+            $item = $rows->firstWhere('variant', $variant);
+
+            return $rows->count() === 3 && $item['available'] === 6 && $item['reserved'] === 2 && $item['missing'] === 0;
+        });
+        $this->get(route('workshop.inventory.units', $variant))->assertOk()->assertSee('رصيد افتتاحي')->assertSee('للطلب');
+        $this->get(route('workshop.production'))->assertOk()->assertViewHas('batches', fn ($batches) => $batches->isEmpty())
+            ->assertViewHas('totals', ['demand' => 6, 'ready' => 2, 'working' => 0, 'missing' => 4]);
+        $this->post($create, $this->order(7))->assertSessionHasNoErrors();
+        $this->assertSame(6, DB::table('workshop_units')->where('line_id', 4)->count());
+        $this->assertSame(1, collect(app(WorkshopStock::class)->needs())->keyBy('line.variant')[$variant]['missing']);
+    }
+
+    public function test_inventory_and_production_agree_on_opening_stock_and_partially_finished_work(): void
+    {
+        DB::table('workshop_staff')->where('user_id', $this->worker->id)->update(['pay_type' => 'salary']);
+        $this->actingAs($this->admin)->post(route('workshop.order.create'), $this->order(60))->assertSessionHasNoErrors();
+        $batch = $this->start(10);
+        $this->approve($this->report($batch, $this->stages['DEMO-CUT'], 10, $this->worker));
+        $this->post(route('workshop.inventory.store'), $this->opening(40))->assertSessionHasNoErrors();
+        $this->get(route('workshop.production'))->assertOk()
+            ->assertViewHas('totals', ['demand' => 60, 'ready' => 40, 'working' => 10, 'missing' => 10]);
+        $sewing = DB::table('production_stages')->where('id', $this->stages['DEMO-SEW'])->value('name_ar');
+        $this->get(route('workshop.inventory'))->assertOk()->assertViewHas('rows', fn ($rows) =>
+            $rows[0]['available'] === 0 && $rows[0]['reserved'] === 40 && $rows[0]['working'][$sewing] === 10 && $rows[0]['missing'] === 10);
+        $this->approve($this->report($batch, $this->stages['DEMO-SEW'], 4, $this->worker));
+        $this->get(route('workshop.production'))->assertOk()
+            ->assertViewHas('totals', ['demand' => 60, 'ready' => 44, 'working' => 6, 'missing' => 10]);
+        $this->get(route('workshop.inventory'))->assertOk()->assertViewHas('rows', fn ($rows) =>
+            $rows[0]['reserved'] === 44 && $rows[0]['working'][$sewing] === 6 && $rows[0]['missing'] === 10);
+    }
+
+    public function test_inventory_tracks_opening_stock_through_personalization_pick_and_dispatch(): void
+    {
+        DB::table('workshop_staff')->where('user_id', $this->worker->id)->update(['pay_type' => 'salary']);
+        $this->actingAs($this->admin)->post(route('workshop.inventory.store'), $this->opening(2))->assertSessionHasNoErrors();
+        $this->post(route('workshop.order.create'), $this->order(1))->assertSessionHasNoErrors();
+        $variant = DB::table('workshop_batches')->value('variant');
+        $shelf = DB::table('workshop_locations')->where('kind', 'embroidered')->value('id');
+        foreach (['DEMO-PLAN', 'DEMO-EMBROIDERY', 'DEMO-PACK'] as $code) {
+            $stage = $this->stages[$code];
+            $this->post(route('workshop.assign'), ['unit_id' => 1, 'batch_id' => 1, 'stage_id' => $stage,
+                'quantity' => 1, 'worker_id' => $this->worker->id])->assertSessionHasNoErrors();
+            $this->approve($this->report(1, $stage, 1, $this->worker, 1, $shelf));
+        }
+        $this->get(route('workshop.inventory'))->assertOk()->assertViewHas('rows', fn ($rows) =>
+            $rows[0]['available'] === 1 && $rows[0]['reserved'] === 1 && $rows[0]['locations']->count() === 2);
+        $this->post(route('workshop.pick', [1, 1]))->assertSessionHasNoErrors();
+        $this->get(route('workshop.inventory'))->assertOk()->assertViewHas('rows', fn ($rows) =>
+            $rows[0]['available'] === 1 && $rows[0]['reserved'] === 0 && $rows[0]['missing'] === 0);
+        $this->post(route('workshop.dispatch', 1))->assertSessionHasNoErrors();
+        $this->get(route('workshop.inventory.units', $variant))->assertOk()->assertSee('خرجت للتوصيل')
+            ->assertViewHas('steps', fn ($steps) => count($steps[1]) === 3 && $steps[1][2]->location_id === $shelf);
+    }
+
+    public function test_inventory_counts_are_per_shelf_preserve_reservations_and_reject_stale_balances(): void
+    {
+        $save = route('workshop.inventory.store');
+        $this->actingAs($this->admin)->post($save, $this->opening(8))->assertSessionHasNoErrors();
+        $this->post($save, $this->opening(4))->assertSessionHasErrors('workshop');
+        $this->post($save, ['location_id' => 'new', 'stand' => 'أوشحة', 'shelf' => 'ب'] + $this->opening(3))
+            ->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('workshop_locations', ['stand' => 'أوشحة', 'shelf' => 'ب', 'kind' => 'plain']);
+        $this->post(route('workshop.order.create'), $this->order(2))->assertSessionHasNoErrors();
+        $variant = DB::table('workshop_batches')->value('variant');
+        $this->get(route('workshop.inventory.new', ['variant' => $variant, 'location' => $this->shelf]))
+            ->assertOk()->assertViewHas('count', 6);
+        $count = ['kind' => 'count', 'expected' => 6, 'variant' => $variant, 'note' => 'تالف'];
+        $this->post($save, $count + $this->opening(0))->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('workshop_stock_entries', ['delta' => -6, 'before_qty' => 6, 'note' => 'تالف']);
+        $this->assertSame(6, DB::table('workshop_units')->whereNotNull('withdrawal_id')->count());
+        $this->assertSame(2, DB::table('workshop_units')->whereNull('withdrawal_id')->where('line_id', 1)->count());
+        $this->assertSame(3, app(WorkshopStock::class)->available($variant)->count());
+        $this->get(route('workshop.inventory.units', $variant))->assertOk()->assertSee('مسحوبة بالجرد');
+        $this->post($save, $count + $this->opening(3))->assertSessionHasErrors('workshop');
+        $this->post(route('workshop.order.create'), $this->order(5))->assertSessionHasNoErrors();
+        $this->post(route('workshop.order.create'), $this->order(3))->assertSessionHasNoErrors();
+        $this->assertEquals(5, app(WorkshopStock::class)->needs()[0]['missing']);
+        $this->post($save, ['expected' => 0] + $count + $this->opening(3))->assertSessionHasNoErrors();
+        $this->assertSame(5, DB::table('workshop_units')->where('line_id', 2)->count());
+        $this->assertSame(1, DB::table('workshop_units')->where('line_id', 3)->count());
+        $this->assertEquals(2, app(WorkshopStock::class)->needs()[0]['missing']);
+        $this->get(route('workshop.inventory'))->assertOk()->assertSee('رف ب')->assertSee('تالف');
+    }
+
+    public function test_inventory_opening_permissions_and_location_validation(): void
+    {
+        $url = route('workshop.inventory');
+        $save = route('workshop.inventory.store');
+        $this->actingAs($this->worker)->get($url)->assertForbidden();
+        DB::table('workshop_staff')->where('user_id', $this->worker->id)->update(['supervise' => true]);
+        $this->get($url)->assertOk()->assertDontSee(route('workshop.inventory.new'));
+        $this->get(route('workshop.inventory.new'))->assertForbidden();
+        $this->post($save, $this->opening(2))->assertForbidden();
+        $this->actingAs($this->admin)->post(route('workshop.order.create'), $this->order(1))->assertSessionHasNoErrors();
+        $this->put(route('workshop.reserve', $this->shelf), ['order_id' => 1])->assertSessionHasNoErrors();
+        $this->post($save, $this->opening(2))->assertSessionHasErrors('workshop');
+        $embroidered = DB::table('workshop_locations')->where('kind', 'embroidered')->value('id');
+        $this->post($save, ['location_id' => $embroidered] + $this->opening(2))->assertSessionHasErrors('workshop');
+        $this->post($save, ['location_id' => 'new', 'stand' => 'جديد', 'color' => 99999] + $this->opening(2))
+            ->assertSessionHasErrors('workshop');
+        $this->assertDatabaseMissing('workshop_locations', ['stand' => 'جديد']);
+        $this->assertDatabaseCount('workshop_stock_entries', 0);
+        $this->assertDatabaseCount('workshop_units', 0);
+    }
+
+    public function test_inventory_opening_before_route_setup_still_requires_personalization(): void
+    {
+        DB::table('product_stages')->where('product_id', $this->sash->id)->delete();
+        $this->actingAs($this->admin)->get(route('workshop.inventory.new'))->assertOk()->assertSee('يمكنك تسجيل الرصيد الآن');
+        $this->post(route('workshop.inventory.store'), $this->opening(2))->assertSessionHasNoErrors();
+        $this->post(route('workshop.order.create'), $this->order(1))->assertSessionHasErrors('workshop');
+        foreach (['DEMO-CUT', 'DEMO-PLAN'] as $index => $code) {
+            DB::table('product_stages')->insert(['product_id' => $this->sash->id, 'stage_id' => $this->stages[$code], 'position' => $index + 1]);
+        }
+        $this->post(route('workshop.order.create'), $this->order(1))->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('workshop_units', ['stage_id' => $this->stages['DEMO-PLAN'], 'step' => 1, 'line_id' => 1]);
+        $this->assertDatabaseHas('workshop_units', ['stage_id' => null, 'step' => 1, 'line_id' => null]);
+    }
+
+    public function test_inventory_personalization_only_product_uses_available_blanks_before_creating_more(): void
+    {
+        DB::table('product_stages')->where('product_id', $this->sash->id)->whereIn('stage_id',
+            [$this->stages['DEMO-CUT'], $this->stages['DEMO-SEW']])->delete();
+        $this->actingAs($this->admin)->post(route('workshop.inventory.store'), $this->opening(2))->assertSessionHasNoErrors();
+        $this->post(route('workshop.order.create'), $this->order(3))->assertSessionHasNoErrors();
+        $this->assertDatabaseCount('workshop_units', 3);
+        $this->assertSame(3, DB::table('workshop_units')->where('line_id', 1)->where('stage_id', $this->stages['DEMO-PLAN'])->count());
+        $this->assertDatabaseHas('workshop_batches', ['id' => 2, 'quantity' => 1]);
+    }
+
+    public function test_order_entry_has_its_own_sales_page_and_does_not_reserve_an_order_number(): void
+    {
+        $this->checkoutDirectory();
+        DB::table('workshop_staff')->where('user_id', $this->worker->id)->update(['sales' => true]);
+        Product::firstWhere('demo_key', 'robe')->update(['is_active' => false]);
+        $url = route('workshop.order.new');
+        $this->get($url)->assertOk()->assertSee('إدخال طلب جديد');
+        $this->actingAs($this->worker)->get(route('workshop.index'))->assertOk()->assertSee($url);
+        $this->get(route('workshop.orders'))->assertOk()->assertSee($url)->assertViewMissing('products')
+            ->assertDontSee('id="line"', false)->assertDontSee('name="submission"', false);
+        $this->get($url)->assertOk()->assertSee('name="phone"', false)->assertSee('name="customer"', false)
+            ->assertSee('name="code"', false)->assertSee('رقم الطلب تلقائيًا عند الحفظ')
+            ->assertSee('إضافة منتج آخر')->assertSee('صورة أو شعار للوشاح')->assertSee('من اليمين')
+            ->assertSee('على الجنب')->assertDontSee('الطول (سم)')->assertDontSee('name="order_id"', false)
+            ->assertDontSee('name="number"', false)->assertSee('action="'.route('workshop.order.create').'"', false);
+        $this->assertDatabaseCount('workshop_orders', 0);
+        DB::table('workshop_staff')->where('user_id', $this->other->id)->update(['collect' => true]);
+        $this->actingAs($this->other)->get(route('workshop.orders'))->assertOk()->assertDontSee($url);
+        $this->get($url)->assertForbidden();
+        $this->post(route('workshop.order.create'), $this->order(1))->assertForbidden();
+    }
+
+    public function test_new_sales_order_keeps_each_products_answers_and_images_and_generates_the_id_on_save(): void
+    {
+        $this->checkoutDirectory();
+        DB::table('workshop_staff')->where('user_id', $this->worker->id)->update(['sales' => true]);
+        $basic = DB::table('product_questions')->insertGetId([
+            'product_id' => $this->sash->id, 'position' => 1, 'prompt' => 'اسم الخريج',
+        ]);
+        $image = $this->sash->detailedQuestions->firstWhere('answer_type', 'image');
+        $this->actingAs($this->worker)->get(route('workshop.order.new'))->assertOk()->assertSee('اسم الخريج');
+        $data = ['delivery_target' => 'home', 'governorate_id' => 1, 'city_id' => 1, 'area_id' => 1,
+            'id' => 451, 'number' => '451', 'created_by' => $this->other->id] + $this->order(2);
+        $data['lines'][0]['basic'] = [$basic => 'محمد'];
+        $data['lines'][1] = $this->spec + ['quantity' => 1, 'basic' => [$basic => 'خالد'], 'details' => 'خط عريض'];
+        $this->from(route('workshop.order.new'))->post(route('workshop.order.create'), ['code' => 'invalid'] + $data)
+            ->assertRedirect(route('workshop.order.new'))->assertSessionHasErrors('code')
+            ->assertSessionHasInput('lines.1.basic.'.$basic, 'خالد');
+        $this->assertDatabaseCount('workshop_orders', 0);
+        $data['lines'][1]['images'][$image->id] = UploadedFile::fake()->createWithContent('logo.png',
+            file_get_contents(public_path('assets/images/logo/logo.png')));
+        $this->post(route('workshop.order.create'), ['code' => 'SAVE'] + $data)
+            ->assertSessionHasNoErrors()->assertRedirect(route('workshop.order', 1))->assertSessionHas('success', 'تم تسجيل الطلب رقم 1');
+        $this->assertDatabaseHas('workshop_orders', ['id' => 1, 'created_by' => $this->worker->id, 'customer' => 'test buyer',
+            'phone' => '1234567890', 'coupon' => 'SAVE', 'subtotal_cents' => 2100, 'discount_cents' => 210]);
+        [$first, $second] = DB::table('workshop_lines')->where('order_id', 1)->orderBy('id')->get();
+        $this->assertStringContainsString('اسم الخريج • محمد', $first->details);
+        $this->assertNull($first->images);
+        $this->assertStringContainsString('اسم الخريج • خالد', $second->details);
+        $this->assertStringContainsString('خط عريض', $second->details);
+        $this->assertSame($image->prompt, json_decode($second->images)[0]->label);
+        $this->get(route('workshop.file', ['line' => $second->id, 'image' => 0]))->assertOk();
+        $this->get(route('workshop.order', 1))->assertOk()->assertSee('طلب #1')->assertSee('خط عريض');
+
+        $data['submission'] = Str::uuid()->toString();
+        unset($data['lines'][1]);
+        $this->post(route('workshop.order.create'), $data)->assertSessionHasNoErrors()->assertRedirect(route('workshop.order', 2));
+        $this->assertDatabaseHas('workshop_orders', ['id' => 2, 'coupon' => null, 'discount_cents' => 0]);
+    }
+
+    public function test_sales_price_preview_matches_selected_details_and_home_address_reaches_the_waybill(): void
+    {
+        $this->checkoutDirectory();
+        $preview = route('workshop.order.discount', ['code' => 'save']);
+        $this->actingAs($this->worker)->getJson($preview)->assertForbidden();
+        $this->actingAs($this->admin)->getJson($preview)->assertOk()
+            ->assertJson(['discount_type' => 'percentage', 'discount_value' => 10, 'is_group' => false]);
+        $this->getJson(route('workshop.order.discount', ['code' => 'unknown']))->assertJsonValidationErrors('code');
+        $this->get(route('workshop.order.new'))->assertOk()
+            ->assertSeeInOrder(['سعر القطعة', 'الإضافات', 'السعر النهائي', 'مجموع الكمية', 'المجموع قبل الخصم'])
+            ->assertSee('المجموع بعد الخصم')->assertDontSee('name="delivery_time"', false)->assertSee('data-delta="400"', false);
+
+        $data = ['delivery_target' => 'home', 'governorate_id' => 1, 'city_id' => 1, 'area_id' => 1,
+            'code' => 'SAVE', 'expected_cents' => 1980] + $this->order(2);
+        $royal = $this->sash->optionGroups->firstWhere('name', 'نوع الوشاح');
+        $data['lines'][0]['options'][$royal->id] = $royal->values->firstWhere('name', 'ملكي')->id;
+        $create = route('workshop.order.create');
+        $this->post($create, ['expected_cents' => 1260] + $data)->assertSessionHasErrors('expected_cents');
+        $this->assertDatabaseCount('workshop_orders', 0);
+        $this->post($create, $data)->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('workshop_lines', ['unit_cents' => 1100, 'quantity' => 2]);
+        $this->assertDatabaseHas('workshop_orders', ['subtotal_cents' => 2200, 'discount_cents' => 220]);
+        $this->get(route('workshop.order', 1))->assertOk()->assertSee('Amman')->assertSee('19.80');
+        $this->assertSame('عنوان', $this->exportedOrders(['number' => 1])->getCell('Q2')->getValue());
+
+        $batch = $this->start(2);
+        DB::table('workshop_units')->where('batch_id', $batch)->update(['line_id' => 1, 'stage_id' => null, 'picked_at' => now()]);
+        Http::fakeSequence()->push(['id' => 123]);
+        $this->post(route('workshop.dispatch', 1))->assertSessionHasNoErrors();
+        Http::assertSent(fn ($request) => $request['pkg']['cod'] == 19.8 && str_contains($request['destinationAddress']['addressLine1'], 'Amman'));
+    }
+
+    public function test_sales_delivery_uses_the_selected_directory_even_for_identical_campus_ids(): void
+    {
+        $this->checkoutDirectory();
+        $location = ['governorate_id' => 1, 'city_id' => 1, 'area_id' => 1];
+        DB::table('universities')->insert(['name' => 'جامعة الاختبار'] + $location);
+        DB::table('diplomas')->insert(['name' => 'كلية الاختبار'] + $location);
+        DB::table('diplomas')->insert(['name' => 'كلية بلا عنوان']);
+        $this->get(route('workshop.order.new'))->assertOk()->assertSee('جامعة الاختبار')->assertSee('كلية الاختبار');
+        $create = route('workshop.order.create');
+        $this->post($create, ['delivery_target' => 'college'] + $this->order(1))->assertSessionHasErrors('institution_id');
+        $this->post($create, ['delivery_target' => 'university', 'institution_id' => 2] + $this->order(1))
+            ->assertSessionHasErrors('workshop');
+        $this->assertDatabaseCount('workshop_orders', 0);
+
+        foreach (['university' => 'جامعة الاختبار', 'college' => 'كلية الاختبار'] as $type => $name) {
+            $this->post($create, ['delivery_target' => $type, 'institution_id' => 1, 'area_id' => 999,
+                'code' => 'SAVE', 'expected_cents' => 630] + $this->order(1))->assertSessionHasNoErrors();
+            $order = DB::table('workshop_orders')->latest('id')->first();
+            $destination = json_decode($order->destination);
+            $this->assertSame([$type, 1, 123], [$destination->institution_type, $destination->institution_id, $destination->village]);
+            $this->assertStringContainsString($name, $order->address);
+            $this->assertStringNotContainsString('Amman', $order->address);
+            $this->get(route('workshop.order', $order->id))->assertOk()->assertSee($name);
+        }
+        $this->assertSame('كلية', $this->exportedOrders(['number' => 2])->getCell('Q2')->getValue());
+        $this->post($create, ['delivery_target' => 'college', 'institution_id' => 2] + $this->order(1))->assertSessionHasNoErrors();
+        $this->get(route('workshop.order', 3))->assertOk()->assertSee(route('diplomas.edit', 2));
+
+        $batch = $this->start(3);
+        foreach ([1, 2, 3] as $id) {
+            DB::table('workshop_units')->where('batch_id', $batch)->where('id', $id)
+                ->update(['line_id' => $id, 'stage_id' => null, 'picked_at' => now()]);
+        }
+        $this->post(route('workshop.dispatch', 3))->assertSessionHasErrors('workshop');
+        Http::assertNothingSent();
+        DB::table('diplomas')->where('id', 2)->update($location);
+        Http::fakeSequence()->push(['id' => 555])->push(['id' => 556]);
+        $this->post(route('workshop.dispatch', 2))->assertSessionHasNoErrors();
+        $this->post(route('workshop.dispatch', 3))->assertSessionHasNoErrors();
+        Http::assertSent(fn ($request) => $request['destinationAddress']['villageId'] === 123
+            && str_contains($request['destinationAddress']['addressLine1'], 'كلية الاختبار'));
+        Http::assertSent(fn ($request) => str_contains($request['destinationAddress']['addressLine1'], 'كلية بلا عنوان'));
+    }
+
+    public function test_sales_group_code_uses_the_group_address_and_current_tier(): void
+    {
+        $this->checkoutDirectory();
+        $this->postJson(self::CHECKOUT.'/orders', $this->webOrder())->assertCreated();
+        $this->getJson(route('workshop.order.discount', ['code' => 'GRAD']))->assertOk()
+            ->assertJson(['orders' => 1, 'discount_value' => 2, 'group_address' => 'governorates، cities، areas']);
+        $this->getJson(self::CHECKOUT.'/discount?code=GRAD')->assertOk()->assertJsonMissingPath('group_address');
+        $this->post(route('workshop.order.create'), ['code' => 'GRAD', 'delivery_target' => 'group',
+            'institution_id' => 9, 'expected_cents' => 500] + $this->order(1))->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('workshop_orders', ['id' => 2, 'is_group' => true,
+            'discount_cents' => 200, 'address' => 'governorates، cities، areas']);
     }
 
     public function test_sales_creation_is_paid_once_per_order_and_private(): void
@@ -290,8 +799,12 @@ class WorkshopTest extends TestCase
         $this->approve($this->report($batch, $this->stages['DEMO-SEW'], 30, $this->worker));
         $variant = DB::table('workshop_batches')->value('variant');
         $group = $this->stages['DEMO-PLAN'].'-'.$variant;
-        $this->actingAs($this->other)->post(route('workshop.assign-next'), ['stage_id' => $this->stages['DEMO-PLAN'],
+        $this->actingAs($this->other)->get(route('workshop.index', ['view' => 'unassigned']))->assertOk()
+            ->assertSee('توزيع طلبات الزبائن من الأقدم للأحدث')->assertSee(route('workshop.assign-next'))
+            ->assertViewHas('allocation', fn ($rows) => $rows->first()['personalized'] === 30);
+        $this->post(route('workshop.assign-next'), ['stage_id' => $this->stages['DEMO-PLAN'],
             'variant' => $variant, 'worker_id' => $this->worker->id, 'quantity' => 23])->assertSessionHasNoErrors();
+        $this->get(route('workshop.index'))->assertOk()->assertViewHas('counts', ['tasks' => 30, 'unassigned' => 7, 'assigned' => 23]);
         $this->assertSame(range(1, 23), DB::table('workshop_units')->where('worker_id', $this->worker->id)->orderBy('id')->pluck('id')->all());
         $this->actingAs($this->worker)->get(route('workshop.index'))->assertOk()->assertSee('23 قطعة')->assertDontSee('قطعة #21');
         $this->get(route('workshop.index', ['group' => $group, 'page' => 2]))->assertOk()->assertSee('قطعة #23')->assertDontSee('قطعة #24');
@@ -463,8 +976,8 @@ class WorkshopTest extends TestCase
             ->assertSee(route('workshop.index', ['view' => 'help']))
             ->assertSee(route('workshop.index', ['view' => 'unassigned']))
             ->assertSee(route('workshop.staff'))->assertSee(route('workshop.statement'))
-            ->assertSee(route('workshop.locations'))->assertSee(route('workshop.production').'#new')
-            ->assertSee(route('workshop.orders').'#create')->assertDontSee('هاشم عيسى');
+            ->assertSee(route('workshop.locations'))->assertSee(route('workshop.production.new'))
+            ->assertSee(route('workshop.order.new'))->assertDontSee('هاشم عيسى');
         $this->get(route('workshop.index', ['view' => 'unassigned']))->assertOk()
             ->assertViewHas('tasks', fn ($items) => $items->count() === 3 && $items->every(fn ($unit) => is_null($unit->worker_id)))
             ->assertViewMissing('reports')->assertViewMissing('tickets');
@@ -504,6 +1017,160 @@ class WorkshopTest extends TestCase
         $results(['search' => 'مريم'], []);
         $results(['status' => 'collect'], []);
         $results(['status' => 'dispatch'], [7]);
+    }
+
+    public function test_workshop_filters_combine_across_all_lines_and_keep_group_counts_and_pagination(): void
+    {
+        $this->checkoutDirectory(empty: true);
+        $this->seed(WorkshopDemoSeeder::class);
+        $cap = Product::firstWhere('demo_key', 'cap');
+        $cap->update(['is_active' => false]);
+        $list = fn ($filters) => $this->get(route('workshop.orders', $filters))->assertOk();
+        $filters = ['product_id' => $cap->id, 'status' => 'preparing', 'number' => '#١٠',
+            'customer' => 'سما خل', 'phone' => '١٠٠١', 'code' => 'ju2'];
+        $page = $list($filters)->assertSee('مسح الفلاتر')->assertSee('name="product_id"', false);
+        $this->assertSame([10], $page->viewData('orders')->pluck('id')->all());
+        $this->assertEquals(2, $page->viewData('orders')->first()->quantity);
+        $this->assertEquals(2, $page->viewData('discountsByOrder')[10]['group_count']);
+        $this->assertSame($cap->name, $page->viewData('filterProducts')->get($cap->id));
+        $this->assertSame([23, 21], $list(['code' => 'grad10'])->viewData('orders')->pluck('id')->all());
+        $this->assertSame([11], $list(['code' => 'JU26', 'customer' => 'احمد'])->viewData('orders')->pluck('id')->all());
+        $this->assertSame([14, 13, 12], $list(['status' => 'dispatch', 'code' => 'petra'])->viewData('orders')->pluck('id')->all());
+        $this->assertSame([2], $list(['product_id' => $this->sash->id, 'customer' => 'الهندسة'])->viewData('orders')->pluck('id')->all());
+        $id = DB::table('workshop_orders')->where('id', 10)->value('discount_code_id');
+        $this->assertSame([10], $list(['discount_code_id' => $id, 'product_id' => $cap->id])->viewData('orders')->pluck('id')->all());
+        foreach (['product_id' => Product::firstWhere('demo_key', 'robe')->id, 'status' => 'sent', 'number' => '11', 'customer' => 'سند',
+            'phone' => '1002', 'code' => 'GRAD10', 'search' => '#11'] as $key => $value) {
+            $list([$key => $value] + $filters)->assertSee('لا توجد طلبات مطابقة.')->assertViewHas('hasFilters', true);
+        }
+
+        $pages = $list(['code' => '26', 'per_page' => 10])->viewData('orders');
+        $this->assertSame(11, $pages->total());
+        $this->assertCount(10, $pages);
+        $this->get($pages->nextPageUrl())->assertOk()
+            ->assertViewHas('orders', fn ($orders) => $orders->pluck('id')->all() === [10]);
+        $this->assertSame(25, $list(['per_page' => 10000])->viewData('orders')->perPage());
+    }
+
+    public function test_workshop_phone_and_code_filters_respect_staff_access(): void
+    {
+        $this->checkoutDirectory(empty: true);
+        $this->seed(WorkshopDemoSeeder::class);
+        DB::table('workshop_orders')->where('id', 6)->update(['phone' => '+962 79-123-4567']);
+        DB::table('workshop_orders')->where('id', 7)->update(['phone' => '0781234567']);
+        $results = fn ($filters, $ids) => $this->get(route('workshop.orders', $filters))->assertOk()
+            ->assertViewHas('orders', fn ($orders) => $orders->pluck('id')->all() === $ids);
+
+        $results(['phone' => '٠٧٩١٢٣٤٥٦٧'], [6]);
+        $results(['phone' => '+962 78 123 4567'], [7]);
+        $results(['phone' => '1234567'], [7, 6]);
+        $results(['phone' => '%'], []);
+        $results(['code' => '_'], []);
+        $this->actingAs(User::firstWhere('email', 'collect1@workshop.test'));
+        $results(['customer' => 'مريم'], [6])->assertDontSee('+962 79-123-4567');
+        $results(['phone' => '1234567'], []);
+        $results(['search' => '0791234567'], []);
+        $this->actingAs(User::firstWhere('email', 'sales1@workshop.test'));
+        $results(['phone' => '1234567'], [7]);
+        $results(['code' => 'GRAD10'], [23])->assertViewHas('codes', fn ($codes) => $codes->all() === ['GRAD10']);
+        $results(['code' => 'JU26'], []);
+        $this->actingAs(User::firstWhere('email', 'delivery1@workshop.test'));
+        $results(['phone' => '1234567', 'status' => 'collect'], [6])->assertSee('+962 79-123-4567');
+    }
+
+    public function test_workshop_order_creator_and_date_range_include_the_entire_last_day(): void
+    {
+        $this->checkoutDirectory(empty: true);
+        $this->seed(WorkshopDemoSeeder::class);
+        $sales = User::firstWhere('email', 'sales1@workshop.test');
+        $other = User::firstWhere('email', 'sales2@workshop.test');
+        DB::table('workshop_orders')->update(['created_at' => '2026-12-01 23:59:59']);
+        DB::table('workshop_orders')->whereIn('id', [1, 2, 10])->update(['created_at' => '2026-12-02 00:00:00']);
+        DB::table('workshop_orders')->where('id', 3)->update(['created_at' => '2026-12-03 23:59:59']);
+        DB::table('workshop_orders')->where('id', 5)->update(['created_at' => '2026-12-04 00:00:00']);
+        $results = fn ($filters, $ids) => $this->get(route('workshop.orders', $filters))->assertOk()
+            ->assertViewHas('orders', fn ($orders) => $orders->pluck('id')->all() === $ids);
+        $range = ['date_from' => '2026-12-02', 'date_to' => '2026-12-03'];
+        $results($range + ['created_by' => $sales->id], [3, 1])->assertSee(route('workshop.orders.export'))
+            ->assertSee('name="date_from"', false)->assertSee('name="date_to"', false)->assertSee('name="created_by"', false);
+        $results($range + ['created_by' => 'web'], [10]);
+        $results(['date_from' => '2026-12-03'], [5, 3]);
+        $results(['date_to' => '2026-12-03', 'number' => 5], []);
+        $results(['date_to' => '2026-12-02'] + $range, [10, 2, 1]);
+        $this->actingAs($sales);
+        $results($range, [3, 1])->assertViewHas('creators', fn ($rows) => $rows->pluck('created_by')->all() === [$sales->id]);
+        $results(['created_by' => $other->id], []);
+        $results(['created_by' => 'web'], []);
+        foreach (['workshop.orders', 'workshop.orders.export'] as $route) {
+            $this->get(route($route, ['date_to' => '2026-12-01'] + $range))
+                ->assertSessionHasErrorsIn('orderFilters', 'date_to');
+            $this->getJson(route($route, ['created_by' => 'invalid', 'date_from' => '2026-02-30']))
+                ->assertUnprocessable()->assertJsonValidationErrors(['created_by', 'date_from']);
+        }
+    }
+
+    private function exportedOrders(array $filters): Worksheet
+    {
+        $response = $this->get(route('workshop.orders.export', $filters))->assertOk()->assertDownload();
+        $path = $response->baseResponse->getFile()->getPathname();
+        try {
+            return IOFactory::load($path)->getActiveSheet();
+        } finally {
+            unlink($path);
+        }
+    }
+
+    public function test_workshop_excel_matches_the_filtered_list_across_pages_and_preserves_cell_types(): void
+    {
+        $this->checkoutDirectory(empty: true);
+        $this->seed(WorkshopDemoSeeder::class);
+        DB::table('workshop_orders')->update(['created_at' => '2026-12-10 23:59:59']);
+        DB::table('workshop_orders')->where('id', 10)->update(['customer' => '=1+2']);
+        DB::table('workshop_orders')->where('id', 11)->update(['created_at' => '2026-12-11 00:00:00']);
+        $filters = ['date_from' => '2026-12-10', 'date_to' => '2026-12-10', 'created_by' => 'web',
+            'per_page' => 10, 'page' => 2];
+        $page = $this->get(route('workshop.orders', $filters))->assertOk()->viewData('orders');
+        $this->assertSame(12, $page->total());
+        $this->assertCount(2, $page);
+        $sheet = $this->exportedOrders($filters);
+        $this->assertSame(13, $sheet->getHighestRow());
+        $this->assertSame([...range(22, 12), 10], array_column($sheet->rangeToArray('A2:A13', null, false, false), 0));
+        $this->assertSame('رقم الطلب', $sheet->getCell('A1')->getValue());
+        $this->assertSame('=1+2', $sheet->getCell('C13')->getValue());
+        $this->assertSame(DataType::TYPE_STRING, $sheet->getCell('C13')->getDataType());
+        $this->assertSame('0000001001', $sheet->getCell('D13')->getValue());
+        $this->assertSame('المتجر الإلكتروني', $sheet->getCell('E13')->getValue());
+        $this->assertSame('الوشاح، الطاقية', $sheet->getCell('F13')->getValue());
+        $this->assertSame(2, $sheet->getCell('G13')->getValue());
+        $this->assertSame(0, $sheet->getCell('I13')->getValue());
+
+        $single = $this->exportedOrders(['code' => 'petra', 'status' => 'dispatch', 'customer' => 'ندي',
+            'product_id' => Product::firstWhere('demo_key', 'robe')->id, 'phone' => '1004', 'number' => '#١٣'] + $filters);
+        $this->assertSame(2, $single->getHighestRow());
+        $this->assertSame(13, $single->getCell('A2')->getValue());
+        $this->assertSame('جاهز للتوصيل', $single->getCell('J2')->getValue());
+        $this->assertSame('PETRA26', $single->getCell('K2')->getValue());
+        $this->assertEquals([15, 3, 12], $single->rangeToArray('M2:O2', null, false, false)[0]);
+        $this->assertStringContainsString('البتراء', $single->getCell('P2')->getValue());
+    }
+
+    public function test_workshop_excel_enforces_order_and_contact_visibility(): void
+    {
+        $this->seed(WorkshopDemoSeeder::class);
+        $sales = User::firstWhere('email', 'sales1@workshop.test');
+        $this->actingAs($sales);
+        $this->assertSame(1, $this->exportedOrders(['number' => 6])->getHighestRow());
+        $sheet = $this->exportedOrders(['number' => 7, 'created_by' => $sales->id]);
+        $this->assertSame($sales->name, $sheet->getCell('E2')->getValue());
+        $this->assertSame(DB::table('workshop_orders')->where('id', 7)->value('phone'), $sheet->getCell('D2')->getValue());
+        $this->assertNull($sheet->getCell('O2')->getValue());
+        $this->actingAs(User::firstWhere('email', 'collect1@workshop.test'));
+        $sheet = $this->exportedOrders(['number' => 7]);
+        $this->assertSame(7, $sheet->getCell('A2')->getValue());
+        $this->assertNull($sheet->getCell('D2')->getValue());
+        $this->assertNull($sheet->getCell('P2')->getValue());
+        $this->actingAs(User::firstWhere('email', 'cut1@workshop.test'))
+            ->get(route('workshop.orders.export'))->assertForbidden();
     }
 
     public function test_admin_can_browse_staff_by_department_without_exposing_the_admin_menu_to_staff(): void
@@ -547,13 +1214,15 @@ class WorkshopTest extends TestCase
         }
         Schema::create('discount_codes', function (Blueprint $t) {
             $t->id();
-            foreach (['discount_code', 'code_name', 'discount_type', 'user_phone_number'] as $field) {
+            foreach (['discount_code', 'code_name', 'discount_type', 'user_phone_number', 'delivery_number_two'] as $field) {
                 $t->string($field)->nullable();
             }
             foreach (['plan_id', 'governorate_id', 'city_id', 'area_id', 'university_id'] as $field) {
                 $t->unsignedBigInteger($field)->nullable();
             }
             $t->decimal('discount_value', 10, 2)->nullable();
+            $t->date('starts_on')->nullable();
+            $t->date('ends_on')->nullable();
             $t->boolean('is_group')->default(false);
             $t->boolean('is_active')->default(true);
             $t->timestamps();
@@ -568,11 +1237,16 @@ class WorkshopTest extends TestCase
         Schema::table('plans', function (Blueprint $t) {
             $t->integer('min_orders')->nullable();
             $t->integer('max_orders')->nullable();
+            $t->json('tiers')->nullable();
         });
+        foreach (['2024_11_22_113117_create_universities_table', '2024_12_06_124951_add_governorate_name_to_universities_table',
+            '2026_05_02_220749_add_location_to_universities_table', '2024_12_07_200311_create_diplomas_table',
+            '2026_10_31_150000_add_location_to_diplomas_table'] as $migration) {
+            (require database_path("migrations/$migration.php"))->up();
+        }
         if ($empty) {
-            foreach (['2024_11_22_113117_create_universities_table', '2024_11_22_113225_create_majors_table',
-                '2024_12_06_124951_add_governorate_name_to_universities_table', '2026_05_02_220749_add_location_to_universities_table',
-                '2026_12_12_000000_add_expected_order_count_to_discount_codes', '2026_12_17_030000_mark_workshop_training_codes'] as $migration) {
+            foreach (['2024_11_22_113225_create_majors_table', '2026_12_12_000000_add_expected_order_count_to_discount_codes',
+                '2026_12_17_030000_mark_workshop_training_codes'] as $migration) {
                 (require database_path("migrations/$migration.php"))->up();
             }
 
@@ -582,6 +1256,99 @@ class WorkshopTest extends TestCase
         DiscountCode::create(['discount_code' => 'GRAD', 'code_name' => 'فوج التخرج', 'is_group' => true,
             'governorate_id' => 1, 'city_id' => 1, 'area_id' => 1, 'plan_id' => 1, 'user_phone_number' => '0790000001']);
         DiscountCode::create(['discount_code' => 'SAVE', 'discount_type' => 'percentage', 'discount_value' => 10]);
+    }
+
+    public function test_discount_lists_use_workshop_orders_and_stay_in_the_admin_workspace(): void
+    {
+        $this->checkoutDirectory(empty: true);
+        $this->get(route('workshop.discount-codes.index'))->assertOk()->assertSee('الخصومات')
+            ->assertSee(route('workshop.plans.index'))->assertSee('id="discount-filters"', false);
+        $this->seed(WorkshopDemoSeeder::class);
+        $code = DiscountCode::firstWhere('discount_code', 'PETRA26');
+        DB::table('orders')->insert(['discount_code_id' => $code->id]);
+
+        $list = $this->get(route('workshop.discount-codes.index'))->assertOk()
+            ->assertSee('GRAD10')->assertSee('PETRA26')->assertSee('بانتظار تثبيت السعر')
+            ->assertSee(route('workshop.discount-codes.create'))->assertSee(route('workshop.discount-codes.edit', $code))
+            ->assertSee(route('workshop.group', $code))->assertSee(route('workshop.orders', ['discount_code_id' => $code->id]))
+            ->assertDontSee(route('discount-codes.edit', $code))->assertDontSee(route('discount-codes.group', $code));
+        $this->assertEquals(3, $list->viewData('details')[$code->id]['group_count']);
+        $this->assertEquals(3, $list->viewData('details')[$code->id]['group_discount']);
+        $this->assertEquals(0, $list->viewData('discountCodes')->find($code->id)->pending_group_orders_count);
+        $this->get(route('workshop.plans.index'))->assertOk()->assertSee('name="count"', false)
+            ->assertSee(route('workshop.plans.create'))->assertSee(route('workshop.plans.edit', $code->plan_id));
+        $this->delete(route('workshop.discount-codes.destroy', $code))->assertUnprocessable();
+        $this->delete(route('workshop.plans.destroy', $code->plan_id))->assertUnprocessable();
+
+        $this->actingAs($this->worker)->get(route('workshop.discount-codes.index'))->assertForbidden();
+        $this->get(route('workshop.plans.index'))->assertForbidden();
+        $this->post(route('workshop.discount-codes.store'))->assertForbidden();
+        $this->delete(route('workshop.plans.destroy', $code->plan_id))->assertForbidden();
+    }
+
+    public function test_workshop_admin_can_manage_codes_and_plans_without_leaving_the_workshop(): void
+    {
+        $this->checkoutDirectory(empty: true);
+        $plans = route('workshop.plans.index');
+        $codes = route('workshop.discount-codes.index');
+        $this->get(route('workshop.plans.create'))->assertOk()->assertSee(route('workshop.plans.store'));
+        $plan = ['title' => 'دفعة 2026', 'book_price' => 12, 'features' => ['تغليف'], 'min_orders' => 3, 'max_orders' => 5, 'discount_price' => 2];
+        $this->post(route('workshop.plans.store'), $plan)->assertRedirect($plans);
+        $id = Plan::firstOrFail()->id;
+        $this->get(route('workshop.plans.edit', $id))->assertOk()->assertSee(route('workshop.plans.update', $id))->assertSee('تغليف');
+        $this->post(route('workshop.plans.store'), ['min_orders' => 5] + $plan)->assertSessionHasErrors('min_orders');
+        $this->put(route('workshop.plans.update', $id), ['discount_price' => 3] + $plan)->assertRedirect($plans);
+        $this->assertEquals(3, Plan::findOrFail($id)->discount_price);
+
+        $this->get(route('workshop.discount-codes.create'))->assertOk()->assertSee(route('workshop.discount-codes.store'));
+        $individual = ['discount_code' => 'OFF10', 'is_group' => '0', 'discount_type' => 'percentage',
+            'discount_value' => 10, 'is_active' => '1', 'starts_on' => '2026-02-01', 'ends_on' => '2026-02-28'];
+        $this->post(route('workshop.discount-codes.store'), ['ends_on' => '2026-01-01'] + $individual)->assertSessionHasErrors('ends_on');
+        $this->post(route('workshop.discount-codes.store'), $individual)->assertRedirect($codes);
+        $code = DiscountCode::firstWhere('discount_code', 'OFF10');
+        $this->get(route('workshop.discount-codes.edit', $code))->assertOk()->assertSee(route('workshop.discount-codes.update', $code));
+        $this->put(route('workshop.discount-codes.update', $code), ['discount_type' => 'byJd', 'is_active' => '0'] + $individual)
+            ->assertRedirect($codes);
+        $this->assertSame('inactive', $code->fresh()->availabilityStatus());
+        $this->assertSame('byJd', $code->fresh()->discount_type);
+        $this->delete(route('workshop.discount-codes.destroy', $code))->assertRedirect($codes);
+
+        $uni = DB::table('universities')->insertGetId(['name' => 'جامعة تجريبية']);
+        $group = ['discount_code' => 'GROUP26', 'is_group' => '1', 'plan_id' => $id, 'expected_order_count' => 6,
+            'user_phone_number' => '0790000000', 'delivery_target' => 'university', 'governorate_id' => 999];
+        $this->post(route('workshop.discount-codes.store'), $group)->assertSessionHasErrors('university_id');
+        $this->post(route('workshop.discount-codes.store'), ['university_id' => $uni] + $group)->assertRedirect($codes);
+        $code = DiscountCode::firstWhere('discount_code', 'GROUP26');
+        $this->assertSame(6, $code->expected_order_count);
+        $this->assertNull($code->governorate_id);
+        $this->assertSame($uni, $code->university_id);
+        $this->delete(route('workshop.discount-codes.destroy', $code))->assertRedirect($codes);
+        $this->delete(route('workshop.plans.destroy', $id))->assertRedirect($plans);
+        $this->assertDatabaseCount('plans', 0);
+    }
+
+    public function test_plan_edits_record_workshop_price_changes_only_for_unapproved_orders(): void
+    {
+        $this->checkoutDirectory(empty: true);
+        $this->seed(WorkshopDemoSeeder::class);
+        $locked = DiscountCode::firstWhere('discount_code', 'PETRA26');
+        $pending = DiscountCode::firstWhere('discount_code', 'JU26');
+        $rows = fn ($code) => DB::table('workshop_orders')->where('discount_code_id', $code->id)->pluck('discount_cents', 'id');
+        $before = $rows($locked);
+        $this->get(route('workshop.group', $locked))->assertOk()->assertSee('تثبيت أسعار الدفعة')->assertSee('مثبّت');
+        foreach (Plan::whereIn('min_orders', [2, 3])->get() as $plan) {
+            $this->put(route('workshop.plans.update', $plan), ['discount_price' => 0.5] + $plan->toArray())
+                ->assertSessionHasNoErrors()->assertRedirect(route('workshop.plans.index'));
+        }
+        $this->assertEquals($before, $rows($locked));
+        $this->assertSame([50, 50], $rows($pending)->values()->all());
+        $review = $this->get(route('workshop.group', $pending))->assertOk()
+            ->assertSee('آخر تغييرات الأسعار')->assertSee('المجموع المطلوب')->assertSee('مبدئي');
+        $changes = json_decode($review->viewData('events')->first()->changes, true);
+        $this->assertEqualsCanonicalizing($rows($pending)->keys()->all(), array_keys($changes));
+        foreach ($changes as $change) {
+            $this->assertSame(50, $change['after'] - $change['before']);
+        }
     }
 
     public function test_demo_checkout_upgrades_existing_training_and_never_sends_live_parcels(): void
@@ -675,6 +1442,40 @@ class WorkshopTest extends TestCase
         return ['submission' => (string) Str::uuid(), 'full_name' => 'خريج تجريبي', 'phone' => '+962790000000',
             'payment_method' => 'cod', 'delivery_target' => 'group', 'code' => 'GRAD', 'expected_cents' => $expected,
             'lines' => [$this->spec + ['quantity' => 1]]];
+    }
+
+    public function test_shipment_dialog_contains_only_approved_members_and_uses_frozen_prices_and_address(): void
+    {
+        $this->checkoutDirectory(empty: true);
+        $this->seed(WorkshopDemoSeeder::class);
+        $orders = DB::table('workshop_orders')->where('coupon', 'PETRA26')->orderBy('id')->get();
+        $first = $orders->first();
+        $url = route('workshop.shipment', $first->shipment_id);
+        $this->get(route('workshop.orders', ['number' => $first->id]))->assertOk()->assertSee($url);
+        $this->get(route('workshop.order', $first->id))->assertOk()->assertSee($url);
+        $this->get(route('workshop.group', $first->discount_code_id))->assertOk()->assertSee($url);
+        $this->assertSame(1, substr_count($this->get(route('workshop.orders'))->getContent(), 'id="wsShipmentModal"'));
+
+        // A later student, a changed address and a different plan cannot change this shipment.
+        $this->postJson(self::CHECKOUT.'/orders', ['code' => 'PETRA26'] + $this->webOrder(400))->assertCreated();
+        DB::table('universities')->where('name', 'جامعة البتراء')->update(['name' => 'عنوان آخر']);
+        Plan::query()->update(['discount_price' => 1]);
+        $this->getJson($url)->assertOk()->assertExactJson([
+            'code' => 'PETRA26', 'address' => $first->address, 'total_cents' => 3600,
+            'orders' => $orders->map(fn ($o) => ['id' => $o->id, 'name' => $o->customer, 'amount_cents' => 1200,
+                'url' => route('workshop.order', $o->id)])->all(),
+        ]);
+        $this->getJson(route('workshop.shipment', 999))->assertNotFound();
+
+        foreach (['follow1', 'delivery1'] as $key) {
+            $this->actingAs(User::firstWhere('email', $key.'@workshop.test'))->getJson($url)->assertOk();
+        }
+        foreach (['sales1', 'collect1', 'lead', 'cut1'] as $key) {
+            $this->actingAs(User::firstWhere('email', $key.'@workshop.test'))->getJson($url)->assertForbidden();
+        }
+        $this->actingAs(User::firstWhere('email', 'collect1@workshop.test'))
+            ->get(route('workshop.orders'))->assertOk()->assertDontSee($url);
+        Http::assertNothingSent();
     }
 
     public function test_workshop_discount_dialog_counts_clothing_orders_and_preserves_the_approved_price(): void
@@ -814,13 +1615,6 @@ class WorkshopTest extends TestCase
     public function test_unmapped_group_campus_accepts_orders_but_requires_a_valid_link_before_approval(): void
     {
         $this->checkoutDirectory();
-        Schema::create('universities', function (Blueprint $t) {
-            $t->id();
-            $t->string('name');
-            foreach (['governorate_id', 'city_id', 'area_id'] as $field) {
-                $t->unsignedBigInteger($field)->nullable();
-            }
-        });
         DB::table('universities')->insert(['name' => 'جامعة تجريبية']);
         DiscountCode::whereKey(1)->update(['university_id' => 1, 'governorate_id' => null, 'city_id' => null, 'area_id' => null]);
         $this->getJson(self::CHECKOUT.'/discount?code=GRAD')->assertOk();

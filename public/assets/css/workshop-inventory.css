@@ -1,0 +1,39 @@
+.ws-inventory { container-type: inline-size; font-variant-numeric: tabular-nums; }
+.inv-totals { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; }
+.inv-totals > div { padding: 14px 18px; border-radius: 12px; background: var(--sash-soft); font-weight: 700; }
+.inv-totals > :first-child { color: #076246; background: #e0f7eb; }
+.inv-totals i { font-size: 20px; margin-inline-end: 4px; }
+.inv-totals strong { display: block; font-size: 28px; line-height: 1.5; }
+.workshop .inv-filter input[type=search] { max-width: 420px; margin: 0; }
+.inv-grid { display: grid; grid-template-columns: minmax(0, 3.3fr) .75fr .8fr 2fr .8fr 1fr; align-items: center; gap: 10px; text-align: center; }
+.inv-grid > :first-child { text-align: start; }
+.inv-head { background: var(--sash-soft); border-radius: 10px; padding: 10px; color: var(--sash-muted); font-weight: 700; }
+.workshop .inv-product { margin: 0; border-bottom: 1px solid var(--sash-line); }
+.workshop .inv-product:last-child { border-bottom: 0; }
+.workshop .inv-product summary { padding: 16px 10px; list-style: none; }
+.inv-product summary::-webkit-details-marker { display: none; }
+.inv-product summary:hover, .inv-product[open] summary { background: var(--sash-soft); }
+.inv-expand { color: var(--sash-link); }
+.inv-product[open] .inv-expand i::before { transform: rotate(180deg); }
+.inv-product .nest { margin: 0 0 12px; }
+.inv-grid strong { font-size: 19px; }
+.inv-stage { display: block; font-weight: 500; }
+.inv-stage b { color: var(--sash-link); font-size: 18px; }
+.inv-location { padding-block: 8px; }
+.inv-location + .inv-location { border-top: 1px solid var(--sash-line); }
+.inv-location b { flex: 0 1 260px; }
+@container (max-width: 880px) {
+    .inv-totals { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    .inv-head { display: none; }
+    .inv-product .inv-grid { grid-template-columns: repeat(4,minmax(0,1fr)); padding-inline: 0; }
+    .inv-name, .inv-expand { grid-column: 1 / -1; }
+    .inv-grid [data-label]::before { display: block; content: attr(data-label); font-size: 15px; color: var(--sash-muted); font-weight: 600; }
+    .inv-location b { flex-basis: 100%; }
+}
+@container (max-width: 550px) {
+    .inv-product .inv-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    .inv-totals { gap: 8px; }
+    .inv-totals > div { padding: 10px; font-size: 15px; }
+    .inv-totals i { display: none; }
+    .inv-location a.ws-button { width: 100%; }
+}

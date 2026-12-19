@@ -1,12 +1,15 @@
 <?php
 
 return [
-    'groups' => 'Groups and discounts',
+    'discounts' => 'Discounts',
+    'codes' => 'Discount Codes',
+    'plans' => 'Discount Plans',
     'workshop' => 'Workshop',
     'office' => 'Staff & pay',
     'catalog' => 'Inventory & products',
     'orders' => 'Orders & collection',
     'production' => 'Production & demand',
+    'inventory' => 'Product inventory',
     'tasks' => 'Assign work',
     'reviews' => 'Review work',
     'help' => 'Help requests',

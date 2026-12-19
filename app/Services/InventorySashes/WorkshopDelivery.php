@@ -4,12 +4,51 @@ namespace App\Services\InventorySashes;
 
 use App\Models\DiscountCode;
 use App\Traits\LogesTechsIntegration;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 class WorkshopDelivery
 {
     use LogesTechsIntegration;
+
+    public static function placeLabel(object $order): string
+    {
+        $destination = json_decode($order->destination ?? '{}');
+
+        return match ($destination->institution_type ?? null) {
+            'university' => 'جامعة',
+            'college' => 'كلية',
+            default => 'عنوان',
+        };
+    }
+
+    /** Use the same active, linked locations for the form preview and the waybill. */
+    private static function locations(): Builder
+    {
+        return DB::table('areas as a')->join('cities as c', 'c.id', 'a.city_id')
+            ->join('governorates as g', 'g.id', 'c.governorate_id')
+            ->where('a.is_active', true)->where('c.is_active', true)->where('g.is_active', true)
+            ->where('a.logestechs_id', '>', 0)->where('c.logestechs_id', '>', 0)->where('g.logestechs_id', '>', 0)
+            ->select(['a.id as area_id', 'c.id as city_id', 'g.id as governorate_id',
+                'a.name_ar as area', 'c.name_ar as town', 'g.name_ar as governorate',
+                'a.logestechs_id as village', 'c.logestechs_id as city', 'g.logestechs_id as region']);
+    }
+
+    public static function campuses(): array
+    {
+        $lists = [];
+        foreach (['university' => 'universities', 'college' => 'diplomas'] as $type => $table) {
+            $lists[$type] = DB::table($table.' as school')
+                ->leftJoinSub(self::locations(), 'location', fn ($join) => $join
+                    ->on('location.area_id', 'school.area_id')
+                    ->on('location.city_id', 'school.city_id')
+                    ->on('location.governorate_id', 'school.governorate_id'))
+                ->orderBy('school.name')->get(['school.id', 'school.name', 'location.governorate', 'location.town', 'location.area']);
+        }
+
+        return $lists;
+    }
 
     /** Resolve carrier IDs from the linked local directory, never from the browser. */
     public static function destination(array $input, ?DiscountCode $code = null): array
@@ -41,18 +80,14 @@ class WorkshopDelivery
         if ($code?->is_workshop_demo) {
             $recipient['training'] = true;
         }
-        $address = DB::table('areas as a')->join('cities as c', 'c.id', 'a.city_id')
-            ->join('governorates as g', 'g.id', 'c.governorate_id')
+        $address = self::locations()
             ->where('a.id', $location->area_id ?? null)->where('c.id', $location->city_id ?? null)
-            ->where('g.id', $location->governorate_id ?? null)->where('a.is_active', true)
-            ->where('c.is_active', true)->where('g.is_active', true)
-            ->first(['a.name_ar as area', 'c.name_ar as town', 'g.name_ar as governorate',
-                'a.logestechs_id as village', 'c.logestechs_id as city', 'g.logestechs_id as region']);
-        if ($campus && filled($phone) && (! $address || ! $address->region || ! $address->city || ! $address->village)) {
+            ->where('g.id', $location->governorate_id ?? null)->first();
+        if ($campus && filled($phone) && ! $address) {
             // Universities in the old directory can be selected before the carrier mapping is set up.
             return $recipient + ['address' => $label, 'region' => null];
         }
-        WorkshopStock::check($address && $address->region && $address->city && $address->village && filled($phone),
+        WorkshopStock::check($address && filled($phone),
             $group ? 'بيانات توصيل المجموعة غير مكتملة. راجع مسؤول المجموعة.' : 'العنوان غير مربوط بشركة التوصيل. اختر عنوانًا آخر.');
         $description = implode('، ', array_filter([$label, $address->governorate, $address->town, $address->area,
             $group ? null : ($input['address'] ?? null)]));

@@ -1,0 +1,68 @@
+.workshop-discounts {
+    padding-block: 1rem;
+    font-size: 1rem;
+    text-align: start;
+}
+.workshop-discounts .nav-pills {
+    padding: .25rem;
+    background: var(--ct-card-bg, #fff);
+    border-radius: .55rem;
+    font-weight: 700;
+}
+.workshop-discounts h1 { font-size: clamp(1.25rem, 3vw, 1.8rem); }
+.workshop-discounts .card > .d-flex { flex-wrap: wrap; gap: .75rem; }
+.workshop-discounts .card-body { min-width: 0; }
+.workshop-discounts #discount-filters label {
+    flex: 1 1 9rem;
+    max-width: 18rem;
+    min-width: 0;
+    margin: 0;
+}
+.workshop-discounts #discount-filters :is(input, select) { margin-top: .35rem; }
+.workshop-discounts :is(.form-select, .form-control, .btn) { min-height: 40px; }
+.workshop-discounts .form-select {
+    background-position: left .7rem center;
+    padding-inline: .75rem 2rem;
+}
+.workshop-discounts table.dataTable { width: 100% !important; }
+.workshop-discounts table.dataTable :is(th, td) { vertical-align: middle; }
+.workshop-discounts table.dataTable thead th { white-space: nowrap; }
+.workshop-discounts .dropdown-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 40px;
+    min-height: 40px;
+}
+.workshop-discounts .discount-name { min-width: 9rem; overflow-wrap: anywhere; }
+.workshop-discounts .discount-usage { min-width: 12rem; }
+.workshop-discounts .discount-code { min-width: 9rem; }
+.workshop-discounts .discount-code-button {
+    display: inline-flex;
+    align-items: center;
+    gap: .4rem;
+    padding: .55rem .7rem;
+    border: 1px solid #cdcafa;
+    border-radius: .5rem;
+    background: #f2f2ff;
+    color: #4338ca;
+    font-weight: 700;
+}
+.workshop-discounts .discount-code-button bdi { overflow-wrap: anywhere; max-width: 11rem; }
+.workshop-discounts .discount-code-button:hover { background: #e3e2ff; }
+.workshop-discounts .dropdown-menu { text-align: start; }
+.workshop-discounts .discount-usage .btn { min-height: auto; font-weight: 700; }
+.workshop-discounts .discount-usage > a:first-child { font-weight: 700; }
+.workshop-discounts .discount-usage > div { font-size: .9rem; }
+.workshop-discounts :is(.discount-usage a:first-child, .dropdown-toggle) { color: #3e39ac; }
+.workshop-discounts .dataTables_filter input { width: min(15rem, 58vw); margin-inline-start: .5rem; }
+.workshop-discounts div.dataTables_filter { text-align: end; }
+.workshop-discounts .dataTables_wrapper .row { row-gap: .5rem; }
+.workshop-discounts .dataTables_paginate .pagination { flex-wrap: wrap; }
+.workshop-discounts table.dataTable > tbody > tr.child .dtr-title { margin-inline-end: .8rem; }
+.workshop-discounts table.dataTable > tbody > tr.child .dtr-details { width: 100%; }
+@media (max-width: 575px) {
+    .workshop-discounts .card-body { padding: .8rem; }
+    .workshop-discounts table.dataTable :is(td, th) { padding-inline: .4rem; }
+    .workshop-discounts .dataTables_filter { margin-block: .7rem; }
+}

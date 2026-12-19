@@ -1,6 +1,6 @@
-@extends('admin.layout')
+@extends('admin.discount-codes.layout')
 
-@section('content')
+@section('discountContent')
 <div class="row">
     <div class="col-12">
         <div class="card shadow-sm border-0">
@@ -15,7 +15,7 @@
                 </div>
                 @endif
 
-                <form action="{{ route('plans.store') }}" method="POST">
+                <form action="{{ route($discountPrefix.'plans.store') }}" method="POST">
                     @csrf
                     <h4 class="mb-4 text-primary">Add New Plan</h4>
                     <div class="row mb-3">
@@ -56,6 +56,9 @@
                     </div>
 
                     <div class="text-end">
+                        @if($discountPrefix)
+                            <a href="{{ route('workshop.plans.index') }}" class="btn btn-outline-secondary me-2">إلغاء</a>
+                        @endif
                         <button type="submit" class="btn btn-success px-4">Create Plan</button>
                     </div>
                 </form>

@@ -5,15 +5,15 @@
     }
     $menu[] = ['workshop.workshop'];
     if ($isAdmin || array_filter($access)) {
-        $menu[] = ['workshop.orders', 'clipboard-list-outline', route('workshop.orders'), request()->routeIs('workshop.orders', 'workshop.order')];
+        $menu[] = ['workshop.orders', 'clipboard-list-outline', route('workshop.orders'), request()->routeIs('workshop.orders', 'workshop.order', 'workshop.order.new')];
     }
     if ($isAdmin || $access['supervise']) {
-        $menu[] = ['workshop.production', 'factory', route('workshop.production'), request()->routeIs('workshop.production')];
+        $menu[] = ['workshop.production', 'factory', route('workshop.production'), request()->routeIs('workshop.production', 'workshop.production.new')];
+        $menu[] = ['workshop.inventory', 'package-variant-closed', route('workshop.inventory'), request()->routeIs('workshop.inventory*')];
     }
     if ($isAdmin) {
-        $menu[] = ['workshop.groups', 'account-multiple-outline', route('workshop.groups'), request()->routeIs('workshop.group*')];
         $current = request()->routeIs('workshop.index') ? request('view', 'tasks') : null;
-        $menu[] = ['workshop.tasks', 'account-group-outline', route('workshop.index', ['view' => 'tasks']), in_array($current, ['tasks', 'unassigned'], true)];
+        $menu[] = ['workshop.tasks', 'account-group-outline', route('workshop.index', ['view' => 'tasks']), in_array($current, ['tasks', 'unassigned', 'assigned'], true)];
         $menu[] = ['workshop.reviews', 'clipboard-check-outline', route('workshop.index', ['view' => 'approvals']), in_array($current, ['approvals', 'reports'], true)];
         $menu[] = ['workshop.help', 'help-circle-outline', route('workshop.index', ['view' => 'help']), in_array($current, ['help', 'answered'], true)];
     } else {
@@ -23,6 +23,9 @@
         $menu[] = ['workshop.locations', 'layers-outline', route('workshop.locations'), request()->routeIs('workshop.locations')];
     }
     if ($isAdmin) {
+        $menu[] = ['workshop.discounts'];
+        $menu[] = ['workshop.codes', 'ticket-percent-outline', route('workshop.discount-codes.index'), request()->routeIs('workshop.discount-codes.*', 'workshop.group*')];
+        $menu[] = ['workshop.plans', 'layers-triple-outline', route('workshop.plans.index'), request()->routeIs('workshop.plans.*')];
         $menu[] = ['workshop.office'];
         $menu[] = ['workshop.staff', 'account-cash-outline', route('workshop.staff'), request()->routeIs('workshop.staff')];
     }

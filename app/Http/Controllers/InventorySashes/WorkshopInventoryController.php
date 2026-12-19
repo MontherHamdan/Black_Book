@@ -1,0 +1,105 @@
+<?php
+
+namespace App\Http\Controllers\InventorySashes;
+
+use App\Http\Controllers\Controller;
+use App\Models\InventorySashes\Product;
+use App\Services\InventorySashes\WorkshopInventory;
+use App\Services\InventorySashes\WorkshopStock;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+
+class WorkshopInventoryController extends Controller
+{
+    public function __construct(private WorkshopInventory $inventory, private WorkshopStock $stock) {}
+
+    public function index()
+    {
+        $rows = $this->inventory->inventory();
+        $places = DB::table('workshop_locations')->get()->keyBy('id');
+        $entries = DB::table('workshop_stock_entries as e')->join('users as a', 'a.id', 'e.created_by')
+            ->select('e.*', 'a.name')->orderByDesc('e.id')->paginate(15)->fragment('entries');
+
+        return view('inventory_sashes.workshop.inventory', compact('rows', 'places', 'entries'));
+    }
+
+    public function create(Request $request)
+    {
+        $shelves = $this->inventory->shelves()->get()->keyBy('id');
+        $location = $shelves->get($request->integer('location'));
+        $prefill = null;
+        $count = null;
+        if ($request->filled('variant')) {
+            $variant = $request->query('variant');
+            abort_unless(is_string($variant) && preg_match('/^[a-f0-9]{64}$/D', $variant), 404);
+            $item = DB::table('workshop_batches')->where('variant', $variant)->first();
+            abort_unless($item, 404);
+            if ($request->filled('location')) {
+                abort_unless($location, 404);
+                $count = $this->stock->available($item->variant)->where('u.location_id', $location->id)->count();
+            }
+        } elseif ($request->filled('line')) {
+            $item = DB::table('workshop_lines')->find($request->integer('line'));
+        }
+        if (isset($item)) {
+            $prefill = ['line' => $item];
+        }
+        $products = $count === null
+            ? Product::with(['colors', 'optionGroups.values'])->select('products.*')
+                ->selectSub(DB::table('product_stages')->selectRaw('1')->whereColumn('product_id', 'products.id')->limit(1), 'has_route')
+                ->where('is_active', true)->inDisplayOrder()->get()
+            : collect();
+
+        return view('inventory_sashes.workshop.inventory-form', compact('shelves', 'location', 'count', 'prefill', 'products'));
+    }
+
+    public function store(Request $request)
+    {
+        $data = $request->validate([
+            'submission' => 'required|uuid', 'kind' => 'required|in:opening,count',
+            'location_id' => $request->input('kind') === 'opening' && $request->input('location_id') === 'new'
+                ? 'required|in:new' : 'required|integer|min:1',
+            'stand' => 'nullable|required_if:location_id,new|string|max:80', 'shelf' => 'nullable|string|max:80',
+            'note' => 'nullable|required_if:kind,count|string|max:500',
+            'quantity' => $request->input('kind') === 'count' ? 'required|integer|between:0,10000000' : 'required|integer|between:1,10000',
+            'expected' => 'required_if:kind,count|integer|min:0', 'variant' => 'required_if:kind,count|string|size:64',
+        ] + WorkshopController::SPEC);
+        $entry = $this->inventory->record($data, $request->user()->id);
+        $balance = $entry->before_qty + $entry->delta - $entry->allocated;
+        $message = ($entry->kind === 'count' ? 'تم حفظ الجرد' : 'تم تسجيل الرصيد الافتتاحي').' · '.$entry->label;
+        if ($entry->allocated) {
+            $message .= ' · حُجز للطلبات المفتوحة '.$entry->allocated;
+        }
+
+        return redirect()->route('workshop.inventory')->with('success', $message.' · المتاح في الموقع بعد الحركة '.$balance);
+    }
+
+    public function units(string $variant)
+    {
+        $units = DB::table('workshop_units as u')->join('workshop_batches as b', 'b.id', 'u.batch_id')
+            ->leftJoin('workshop_lines as l', 'l.id', 'u.line_id')->leftJoin('workshop_orders as o', 'o.id', 'l.order_id')
+            ->leftJoin('production_stages as s', 's.id', 'u.stage_id')
+            ->leftJoin('workshop_stock_entries as e', 'e.batch_id', 'b.id')
+            ->leftJoin('workshop_stock_entries as w', 'w.id', 'u.withdrawal_id')
+            ->where('b.variant', $variant)
+            ->select('u.*', 'b.label', 'b.created_at', 'l.order_id', 'o.dispatched_at', 's.name_ar',
+                'e.kind', 'e.location_id as initial_location', 'w.created_at as removed_at')
+            ->orderByRaw('u.withdrawal_id IS NOT NULL, u.picked_at IS NOT NULL')->orderByDesc('u.id')->paginate(25);
+        abort_if($units->isEmpty(), 404);
+        $places = DB::table('workshop_locations')->get()->keyBy('id');
+        $reports = DB::table('workshop_reports as r')->join('production_stages as s', 's.id', 'r.stage_id')
+            ->whereIn('r.batch_id', $units->pluck('batch_id'))->where('r.status', 'approved')->orderBy('r.id')
+            ->get(['r.unit_ids', 'r.location_id', 'r.reviewed_at', 's.name_ar']);
+        $steps = [];
+        $visible = array_flip($units->pluck('id')->all());
+        foreach ($reports as $report) {
+            foreach (json_decode($report->unit_ids, true) as $id) {
+                if (isset($visible[$id])) {
+                    $steps[$id][] = $report;
+                }
+            }
+        }
+
+        return view('inventory_sashes.workshop.inventory-units', compact('units', 'places', 'steps'));
+    }
+}

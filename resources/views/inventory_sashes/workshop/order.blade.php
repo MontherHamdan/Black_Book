@@ -3,18 +3,20 @@
 @section('title', 'تفاصيل الطلب والتجميع')
 @section('actions')
     <a href="{{ route('workshop.orders') }}">كل الطلبات</a>
+    @if($p['sales'])<a class="ws-button" href="{{ route('workshop.order.new') }}">+ إدخال طلب جديد</a>@endif
 @endsection
 @section('workshop_content')
 <section class="stack">
     <div class="ws-row"><h2>طلب #{{ $order->id }} · {{ $order->customer }}</h2>
         @if($order->dispatched_at)<span class="tag push">خرج للتوصيل {{ $order->dispatched_at }}</span>@endif
     </div>
-    @php($training = json_decode($order->destination ?? '{}')->training ?? false)
+    @php($destination = json_decode($order->destination ?? '{}'))
+    @php($training = $destination->training ?? false)
     @if($training)
         <div class="notice">طلب تدريب · تأكيد التوصيل يسجّل الخروج محليًا فقط ولا يرسل شحنة إلى شركة التوصيل.</div>
     @endif
     @if($p['follow'] || $p['dispatch'] || $order->created_by===auth()->id())
-        <div>{{ $order->phone }} · {{ $order->address }}</div>
+        <div><bdi dir="ltr">{{ $order->phone }}</bdi> · {{ \App\Services\InventorySashes\WorkshopDelivery::placeLabel($order) }} · {{ $order->address }}</div>
     @endif
     <p>أدخله {{ $order->creator ?? 'المتجر الإلكتروني' }} · {{ $order->created_at }}
         @if($p['admin'] || $order->created_by===auth()->id()) · عمولة الإدخال {{ \App\Services\InventorySashes\WorkshopPay::money($order->commission_fils) }} د.أ @endif
@@ -46,7 +48,12 @@
                 @if($p['admin'])<a href="{{ route('universities.edit',$receiver->institution_id) }}">تعديل العنوان</a>@endif
             </div>
         @endif
-        <h3>{{ $shipment ? 'دفعة #'.$shipment->id : 'دفعة المجموعة الحالية' }} · {{ $members->count() }} طلب · بوليصة واحدة</h3>
+        <div class="ws-row">
+            @if($shipment)
+                @include('inventory_sashes.workshop.shipment-badge', ['shipmentId' => $shipment->id])
+            @endif
+            <h3>{{ $shipment ? '' : 'دفعة المجموعة الحالية · ' }}{{ $members->count() }} طلب · بوليصة واحدة</h3>
+        </div>
         <div>التسليم إلى {{ $receiver->name }} · <bdi>{{ $receiver->phone }}</bdi> · {{ $receiver->address }}</div>
         @foreach($members as $member)
             <div class="ws-row entry">
@@ -89,6 +96,9 @@
     @php($items = $units->get($line->id,collect()))
     <section class="stack">
         <h3>{{ $line->label }} × {{ $line->quantity }}</h3>
+        @if($line->unit_cents !== null)
+            <p>سعر القطعة مع الإضافات {{ number_format($line->unit_cents/100,2) }} د.أ · مجموع المنتج {{ number_format($line->unit_cents*$line->quantity/100,2) }} د.أ</p>
+        @endif
         <div class="copy">{{ $line->details }}</div>
         @if($line->attachment)<a href="{{ route('workshop.file',$line->id) }}" target="_blank" rel="noopener">عرض صورة التنفيذ</a>@endif
         @foreach(json_decode($line?->images ?? '[]') as $index => $image)

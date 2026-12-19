@@ -49,11 +49,16 @@ Route::middleware('auth')->prefix('inventory-sashes/workshop')->name('workshop.'
         Route::post('assign-next', [Work::class, 'assignNext'])->name('assign-next');
     });
     Route::post('help/{ticket}', [Work::class, 'answer'])->middleware($access.':follow')->name('answer');
+    Route::middleware($access.':sales')->group(function () {
+        Route::get('orders/{order}/edit', [Orders::class, 'edit'])->whereNumber('order')->name('order.edit');
+        Route::put('orders/{order}', [Orders::class, 'update'])->whereNumber('order')->name('order.update');
+    });
     Route::get('orders/create', [Orders::class, 'createForm'])->middleware($access.':sales')->name('order.new');
     Route::get('orders/discount', [Orders::class, 'discount'])->middleware($access.':sales')->name('order.discount');
     Route::middleware($access.':sales,follow,collect,dispatch,supervise')->group(function () {
         Route::get('orders', [Orders::class, 'index'])->name('orders');
         Route::get('orders/export', [Orders::class, 'export'])->name('orders.export');
+        Route::get('lines/{line}/media/{type}/{image}', [Orders::class, 'media'])->whereNumber(['line', 'image'])->name('order.media');
         Route::get('orders/{order}', [Orders::class, 'show'])->whereNumber('order')->name('order');
     });
     Route::get('shipments/{shipment}', [Orders::class, 'shipment'])->whereNumber('shipment')

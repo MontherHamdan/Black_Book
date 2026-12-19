@@ -50,6 +50,29 @@ class WorkshopDelivery
         return $lists;
     }
 
+    public static function formDefaults(object $order): array
+    {
+        $place = json_decode($order->destination ?? '{}');
+        if ($order->is_group) {
+            return ['delivery_target' => 'group'];
+        }
+        if (isset($place->institution_type)) {
+            return ['delivery_target' => $place->institution_type, 'institution_id' => $place->institution_id];
+        }
+        $location = isset($place->village) ? self::locations()->where('a.logestechs_id', $place->village)
+            ->where('c.logestechs_id', $place->city)->where('g.logestechs_id', $place->region)->first() : null;
+        $address = $order->address;
+        if ($location) {
+            $prefix = implode('، ', array_filter([$location->governorate, $location->town, $location->area]));
+            if (str_starts_with($address, $prefix)) {
+                $address = preg_replace('/^،\s*/u', '', substr($address, strlen($prefix)));
+            }
+        }
+
+        return ['delivery_target' => 'home', 'address' => $address, 'area_id' => $location?->area_id,
+            'city_id' => $location?->city_id, 'governorate_id' => $location?->governorate_id];
+    }
+
     /** Resolve carrier IDs from the linked local directory, never from the browser. */
     public static function destination(array $input, ?DiscountCode $code = null): array
     {

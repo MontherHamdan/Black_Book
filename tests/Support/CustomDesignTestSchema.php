@@ -73,5 +73,6 @@ trait CustomDesignTestSchema
         (require database_path('migrations/2026_11_27_210500_add_additional_images_placement_to_orders_table.php'))->up();
         (require database_path('migrations/2024_12_05_091918_create_user_images_table.php'))->up();
         (require database_path('migrations/2026_12_04_060000_add_customer_order_editing.php'))->up();
+        (require database_path('migrations/2026_12_19_020000_expand_orders_decoration_note.php'))->up();
     }
 }

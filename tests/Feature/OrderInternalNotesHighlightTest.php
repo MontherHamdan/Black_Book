@@ -520,7 +520,7 @@ class OrderInternalNotesHighlightTest extends TestCase
             ->assertSee('ملاحظة الزخرفة الأصلية')
             ->assertSee($route);
         $initialVersion = hash('sha256', $order->decoration_note);
-        $payload = ['decoration_note' => 'ملاحظة الزخرفة الأصلية مع إضافة', 'version' => $initialVersion];
+        $payload = ['decoration_note' => str_repeat('ملاحظة الزخرفة الأصلية مع إضافة ', 20).'النهاية', 'version' => $initialVersion];
 
         $this->actingAs(User::findOrFail(2))->patchJson($route, $payload)->assertForbidden();
         $this->actingAs(User::findOrFail(1))->patchJson($route, $payload)->assertOk()

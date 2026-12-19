@@ -350,3 +350,7 @@
     .workshop .ws-decisions form { flex: 1 1 auto; }
     .workshop .ws-decisions button, .workshop .ws-team-links a { width: 100%; }
 }
+
+.workshop .ws-retained { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.workshop .ws-retained[hidden] { display: none; }
+.workshop .ws-retained img { width: 88px; height: 88px; object-fit: contain; border: 1px solid var(--sash-line); border-radius: 10px; }

@@ -61,14 +61,18 @@ class OrderDecorationNoteTest extends TestCase
         $this->assertNull(Order::findOrFail(3)->decoration_note);
     }
 
-    public function test_decoration_note_validates_string_and_max_length(): void
+    public function test_checkout_saves_a_long_multiline_decoration_note_without_truncation(): void
     {
-        $this->postJson('/api/v1/orders', $this->orderPayload([
-            'decoration_note' => str_repeat('a', 256),
-        ]))
-            ->assertUnprocessable()
-            ->assertJsonValidationErrors('decoration_note');
+        $note = str_repeat("زخرفة وردية على الأطراف 🎓\n", 2000).'آخر الملاحظة';
+        $response = $this->postJson('/api/v1/orders', $this->orderPayload(['decoration_note' => $note]))
+            ->assertCreated()
+            ->assertJsonPath('order.decoration_note', $note);
 
+        $this->assertSame($note, Order::findOrFail($response->json('order.id'))->decoration_note);
+    }
+
+    public function test_decoration_note_rejects_non_string_values(): void
+    {
         $this->postJson('/api/v1/orders', $this->orderPayload([
             'decoration_note' => ['invalid'],
         ]))
@@ -76,5 +80,20 @@ class OrderDecorationNoteTest extends TestCase
             ->assertJsonValidationErrors('decoration_note');
 
         $this->assertSame(0, Order::count());
+    }
+
+    public function test_decoration_note_migration_preserves_existing_text_and_blocks_lossy_rollback(): void
+    {
+        $migration = require database_path('migrations/2026_12_19_020000_expand_orders_decoration_note.php');
+        $migration->down();
+        $note = str_repeat('ز', 255);
+        $order = Order::create(['decoration_note' => $note]);
+        $migration->up();
+        $this->assertSame($note, $order->fresh()->decoration_note);
+
+        $order->update(['decoration_note' => $note.'ة']);
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('Cannot shorten decoration_note');
+        $migration->down();
     }
 }

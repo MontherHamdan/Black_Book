@@ -108,6 +108,19 @@ class CustomerOrderEditingTest extends TestCase
             ->assertUnprocessable()->assertJsonPath('errors.svg_title.0', $message);
     }
 
+    public function test_customer_can_quote_and_save_changes_to_a_long_decoration_note(): void
+    {
+        $order = $this->checkout();
+        $endpoint = '/api/v1/customer/orders/'.$order->id;
+        $note = str_repeat("الزخرفة على طرف الصفحة\n", 30).'النهاية';
+        $payload = $this->payload($order, ['decoration_note' => $note]);
+
+        $this->postJson($endpoint.'/quote', $payload)->assertOk();
+        $this->patchJson($endpoint, $payload)->assertOk();
+        $this->assertSame($note, $order->fresh()->decoration_note);
+        $this->getJson($endpoint)->assertOk()->assertJsonPath('order.edit_data.decoration_note', $note);
+    }
+
     public function test_migration_locks_existing_orders_and_new_checkout_opens_editing(): void
     {
         $migration = require database_path('migrations/2026_12_04_060000_add_customer_order_editing.php');

@@ -36,10 +36,10 @@ class WorkshopPricing
         return (int) round((float) $amount * 100);
     }
 
-    public function previewDiscount(DiscountCode $code): array
+    public function previewDiscount(DiscountCode $code, bool $alreadyCounted = false): array
     {
         $count = $code->is_group ? $this->count($code) : 0;
-        $discount = $code->effectiveDiscount($count + 1);
+        $discount = $code->effectiveDiscount($alreadyCounted ? $count : $count + 1);
 
         return [
             'is_group' => $code->is_group, 'orders' => $count,

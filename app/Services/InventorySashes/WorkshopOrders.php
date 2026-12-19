@@ -121,68 +121,12 @@ class WorkshopOrders
                             $wear[$product->id] = true;
                         }
                     }
-                    $unit = $checkout ? $this->pricing->unit($product, $line, $web) : null;
-                    $subtotal += $unit * $line['quantity'];
-                    $spec = $this->stock->specification($product, $line);
-                    $route = $this->stock->recipe($product, $spec);
-                    $path = null;
-                    if (isset($line['attachment'])) {
-                        $path = $line['attachment']->store('workshop', 'local');
-                        WorkshopStock::check((bool) $path, 'تعذّر حفظ الصورة.');
-                        $files[] = $path;
-                    }
-                    $details = [];
-                    $images = [];
-                    if ($checkout || isset($line['basic'])) {
-                        foreach ($product->questions as $question) {
-                            $value = $line['basic'][$question->id] ?? null;
-                            WorkshopStock::check(filled($value), 'أكمل حقل '.$question->prompt);
-                            $details[] = $question->prompt.' • '.$value;
-                        }
-                    }
-                    foreach ($product->optionGroups->where('display', 'swatch') as $group) {
-                        $value = $group->values->find((int) ($line['options'][$group->id] ?? 0));
-                        WorkshopStock::check($value || ! $group->is_required, 'اختر '.$group->name);
-                        if ($value) {
-                            $details[] = $group->name.' • '.$value->name;
-                        }
-                    }
-                    foreach ($product->detailedQuestions as $question) {
-                        if ($question->show_when_value_id && ! in_array($question->show_when_value_id, $line['options'] ?? [])) {
-                            continue;
-                        }
-                        $value = $line['answers'][$question->id] ?? null;
-                        $image = $path && in_array($question->answer_type, ['image', 'both']);
-                        if (isset($line['images'][$question->id]) && in_array($question->answer_type, ['image', 'both'])) {
-                            $file = $line['images'][$question->id]->store('workshop', 'local');
-                            WorkshopStock::check((bool) $file, 'تعذّر حفظ الصورة.');
-                            $files[] = $file;
-                            $images[] = ['label' => $question->prompt, 'path' => $file];
-                            $image = true;
-                        }
-                        if ($checkout && $question->is_required && $question->answer_type === 'both') {
-                            WorkshopStock::check($image && filled($value), 'أكمل النص والصورة لحقل '.$question->prompt);
-                        }
-                        WorkshopStock::check(! $question->is_required || $image || ($question->answer_type !== 'image' && filled($value)), 'أكمل حقل '.$question->prompt);
-                        if (filled($value) && $question->answer_type !== 'image') {
-                            WorkshopStock::check($question->answer_type !== 'number' || (is_numeric($value) && $value > 0), 'تحقق من '.$question->prompt);
-                            $details[] = $question->prompt.' • '.$value;
-                        }
-                    }
-                    $details[] = $line['details'] ?? '';
-                    $id = DB::table('workshop_lines')->insertGetId($spec + [
-                        'order_id' => $order, 'quantity' => $line['quantity'],
-                        'unit_cents' => $unit, 'images' => $images ? json_encode($images, JSON_THROW_ON_ERROR) : null,
-                        'details' => trim(implode("\n", $details)), 'attachment' => $path,
-                    ]);
+                    [$record, $route] = $this->prepareLine($product, $line, $web, $checkout, $files);
+                    $subtotal += $record['unit_cents'] * $record['quantity'];
+                    $id = DB::table('workshop_lines')->insertGetId($record + ['order_id' => $order]);
+                    $variants[$record['variant']] = true;
                     if ($route['stock_steps'] === 0) {
-                        $this->stock->allocate($spec['variant']);
-                        $remaining = $line['quantity'] - DB::table('workshop_units')->where('line_id', $id)->count();
-                        if ($remaining > 0) {
-                            $this->stock->batch($spec, $route, $remaining, $user?->id, Str::uuid()->toString(), $id);
-                        }
-                    } else {
-                        $variants[$spec['variant']] = true;
+                        $this->produceDirect($id, $record, $route, $user?->id);
                     }
                 }
                 if ($checkout) {
@@ -213,6 +157,95 @@ class WorkshopOrders
         } catch (\Throwable $e) {
             Storage::disk('local')->delete($files);
             throw $e;
+        }
+    }
+
+    /** Keep instructions, uploads, stock specification and unit pricing identical for entry and editing. */
+    public function prepareLine(Product $product, array $line, bool $web, bool $checkout, array &$files, ?object $previous = null): array
+    {
+        $unit = $checkout ? $this->pricing->unit($product, $line, $web) : null;
+        $spec = $this->stock->specification($product, $line);
+        $route = $this->stock->recipe($product, $spec);
+        $sameProduct = $previous && $previous->product_id === $product->id;
+        $path = $sameProduct && empty($line['remove_attachment']) ? $previous->attachment : null;
+        $retained = collect(json_decode($sameProduct ? ($previous->images ?? '[]') : '[]', true));
+        $basic = $answers = [];
+        if (isset($line['attachment'])) {
+            $path = $line['attachment']->store('workshop', 'local');
+            WorkshopStock::check((bool) $path, 'تعذّر حفظ الصورة.');
+            $files[] = $path;
+        }
+        $details = [];
+        $images = [];
+        if ($checkout || isset($line['basic'])) {
+            foreach ($product->questions as $question) {
+                $value = $line['basic'][$question->id] ?? null;
+                WorkshopStock::check(filled($value), 'أكمل حقل '.$question->prompt);
+                $basic[$question->id] = $value;
+                $details[] = $question->prompt.' • '.$value;
+            }
+        }
+        foreach ($product->optionGroups->where('display', 'swatch') as $group) {
+            $value = $group->values->find((int) ($line['options'][$group->id] ?? 0));
+            WorkshopStock::check($value || ! $group->is_required, 'اختر '.$group->name);
+            if ($value) {
+                $details[] = $group->name.' • '.$value->name;
+            }
+        }
+        foreach ($product->detailedQuestions as $question) {
+            if ($question->show_when_value_id && ! in_array($question->show_when_value_id, $line['options'] ?? [])) {
+                continue;
+            }
+            $value = $line['answers'][$question->id] ?? null;
+            $allowsImage = in_array($question->answer_type, ['image', 'both']);
+            $image = $path && $allowsImage;
+            if (isset($line['images'][$question->id]) && $allowsImage) {
+                $file = $line['images'][$question->id]->store('workshop', 'local');
+                WorkshopStock::check((bool) $file, 'تعذّر حفظ الصورة.');
+                $files[] = $file;
+                $images[] = ['question_id' => $question->id, 'label' => $question->prompt, 'path' => $file];
+                $image = true;
+            } elseif ($allowsImage && empty($line['remove_images'][$question->id])) {
+                $saved = $retained->first(fn ($item) => isset($item['question_id'])
+                    ? $item['question_id'] === $question->id : $item['label'] === $question->prompt);
+                if ($saved) {
+                    $images[] = $saved;
+                    $image = true;
+                }
+            }
+            if ($checkout && $question->is_required && $question->answer_type === 'both') {
+                WorkshopStock::check($image && filled($value), 'أكمل النص والصورة لحقل '.$question->prompt);
+            }
+            WorkshopStock::check(! $question->is_required || $image || ($question->answer_type !== 'image' && filled($value)), 'أكمل حقل '.$question->prompt);
+            if (filled($value) && $question->answer_type !== 'image') {
+                WorkshopStock::check($question->answer_type !== 'number' || (is_numeric($value) && $value > 0), 'تحقق من '.$question->prompt);
+                $answers[$question->id] = $value;
+                $details[] = $question->prompt.' • '.$value;
+            }
+        }
+
+        $configuration = [
+            'base_cents' => $checkout ? $this->pricing->cents($product->price) : null,
+            'options' => array_filter($line['options'] ?? []),
+            'basic' => $basic, 'answers' => $answers,
+            'header' => implode("\n", $details),
+        ];
+
+        return [$spec + [
+            'quantity' => (int) $line['quantity'], 'unit_cents' => $unit,
+            'configuration' => json_encode($configuration, JSON_THROW_ON_ERROR),
+            'images' => $images ? json_encode($images, JSON_THROW_ON_ERROR) : null,
+            'details' => trim($configuration['header']."\n".($line['details'] ?? '')), 'attachment' => $path,
+        ], $route];
+    }
+
+    public function produceDirect(int $id, array $record, array $route, ?int $actor): void
+    {
+        $spec = array_intersect_key($record, array_flip(['product_id', 'variant', 'label', 'options']));
+        $this->stock->allocate($spec['variant']);
+        $remaining = $record['quantity'] - DB::table('workshop_units')->where('line_id', $id)->count();
+        if ($remaining > 0) {
+            $this->stock->batch($spec, $route, $remaining, $actor, Str::uuid()->toString(), $id);
         }
     }
 

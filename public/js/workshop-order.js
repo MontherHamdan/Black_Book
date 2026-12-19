@@ -151,7 +151,9 @@
         request = new AbortController();
         const {signal} = request;
         try {
-            const response = await fetch(code.dataset.url + '?code=' + encodeURIComponent(value), {
+            const query = new URLSearchParams({code: value});
+            if (code.dataset.order) query.set('order', code.dataset.order);
+            const response = await fetch(code.dataset.url + '?' + query, {
                 headers: {Accept: 'application/json'}, signal,
             });
             const data = await response.json();

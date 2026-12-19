@@ -136,13 +136,14 @@
         $options = json_decode($prefill['line']->options,true);
         $defaults = ['product_id'=>$prefill['line']->product_id,'quantity'=>empty($opening) ? min(10000,$prefill['missing']) : '', 'color'=>$options['color']??null,'options'=>$options];
     }
-    $oldLines = old('lines', []);
+    $oldLines = old('lines', $initialLines ?? []);
     $initial = $sale ? (is_array($oldLines) ? array_values(array_filter($oldLines, 'is_array')) : []) : [old('product_id') ? session()->getOldInput() : $defaults];
 @endphp
 @push('scripts')
 <script>
 (() => {
     const sale = @json($sale);
+    const uploads = {{ Illuminate\Support\Js::from($existingUploads ?? []) }};
     const searchable = window.jQuery?.fn.select2 && typeof SashSelect !== 'undefined';
     const lines = document.getElementById('lines');
     const addButton = document.getElementById('add');
@@ -180,6 +181,47 @@
                 if (field.type !== 'file' && value != null) field.value = value;
             });
         }
+        if (sale && values.id) {
+            const id = document.createElement('input');
+            id.type = 'hidden';
+            id.name = 'lines[' + index + '][id]';
+            id.value = values.id;
+            row.append(id);
+        }
+        function retainedImages() {
+            row.querySelectorAll('[data-existing-image]').forEach(node => node.remove());
+            const previous = uploads[values.id];
+            if (!previous || String(previous.product) !== product.value) return;
+            for (const [key, file] of Object.entries(previous.files)) {
+                const main = key === 'attachment';
+                const field = extras.querySelector(main ? '[data-field=attachment]' : '[data-field=images][data-key="'+key+'"]');
+                if (!field) continue;
+                const box = document.createElement('span');
+                box.dataset.existingImage = '';
+                box.className = 'ws-retained';
+                const link = document.createElement('a');
+                link.href = file.url;
+                link.target = '_blank';
+                link.rel = 'noopener';
+                const photo = new Image();
+                photo.src = file.url;
+                photo.alt = file.label;
+                link.append(photo);
+                const remove = document.createElement('input');
+                remove.type = 'checkbox';
+                remove.value = '1';
+                remove.name = 'lines[' + index + ']' + (main ? '[remove_attachment]' : '[remove_images][' + key + ']');
+                const needed = field.required;
+                remove.checked = !!(main ? values.remove_attachment : values.remove_images?.[key]);
+                field.required = needed && remove.checked;
+                remove.onchange = () => { field.required = needed && remove.checked; };
+                const label = document.createElement('label');
+                label.append(remove, ' حذف الصورة الحالية');
+                box.append(link, label);
+                field.closest('label').after(box);
+                if (!main) box.dataset.when = field.closest('label').dataset.when;
+            }
+        }
         function update() {
             const choices = [...spec.querySelectorAll('[data-field=options]')].map(el=>el.value);
             row.querySelectorAll('[data-when]').forEach(el=>{
@@ -210,11 +252,16 @@
                 bind(spec,data);
                 spec.querySelectorAll('[data-image]').forEach(el => extras.append(el));
             }
+            if (sale) retainedImages();
             update();
         }
         bind(row,values);
         select(values);
         function changeProduct() {
+            if (sale) {
+                extras.querySelector('[data-field=attachment]').value = '';
+                extras.querySelector('[data-field=details]').value = '';
+            }
             select({});
             summarize();
         }

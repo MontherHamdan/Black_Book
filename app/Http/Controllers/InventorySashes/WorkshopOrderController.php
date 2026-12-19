@@ -8,6 +8,8 @@ use App\Models\DiscountCode;
 use App\Models\InventorySashes\Product;
 use App\Models\Plan;
 use App\Services\InventorySashes\WorkshopDelivery;
+use App\Services\InventorySashes\WorkshopLineDetails;
+use App\Services\InventorySashes\WorkshopOrderEditor;
 use App\Services\InventorySashes\WorkshopOrders;
 use App\Services\InventorySashes\WorkshopPricing;
 use App\Services\InventorySashes\WorkshopStock;
@@ -182,16 +184,53 @@ class WorkshopOrderController extends Controller
 
     public function discount(Request $request, WorkshopPricing $pricing): JsonResponse
     {
-        $data = $request->validate(['code' => 'required|string|max:255']);
+        $data = $request->validate(['code' => 'required|string|max:255', 'order' => 'nullable|integer|min:1']);
+        $current = isset($data['order']) ? $this->forEditing($data['order'], $request) : null;
         $code = $pricing->code($data['code']);
         $destination = $code->is_group ? WorkshopDelivery::destination([], $code) : [];
 
-        return response()->json($pricing->previewDiscount($code) + [
+        return response()->json($pricing->previewDiscount($code, $current?->is_group && $current->discount_code_id === $code->id) + [
             'group_address' => $destination['address'] ?? null,
         ])->header('Cache-Control', 'private, no-store');
     }
 
-    public function create(Request $request)
+    private function forEditing(int $id, Request $request): object
+    {
+        $order = DB::table('workshop_orders')->find($id);
+        abort_unless($order && ($request->user()->isAdmin() || $order->created_by === $request->user()->id), 404);
+        abort_unless(WorkshopOrderEditor::editable($order), 409, 'الطلب مرتبط بدفعة معتمدة أو خرج للتوصيل.');
+
+        return $order;
+    }
+
+    public function edit(int $order, Request $request, WorkshopPricing $pricing)
+    {
+        $order = $this->forEditing($order, $request);
+        $lines = DB::table('workshop_lines')->where('order_id', $order->id)->orderBy('id')->get();
+        $products = Product::with(['colors', 'optionGroups.values', 'questions', 'detailedQuestions'])
+            ->where(fn ($q) => $q->where('is_active', true)->orWhereIn('id', $lines->pluck('product_id')))
+            ->inDisplayOrder()->get()->keyBy('id');
+        $revision = WorkshopOrderEditor::revision($order, $lines);
+        $initialLines = $lines->map(fn ($line) => WorkshopLineDetails::form($line, $products[$line->product_id]))->all();
+        $existingUploads = $lines->mapWithKeys(fn ($line) => [$line->id => [
+            'product' => $line->product_id, 'files' => WorkshopLineDetails::uploads($line, $products[$line->product_id]),
+        ]]);
+        $campuses = WorkshopDelivery::campuses();
+        $delivery = WorkshopDelivery::formDefaults($order);
+
+        return view('inventory_sashes.workshop.order-create', compact('order', 'revision', 'products', 'pricing',
+            'initialLines', 'existingUploads', 'campuses', 'delivery'));
+    }
+
+    public function update(int $order, Request $request, WorkshopOrderEditor $editor)
+    {
+        $this->forEditing($order, $request);
+        $editor->save($order, $this->orderInput($request, true), $request->user());
+
+        return redirect()->route('workshop.order', $order)->with('success', 'تم حفظ التعديلات وتحديث سعر الطلب.');
+    }
+
+    private function orderInput(Request $request, bool $editing = false): array
     {
         $rules = ['submission' => 'required|uuid', 'customer' => 'required|string|max:255', 'phone' => 'required|string|max:40',
             'address' => 'exclude_if:delivery_target,university,college,group|nullable|required_without:delivery_target|string|max:250',
@@ -207,6 +246,18 @@ class WorkshopOrderController extends Controller
             'lines.*.images' => 'sometimes|array', 'lines.*.images.*' => 'nullable|image|mimes:png,jpeg,jpg,webp|max:10240',
             'lines.*.answers' => 'sometimes|array', 'lines.*.answers.*' => 'nullable|string|max:500',
             'lines.*.details' => 'nullable|string|max:4000', 'lines.*.attachment' => 'nullable|image|mimes:png,jpeg,jpg,webp|max:10240'];
+        if ($editing) {
+            unset($rules['submission']);
+            $rules['expected_cents'] = 'required|integer|min:0';
+            $rules['delivery_target'] = 'required|in:home,university,college,group';
+            $rules += [
+                'revision' => 'required|string|size:64',
+                'email' => 'nullable|email|max:255', 'student' => 'nullable|string|max:255',
+                'lines.*.id' => 'nullable|integer|min:1|distinct',
+                'lines.*.remove_images' => 'sometimes|array', 'lines.*.remove_images.*' => 'boolean',
+                'lines.*.remove_attachment' => 'sometimes|boolean',
+            ];
+        }
         foreach (WorkshopController::SPEC as $field => $rule) {
             $rules['lines.*.'.$field] = $rule;
         }
@@ -220,7 +271,12 @@ class WorkshopOrderController extends Controller
             $data['delivery_target'] = 'university';
         }
         WorkshopStock::check(array_sum(array_column($data['lines'], 'quantity')) <= 10000, 'الحد الأقصى للطلب ١٠ آلاف قطعة.');
-        $id = $this->orders->create($data, $request->user());
+        return $data;
+    }
+
+    public function create(Request $request)
+    {
+        $id = $this->orders->create($this->orderInput($request), $request->user());
 
         return redirect()->route('workshop.order', $id)->with('success', 'تم تسجيل الطلب رقم '.$id);
     }
@@ -258,7 +314,45 @@ class WorkshopOrderController extends Controller
 
         $discount = $this->discounts->forWorkshopOrders(collect([$order]))[$order->id] ?? null;
 
-        return view('inventory_sashes.workshop.order', compact('order', 'lines', 'units', 'shipment', 'members', 'receiver', 'revision', 'discount'));
+        $products = Product::with(['colors.images', 'optionGroups.values', 'questions', 'detailedQuestions'])
+            ->whereIn('id', $lines->pluck('product_id'))->get()->keyBy('id');
+        $cards = $lines->mapWithKeys(fn ($line) => [$line->id => WorkshopLineDetails::card($line, $products[$line->product_id])]);
+        $canEdit = $access['admin'] || ($access['sales'] && $order->created_by === $request->user()->id);
+        $editable = WorkshopOrderEditor::editable($order);
+
+        return view('inventory_sashes.workshop.order', compact('order', 'lines', 'units', 'shipment',
+            'members', 'receiver', 'revision', 'discount', 'cards', 'canEdit', 'editable'));
+    }
+
+    public function media(int $line, string $type, int $image, Request $request)
+    {
+        $line = DB::table('workshop_lines')->find($line);
+        abort_unless($line && $this->visible($request)->where('o.id', $line->order_id)->exists(), 404);
+        $product = Product::with(['colors.images', 'optionGroups.values', 'questions', 'detailedQuestions'])->findOrFail($line->product_id);
+        $values = WorkshopLineDetails::form($line, $product);
+        $color = $product->colors->find($values['color']);
+        $path = match ($type) {
+            'product' => $color?->image_path ?: $product->main_image_path,
+            'color' => $color?->images->find($image)?->path,
+            'option' => $product->optionValues()->whereKey($image)->value('image_path'),
+            'question' => $product->detailedQuestions->find($image)?->illustration_path,
+            default => null,
+        };
+        $disk = Storage::disk('local');
+        abort_unless($path && $disk->exists($path), 404);
+        $headers = ['Cache-Control' => 'private, no-cache', 'X-Content-Type-Options' => 'nosniff'];
+        if (str_contains($path, '/demo/') && str_ends_with($path, '.svg')) {
+            $svg = $disk->get($path);
+            $trim = $product->optionGroups->firstWhere('display', 'swatch');
+            $thread = $trim?->values->find($values['options'][$trim->id] ?? null)?->hex;
+            if ($type === 'product' && $thread && preg_match('/^#[0-9a-f]{6}$/iD', $thread)) {
+                $svg = str_replace('#D6A33E', $thread, $svg);
+            }
+
+            return response($svg, 200, $headers + ['Content-Type' => 'image/svg+xml']);
+        }
+
+        return $disk->response($path, null, $headers);
     }
 
     public function shipment(int $shipment): JsonResponse

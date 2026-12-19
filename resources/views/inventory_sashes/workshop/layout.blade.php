@@ -11,7 +11,11 @@
     @if($p['admin'])
         <a class="ws-home" href="{{ route('inventory-sashes.dashboard') }}"><i class="mdi mdi-arrow-right" aria-hidden="true"></i> رجوع للرئيسية</a>
     @endif
-    <div class="ws-row heading"><h1>@yield('title')</h1>@yield('actions')</div>
+    @hasSection('workshop_heading')
+        @yield('workshop_heading')
+    @else
+        <div class="ws-row heading"><h1>@yield('title')</h1>@yield('actions')</div>
+    @endif
     @if(session('success'))<div class="notice" role="status">{{ session('success') }}</div>@endif
     @if($errors->any())<div class="notice warn" role="alert">@foreach($errors->all() as $message)<div>{{ $message }}</div>@endforeach</div>@endif
     @yield('workshop_content')

@@ -2168,7 +2168,7 @@ class OrderWebController extends Controller
         abort_unless($request->user()->canManageOrders(), 403);
         abort_unless(in_array($field, self::ORDER_NOTE_FIELDS, true), 404);
         $data = $request->validate([
-            $field => $field === 'decoration_note' ? 'present|nullable|string|max:255' : 'present|nullable|string',
+            $field => 'present|nullable|string',
             'version' => 'required|string|size:64',
         ]);
         $note = $data[$field];

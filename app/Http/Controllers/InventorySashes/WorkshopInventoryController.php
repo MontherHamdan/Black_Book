@@ -88,8 +88,9 @@ class WorkshopInventoryController extends Controller
         abort_if($units->isEmpty(), 404);
         $places = DB::table('workshop_locations')->get()->keyBy('id');
         $reports = DB::table('workshop_reports as r')->join('production_stages as s', 's.id', 'r.stage_id')
-            ->whereIn('r.batch_id', $units->pluck('batch_id'))->where('r.status', 'approved')->orderBy('r.id')
-            ->get(['r.unit_ids', 'r.location_id', 'r.reviewed_at', 's.name_ar']);
+            ->whereIn('r.batch_id', $units->pluck('batch_id'))
+            ->where(fn ($q) => $q->where('r.status', 'approved')->orWhereNotNull('r.forwarded_at'))
+            ->orderBy('r.id')->get(['r.unit_ids', 'r.location_id', 'r.reviewed_at', 'r.forwarded_at', 's.name_ar']);
         $steps = [];
         $visible = array_flip($units->pluck('id')->all());
         foreach ($reports as $report) {

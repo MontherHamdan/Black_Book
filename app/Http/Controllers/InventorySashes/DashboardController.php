@@ -18,7 +18,7 @@ class DashboardController extends Controller
         }
 
         $open = $orders->withProgress(DB::table('workshop_orders as o')->whereNull('o.dispatched_at')
-            ->select('o.id', 'o.customer'));
+            ->select('o.id', 'o.customer', 'o.status'));
         $recent = (clone $open)->orderByDesc('id')->limit(5)->get();
         $counts = [
             'unassigned' => DB::table('workshop_units')->whereNotNull('stage_id')->whereNull('worker_id')

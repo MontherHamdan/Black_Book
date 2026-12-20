@@ -17,10 +17,14 @@
     color: white;
     font-size: 31px;
 }
-.od-heading small { display: block; margin-top: 2px; }
+.od-order-state strong { padding: 1px 10px; border-radius: 8px; }
 .od-training { background: var(--sash-soft); color: var(--sash-muted); padding: 8px 16px; margin-bottom: 16px; border-radius: 10px; }
 .od-training i { color: var(--sash-link); margin-inline-end: 4px; }
 .od { font-variant-numeric: tabular-nums; }
+.od-assign { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 24px; }
+.od-assign form { flex: 1 1 580px; min-width: 0; }
+.od-assign small { display: block; margin-top: 4px; }
+.od-assign .od-assigned { flex-basis: 100%; }
 .od-grid { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(310px, 1fr); gap: 18px; align-items: start; }
 .od-grid > *, .od-overview > *, .od-field > div { min-width: 0; }
 .workshop .od section { border: 1px solid var(--sash-line); }
@@ -32,7 +36,7 @@
 .od-place, .od-rule { padding-top: 12px; margin-top: 12px; border-top: 1px solid var(--sash-line); }
 .od aside .mdi { color: var(--sash-link); }
 .od-pair { justify-content: space-between; margin-block: 8px; }
-.od-pair > span { color: var(--sash-muted); flex-shrink: 0; }
+.od-pair > span { color: var(--sash-muted); min-width: 0; overflow-wrap: anywhere; }
 .od-invoice .od-pair b { white-space: nowrap; }
 .od-due { padding: 12px; margin: 16px 0 0; background: #def8ee; color: #075c43; border-radius: 12px; font-size: 19px; }
 .od progress { display: block; height: 10px; accent-color: var(--sash-solid); width: 100%; }
@@ -50,7 +54,7 @@
     height: 80px;
     cursor: zoom-in;
 }
-.od-photo[hidden] { display: none; }
+.od .od-photo[hidden] { display: none; }
 .od-photo img { display: block; width: 100%; height: 100%; position: absolute; inset: 0; object-fit: contain; }
 .od-photo i { position: absolute; inset-inline-end: 4px; bottom: 4px; font-size: 18px; background: var(--sash-paper); padding: 3px 5px; border-radius: 8px; line-height: 1; }
 .od .od-gallery > :first-child { width: 100%; height: auto; aspect-ratio: 1; }
@@ -71,6 +75,24 @@
 .od-field strong { font-size: 17px; }
 .od-field div .od-photo { margin-top: 6px; width: 100px; height: 100px; background: var(--sash-paper); }
 .od .od-product .notice, .od .entry { margin: 14px 0 0; padding: 9px 14px; }
+.od-status { margin: 0 0 16px; }
+.od-status-label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-weight: 700; margin-bottom: 6px; }
+.od-status-label :is(span, bdi) { color: var(--sash-muted); font-size: 15px; font-weight: 600; }
+.od-status-row, .od-status-text { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 12px; }
+.od-status-row { padding: 10px 14px; border-radius: 12px; margin-bottom: 6px; line-height: 1.55; }
+.od-status-row > i { font-size: 24px; line-height: 1; }
+.od-status-text { flex: 1 1 220px; min-width: 0; }
+.od-status-text strong { font-size: 19px; font-weight: 800; }
+.od-status-work { color: var(--sash-link); background: var(--sash-soft); }
+.od-status-done { color: #075c43; background: #def8ee; }
+.od-status-waiting { color: #804000; background: #fff3da; }
+.od-status-missing { color: #9b1c32; background: #ffebef; }
+.od-status .ws-button { min-height: 44px; padding: 7px 14px; color: #fff; text-decoration: none; }
+.od-status summary { color: var(--sash-link); }
+.od-status .od-unit { gap: 4px 18px; color: var(--sash-muted); font-weight: 600; }
+.od-unit b { color: var(--sash-ink); }
+.od-unit i { font-size: 19px; vertical-align: middle; }
+.od-unit + .od-unit { border-top: 1px solid var(--sash-line); margin-top: 8px; padding-top: 8px; }
 .od-uploads, .od-notes { margin-top: 16px; }
 .od-zoom { padding: 16px; width: min(95vw, 920px); border: none; border-radius: 16px; color: var(--sash-ink); background: var(--sash-paper); }
 .od-zoom::backdrop { background: #10162ebe; }
@@ -84,6 +106,9 @@
     .workshop .od-heading .push { margin: 0; gap: 8px; }
     .workshop .od-heading .ws-button { padding: 8px 10px; }
     .workshop .od section { padding: 14px; }
+    .od-assign .fields > button, .od-status .ws-button, .od-unit form, .od-unit button { width: 100%; }
+    .od-status-row { gap: 8px; padding: 10px; }
+    .od-status-text { flex: 1 1 calc(100% - 34px); align-items: flex-start; flex-direction: column; }
     .od-overview { gap: 12px; grid-template-columns: minmax(0,1fr); }
     .od-gallery { justify-content: center; }
     .od .od-gallery > :first-child { max-height: 190px; }

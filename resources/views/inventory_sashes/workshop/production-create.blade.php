@@ -13,23 +13,32 @@
     <h2>المنتج والكمية</h2>
     @if($prefill)
         <div class="ws-row nest">
+            @if($orderLine)<a href="{{ route('workshop.order', $prefill['line']->order_id) }}">طلب #{{ $prefill['line']->order_id }}</a>@endif
             <strong>{{ $prefill['line']->label }}</strong>
             <span class="tag danger">{{ $prefill['missing'] }} قطعة ناقصة</span>
             @if($p['admin'])<a href="{{ route('workshop.inventory.new', ['line' => $prefill['line']->id]) }}">تسجيل رصيد موجود على الرف</a>@endif
             @if($prefill['missing'] > 10000)<span>الحد الأعلى للأمر الواحد 10,000 قطعة.</span>@endif
             <a class="push" href="{{ route('workshop.production.new') }}">بدء أمر فارغ</a>
         </div>
+        @if($orderLine && $prefill['earlier'])
+            <div class="notice warn">تُحجز القطع حسب أسبقية الطلب. الكمية المقترحة تشمل {{ $prefill['earlier'] }} قطعة لبنود أسبق بنفس المواصفات و{{ $prefill['missing'] - $prefill['earlier'] }} لهذا البند.</div>
+        @endif
+    @elseif($orderLine)
+        <div class="notice">لم يعد هذا الطلب يحتاج إلى إنتاج إضافي. <a href="{{ route('workshop.production') }}">راجع الاحتياج الحالي</a></div>
     @elseif(request()->filled('line'))
         <div class="notice warn">لم يعد هناك نقص مسجّل لهذا الصنف. <a href="{{ route('workshop.production') }}">راجع الاحتياج الحالي</a></div>
     @endif
-    <form method="post" action="{{ route('workshop.batch') }}" class="stack">
-        @csrf
-        <input type="hidden" name="submission" value="{{ old('submission',Str::uuid()) }}">
-        @include('inventory_sashes.workshop.products',['sale'=>false])
-        <div class="ws-row">
-            <p>تُخصم المواد من المخزون عند اعتماد الكمية المنجزة في كل مرحلة.</p>
-            <button class="push">إنشاء الأمر وتوزيع العمل <i class="mdi mdi-arrow-left" aria-hidden="true"></i></button>
-        </div>
-    </form>
+    @if(!$orderLine || $prefill)
+        <form method="post" action="{{ route('workshop.batch') }}" class="stack">
+            @csrf
+            @if($orderLine)<input type="hidden" name="order_line" value="{{ $orderLine }}">@endif
+            <input type="hidden" name="submission" value="{{ old('submission',Str::uuid()) }}">
+            @include('inventory_sashes.workshop.products',['sale'=>false])
+            <div class="ws-row">
+                <p>تُخصم المواد من المخزون عند اعتماد الكمية المنجزة في كل مرحلة.</p>
+                <button class="push">إنشاء الأمر وتوزيع العمل <i class="mdi mdi-arrow-left" aria-hidden="true"></i></button>
+            </div>
+        </form>
+    @endif
 </section>
 @endsection

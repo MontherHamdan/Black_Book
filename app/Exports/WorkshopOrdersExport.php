@@ -4,6 +4,7 @@ namespace App\Exports;
 
 use App\Services\InventorySashes\WorkshopDelivery;
 use App\Services\InventorySashes\WorkshopOrders;
+use App\Services\InventorySashes\WorkshopOrderStatus;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
@@ -54,8 +55,8 @@ class WorkshopOrdersExport extends DefaultValueBinder implements FromQuery, With
     {
         return [
             'رقم الطلب', 'تاريخ الإدخال', 'اسم العميل', 'رقم الهاتف', 'أدخل الطلب', 'المنتجات',
-            'عدد القطع', 'مكتمل الإنتاج', 'تم جمعها', 'حالة الطلب', 'كود الخصم أو المجموعة', 'رقم الدفعة',
-            'السعر (د.أ)', 'الخصم (د.أ)', 'المطلوب (د.أ)', 'عنوان التوصيل', 'مكان التوصيل',
+            'عدد القطع', 'مكتمل الإنتاج', 'تم جمعها', 'تقدّم التجهيز', 'كود الخصم أو المجموعة', 'رقم الدفعة',
+            'السعر (د.أ)', 'الخصم (د.أ)', 'المطلوب (د.أ)', 'عنوان التوصيل', 'مكان التوصيل', 'حالة الطلب',
         ];
     }
 
@@ -82,6 +83,7 @@ class WorkshopOrdersExport extends DefaultValueBinder implements FromQuery, With
             $priced ? ($order->subtotal_cents - $order->discount_cents) / 100 : null,
             $canSeeContact ? $order->address : null,
             $canSeeContact ? WorkshopDelivery::placeLabel($order) : null,
+            WorkshopOrderStatus::options()[$order->status]['label'],
         ];
     }
 
@@ -102,10 +104,10 @@ class WorkshopOrdersExport extends DefaultValueBinder implements FromQuery, With
         $last = $sheet->getHighestRow();
         $sheet->setRightToLeft(true);
         $sheet->freezePane('B2');
-        $sheet->setAutoFilter("A1:Q{$last}");
+        $sheet->setAutoFilter("A1:R{$last}");
         $sheet->getRowDimension(1)->setRowHeight(27);
         $sheet->getDefaultColumnDimension()->setWidth(18);
-        foreach (['B' => 23, 'C' => 30, 'D' => 21, 'E' => 28, 'F' => 36, 'J' => 23, 'K' => 29, 'P' => 50, 'Q' => 25] as $column => $width) {
+        foreach (['B' => 23, 'C' => 30, 'D' => 21, 'E' => 28, 'F' => 36, 'J' => 23, 'K' => 29, 'P' => 50, 'Q' => 25, 'R' => 23] as $column => $width) {
             $sheet->getColumnDimension($column)->setWidth($width);
         }
         if ($last > 1) {

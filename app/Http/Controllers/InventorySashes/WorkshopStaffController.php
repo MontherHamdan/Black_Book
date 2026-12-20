@@ -84,6 +84,9 @@ class WorkshopStaffController extends Controller
                 $busy->whereNotIn('stage_id', $stages);
             }
             WorkshopStock::check(! $busy->exists(), 'أعد توزيع مهام الموظف المفتوحة قبل تعطيله أو إزالته من المرحلة.');
+            $pending = DB::table('workshop_reports')->where('worker_id', $user->id)->where('status', 'pending')
+                ->whereNotNull('forwarded_at')->when($profile['active'], fn ($q) => $q->whereNotIn('stage_id', $stages));
+            WorkshopStock::check(! $pending->exists(), 'راجع إنجازات التخطيط المعلّقة قبل تعطيل الموظف أو إزالته من المرحلة.');
             DB::table('workshop_staff')->updateOrInsert(['user_id' => $user->id], $profile);
             $month = now()->startOfMonth();
             $nextMonth = $month->copy()->addMonth()->toDateString();
@@ -93,6 +96,7 @@ class WorkshopStaffController extends Controller
                     ['salary_fils' => $salary]);
                 DB::table('workshop_salaries')->where('user_id', $user->id)->where('effective_month', $nextMonth)->delete();
             } else {
+                DB::table('workshop_order_assignments')->where('worker_id', $user->id)->delete();
                 // Revoking access must not erase the current month's recorded pay.
                 DB::table('workshop_salaries')->updateOrInsert(['user_id' => $user->id, 'effective_month' => $nextMonth], ['salary_fils' => 0]);
             }

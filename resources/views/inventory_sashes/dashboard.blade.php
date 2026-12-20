@@ -68,7 +68,12 @@
                                 <td><bdi dir="ltr">#{{ $order->id }}</bdi></td>
                                 <th scope="row">{{ $order->customer }}</th>
                                 <td><span class="mobile-label">{{ __('workshop.quantity') }} </span>{{ $order->quantity }}</td>
-                                <td><span class="home-status {{ $order->progress }}">{{ __('workshop.progress.'.$order->progress) }}</span></td>
+                                <td>
+                                    <strong>{{ \App\Services\InventorySashes\WorkshopOrderStatus::options()[$order->status]['label'] }}</strong>
+                                    @if($order->status !== $order->progress)
+                                        <div><span class="home-status {{ $order->progress }}">{{ __('workshop.progress.'.$order->progress) }}</span></div>
+                                    @endif
+                                </td>
                                 <td><a class="home-details" href="{{ route('workshop.order', $order->id) }}">{{ __('workshop.show_order') }}<span class="visually-hidden"> #{{ $order->id }}</span></a></td>
                             </tr>
                         @endforeach

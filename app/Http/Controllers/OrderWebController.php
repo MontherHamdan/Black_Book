@@ -20,6 +20,7 @@ use App\Services\OrderDiscountChange;
 use App\Services\OrderDiscountDetails;
 use App\Support\ArabicNameNormalizer;
 use App\Support\OrderSearch;
+use App\Support\OrderStatuses;
 use App\Traits\LogesTechsIntegration;
 use ArPHP\I18N\Arabic;
 use Closure;
@@ -56,8 +57,7 @@ class OrderWebController extends Controller
             ->get();
         $bookTypes = BookType::orderBy('name_ar')->get(['id', 'name_ar', 'name_en']);
         $statusFilters = $this->getAllowedStatuses($request->user());
-        $allowedStatuses = $statusFilters;
-        unset($allowedStatuses[Order::STATUS_OUT_FOR_DELIVERY]);
+        $allowedStatuses = OrderStatuses::manual();
 
         $status = $request->query('status');
         $initialStatus = is_string($status) && array_key_exists($status, $statusFilters) ? $status : '';
@@ -140,8 +140,7 @@ class OrderWebController extends Controller
         // =========================
         // 🔹 2) إعداد Config الحالات
         // =========================
-        $statusConfig = $this->getAllowedStatuses($authUser);
-        unset($statusConfig['out_for_delivery']);
+        $statusConfig = OrderStatuses::manual();
 
         // الهيدر
         $currentStatusHeader = $statusConfig[$order->status] ?? [
@@ -374,52 +373,7 @@ class OrderWebController extends Controller
 
     private function statusConfig(): array
     {
-        return [
-            'new_order' => [
-                'class' => 'status-new-order bg-primary text-white p-1 rounded',
-                'label' => 'طلب جديد',
-            ],
-            Order::STATUS_POSTPONED => [
-                'class' => 'status-postponed',
-                'label' => 'مؤجل',
-            ],
-            'needs_modification' => [
-                'class' => 'status-needs-modification bg-danger text-white p-1 rounded',
-                'label' => 'يوجد تعديل',
-            ],
-            'Pending' => [
-                'class' => 'status-pending',
-                'label' => 'تم التصميم',
-            ],
-            'Completed' => [
-                'class' => 'status-completed',
-                'label' => 'تم الاعتماد',
-            ],
-            'preparing' => [
-                'class' => 'status-preparing',
-                'label' => 'قيد التجهيز',
-            ],
-            'Printed' => [
-                'class' => 'status-printed bg-primary text-white p-1 rounded',
-                'label' => 'تم الطباعة',
-            ],
-            'Received' => [
-                'class' => 'status-received',
-                'label' => 'تم التسليم',
-            ],
-            'out_for_delivery' => [
-                'class' => 'status-soft-warning',
-                'label' => 'خرج مع التوصيل',
-            ],
-            'returned' => [
-                'class' => 'status-soft-orange',
-                'label' => 'مرتجع',
-            ],
-            'Canceled' => [
-                'class' => 'status-canceled',
-                'label' => 'رفض الإستلام',
-            ],
-        ];
+        return OrderStatuses::ALL;
     }
 
     /**

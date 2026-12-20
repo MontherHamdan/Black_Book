@@ -82,6 +82,11 @@ class WorkshopStock
                 return $existing;
             }
             $spec = $this->specification($product, $request);
+            if (isset($request['order_line'])) {
+                $need = $this->orderLineNeed($request['order_line']);
+                self::check($need && $need['line']->variant === $spec['variant'] && $request['quantity'] <= $need['missing'],
+                    'راجع مواصفات المنتج والكمية الناقصة لهذا الطلب قبل إنشاء أمر الإنتاج.');
+            }
             $route = $this->recipe($product, $spec);
             self::check($route['stock_steps'] > 0, 'هذا المنتج ينفّذ مباشرة عند إدخال طلب الزبون.');
 
@@ -96,9 +101,10 @@ class WorkshopStock
         ]);
         // A counted blank has already completed every stock step. Only personalization remains.
         $stage = $readyLocation ? null : json_decode($route['recipe'], true, flags: JSON_THROW_ON_ERROR)[0]['stage_id'];
+        $worker = WorkshopOrderAssignments::workerForStage($line, $stage);
         for ($i = 0; $i < $quantity; $i += 250) {
             DB::table('workshop_units')->insert(array_fill(0, min(250, $quantity - $i), [
-                'batch_id' => $batch, 'stage_id' => $stage, 'line_id' => $line,
+                'batch_id' => $batch, 'stage_id' => $stage, 'line_id' => $line, 'worker_id' => $worker,
                 'location_id' => $readyLocation, 'step' => $readyLocation ? $route['stock_steps'] : 0,
             ]));
         }
@@ -113,19 +119,89 @@ class WorkshopStock
             ->whereNull('u.withdrawal_id')->whereNull('u.picked_at');
     }
 
-    /** Match oldest outstanding demand against completed, unreserved blanks of the same specification. */
-    public function allocate(string $variant): void
+    private function waiting(array $variants): \Illuminate\Support\Collection
     {
-        $waiting = DB::table('workshop_lines as l')->join('workshop_orders as o', 'o.id', 'l.order_id')
+        return DB::table('workshop_lines as l')->join('workshop_orders as o', 'o.id', 'l.order_id')
             ->whereNull('o.dispatched_at')->leftJoin('workshop_units as u', 'u.line_id', 'l.id')
-            ->where('l.variant', $variant)->groupBy('l.id', 'l.quantity')->orderBy('l.id')
-            ->havingRaw('COUNT(u.id) < l.quantity')->selectRaw('l.id, l.quantity - COUNT(u.id) AS needed')->get();
+            ->whereIn('l.variant', $variants)->groupBy('l.id', 'l.order_id', 'l.variant', 'l.quantity')->orderBy('l.id')
+            ->havingRaw('COUNT(u.id) < l.quantity')->selectRaw('l.id, l.order_id, l.variant, l.quantity - COUNT(u.id) AS needed')->get();
+    }
+
+    public function lineShortages(array $variants): array
+    {
+        return array_map(fn ($row) => $row['missing'], $this->lineCoverage($variants));
+    }
+
+    /** Reserved pieces already have a line. Project the rest in FIFO order, using blanks before work in progress. */
+    public function lineCoverage(array $variants): array
+    {
+        if (! $variants) {
+            return [];
+        }
+        $supply = DB::table('workshop_units as u')->join('workshop_batches as b', 'b.id', 'u.batch_id')
+            ->leftJoin('production_stages as s', 's.id', 'u.stage_id')
+            ->whereIn('b.variant', $variants)->whereNull('u.line_id')->whereNull('u.withdrawal_id')->whereNull('u.picked_at')
+            ->groupBy('b.variant', 'u.step', 'u.stage_id', 's.name_ar')
+            ->selectRaw('b.variant, u.stage_id, s.name_ar, COUNT(*) AS qty')
+            ->orderByRaw('u.stage_id IS NULL DESC')->orderByDesc('u.step')->orderBy('u.stage_id')
+            ->get()->groupBy('variant');
+        $coverage = [];
+        foreach ($this->waiting($variants) as $line) {
+            $missing = (int) $line->needed;
+            $available = 0;
+            $production = [];
+            foreach ($supply->get($line->variant, []) as $pool) {
+                $take = min($missing, (int) $pool->qty);
+                if (! $take) {
+                    continue;
+                }
+                if ($pool->stage_id === null) {
+                    $available += $take;
+                } else {
+                    $production[$pool->name_ar] = ($production[$pool->name_ar] ?? 0) + $take;
+                }
+                $pool->qty -= $take;
+                $missing -= $take;
+                if (! $missing) {
+                    break;
+                }
+            }
+            $coverage[$line->id] = compact('available', 'production', 'missing');
+        }
+
+        return $coverage;
+    }
+
+    public function orderLineNeed(int $id): ?array
+    {
+        $line = DB::table('workshop_lines')->find($id);
+        $shortages = $line ? $this->lineShortages([$line->variant]) : [];
+        if (empty($shortages[$id])) {
+            return null;
+        }
+
+        // Earlier lines receive the next blanks first. Include only the shortfall through this line.
+        $earlier = array_sum(array_filter($shortages, fn ($key) => $key < $id, ARRAY_FILTER_USE_KEY));
+        $missing = $shortages[$id] + $earlier;
+
+        return compact('line', 'missing', 'earlier');
+    }
+
+    /** Match oldest outstanding demand against completed, unreserved blanks of the same specification. */
+    public function allocate(string $variant, ?int $deferOrder = null): void
+    {
+        $waiting = $this->waiting([$variant]);
         if ($waiting->isEmpty()) {
             return;
         }
         $units = $this->available($variant)
             ->orderBy('u.id')->limit((int) $waiting->sum('needed'))->lockForUpdate()
             ->get(['u.id', 'u.step', 'b.recipe', 'b.id as batch_id', 'b.product_id', 'b.options']);
+
+        if ($units->isEmpty()) {
+            return;
+        }
+        $workers = WorkshopOrderAssignments::workersForLines($waiting->take($units->count())->pluck('id')->all());
 
         // Blanks counted before the product had a route still require personalization on reservation.
         $deferred = $units->whereStrict('recipe', '[]');
@@ -142,7 +218,9 @@ class WorkshopStock
             }
         }
         $index = 0;
+        $orders = [];
         foreach ($waiting as $line) {
+            $orders[$line->order_id] = true;
             $groups = [];
             for ($i = 0; $i < $line->needed && isset($units[$index]); $i++) {
                 $unit = $units[$index++];
@@ -150,12 +228,17 @@ class WorkshopStock
                 $groups[$stage][] = $unit->id;
             }
             foreach ($groups as $stage => $ids) {
-                DB::table('workshop_units')->whereIn('id', $ids)->update(['line_id' => $line->id, 'stage_id' => $stage ?: null]);
+                DB::table('workshop_units')->whereIn('id', $ids)->update([
+                    'line_id' => $line->id, 'stage_id' => $stage ?: null, 'worker_id' => $workers[$line->id][$stage] ?? null,
+                ]);
             }
             if (! isset($units[$index])) {
                 break;
             }
         }
+        // Creation and editing check their own order once, after all variants have been processed.
+        unset($orders[$deferOrder]);
+        WorkshopOrderStatus::sync(array_keys($orders));
     }
 
     /** Fixed-point amounts, one deduction per approved report, in stock ID lock order. */

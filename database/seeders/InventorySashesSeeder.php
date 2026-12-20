@@ -171,7 +171,7 @@ class InventorySashesSeeder extends Seeder
                 'type' => 'graduation_wear', 'category' => 'sashes', 'price' => '7.00',
                 'colors' => ['خمري' => '#6D0F1C', 'أحمر' => '#BB111F', 'أسود' => '#151517'],
                 'groups' => [
-                    ['name' => 'لون التطريز والشراشيب', 'display' => 'swatch', 'is_required' => true, 'values' => [
+                    ['name' => 'لون الأطراف والكتابة', 'display' => 'swatch', 'is_required' => true, 'values' => [
                         ['name' => 'أبيض', 'hex' => '#F8F7F3'], ['name' => 'بيج', 'hex' => '#DAC4A1'],
                         ['name' => 'فضي', 'hex' => '#B8BEC6'], ['name' => 'أحمر', 'hex' => '#CF001C'],
                         ['name' => 'ذهبي', 'hex' => '#D6A33E', 'is_default' => true],
@@ -186,10 +186,11 @@ class InventorySashesSeeder extends Seeder
                     ]],
                 ],
                 'questions' => [
-                    ['prompt' => 'من اليمين', 'is_required' => true, 'suggestions' => "الخريج\nالخريجة"],
-                    ['prompt' => 'من الشمال', 'suggestions' => "هندسة البرمجيات\nإدارة الأعمال\nالطب"],
-                    ['prompt' => 'بالعرض', 'suggestions' => $suggestions],
-                    ['prompt' => 'من الخلف', 'suggestions' => $suggestions],
+                    ['prompt' => 'يمين بالطول', 'is_placement' => true, 'is_required' => true, 'suggestions' => "الخريج\nالخريجة"],
+                    ['prompt' => 'يسار بالطول', 'is_placement' => true, 'suggestions' => "هندسة البرمجيات\nإدارة الأعمال\nالطب"],
+                    ['prompt' => 'يمين بالعرض', 'is_placement' => true, 'suggestions' => $suggestions],
+                    ['prompt' => 'يسار بالعرض', 'is_placement' => true, 'suggestions' => "SE\nCS\nIT"],
+                    ['prompt' => 'من الخلف', 'is_placement' => true, 'show_when' => 'new-1-1', 'suggestions' => $suggestions],
                     ['prompt' => 'صورة أو شعار للوشاح', 'answer_type' => 'image'],
                 ],
                 'stages' => $sashStages,

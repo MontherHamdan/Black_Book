@@ -17,23 +17,19 @@ class WorkshopOrders
 {
     public function __construct(private WorkshopStock $stock, private WorkshopPricing $pricing) {}
 
-    /**
-     * Use the same status for the dashboard, filters and order list. Count demand
-     * separately so lines without stock still count and multiple units don't multiply it.
-     */
+    public static function canChangeStatus(object $order, array $permissions, int $actor): bool
+    {
+        return $permissions['collect'] || $permissions['follow'] || ($permissions['sales'] && $order->created_by === $actor);
+    }
+
+    /** An order can be fully picked while the rest of its shipping group is still pending. */
     public function withProgress(Builder $orders): Builder
     {
-        $demand = DB::table('workshop_lines')->groupBy('order_id')
-            ->selectRaw('order_id, SUM(quantity) AS quantity');
-        $units = DB::table('workshop_lines as l')->join('workshop_units as u', 'u.line_id', 'l.id')
-            ->whereNull('u.stage_id')->groupBy('l.order_id')
-            ->selectRaw('l.order_id, COUNT(*) AS ready, COUNT(u.picked_at) AS picked');
-
+        $totals = WorkshopOrderStatus::totals();
         $fixed = Schema::hasTable('plans') && ! Plan::hasRanges();
         $waiting = DB::table('workshop_orders as member')
-            ->joinSub(clone $demand, 'wanted', 'wanted.order_id', 'member.id')
-            ->leftJoinSub(clone $units, 'done', 'done.order_id', 'member.id')
-            ->where('member.is_group', true)->whereRaw('COALESCE(done.picked, 0) <> wanted.quantity')->distinct();
+            ->joinSub(clone $totals, 'pieces', 'pieces.order_id', 'member.id')
+            ->where('member.is_group', true)->where('pieces.all_picked', 0)->distinct();
         $pending = 'o.shipment_id IS NULL';
         if ($fixed) {
             $unfinished = (clone $waiting)->whereNull('member.shipment_id')->select('member.discount_code_id');
@@ -42,13 +38,12 @@ class WorkshopOrders
         }
         $waiting->whereNotNull('member.shipment_id')->select('member.shipment_id');
         $orders->leftJoinSub($waiting, 'waiting', 'waiting.shipment_id', 'o.shipment_id')
-            ->joinSub($demand, 'd', 'd.order_id', 'o.id')
-            ->leftJoinSub($units, 'u', 'u.order_id', 'o.id')
-            ->selectRaw("d.quantity, COALESCE(u.ready, 0) AS ready, COALESCE(u.picked, 0) AS picked,
+            ->joinSub($totals, 'pieces', 'pieces.order_id', 'o.id')
+            ->selectRaw("pieces.quantity, pieces.ready, pieces.picked,
                 CASE WHEN o.dispatched_at IS NOT NULL THEN 'sent'
-                     WHEN u.picked = d.quantity AND o.is_group = 1 AND (($pending) OR waiting.shipment_id IS NOT NULL) THEN 'group'
-                     WHEN u.picked = d.quantity AND d.quantity > 0 THEN 'dispatch'
-                     WHEN u.ready = d.quantity THEN 'collect'
+                     WHEN pieces.all_picked = 1 AND o.is_group = 1 AND (($pending) OR waiting.shipment_id IS NOT NULL) THEN 'group'
+                     WHEN pieces.all_picked = 1 AND pieces.quantity > 0 THEN 'dispatch'
+                     WHEN pieces.all_ready = 1 THEN 'collect'
                      ELSE 'preparing' END AS progress");
 
         return DB::query()->fromSub($orders, 'orders_with_progress');
@@ -124,9 +119,10 @@ class WorkshopOrders
                     [$record, $route] = $this->prepareLine($product, $line, $web, $checkout, $files);
                     $subtotal += $record['unit_cents'] * $record['quantity'];
                     $id = DB::table('workshop_lines')->insertGetId($record + ['order_id' => $order]);
-                    $variants[$record['variant']] = true;
                     if ($route['stock_steps'] === 0) {
                         $this->produceDirect($id, $record, $route, $user?->id);
+                    } else {
+                        $variants[$record['variant']] = true;
                     }
                 }
                 if ($checkout) {
@@ -149,8 +145,10 @@ class WorkshopOrders
                     }
                 }
                 foreach ($variants as $variant => $_) {
-                    $this->stock->allocate($variant);
+                    $this->stock->allocate($variant, $order);
                 }
+
+                WorkshopOrderStatus::sync([$order]);
 
                 return $order;
             });
@@ -168,7 +166,8 @@ class WorkshopOrders
         $route = $this->stock->recipe($product, $spec);
         $sameProduct = $previous && $previous->product_id === $product->id;
         $path = $sameProduct && empty($line['remove_attachment']) ? $previous->attachment : null;
-        $retained = collect(json_decode($sameProduct ? ($previous->images ?? '[]') : '[]', true));
+        $retained = $sameProduct ? array_combine(WorkshopLineDetails::imageKeys($previous, $product),
+            json_decode($previous->images ?? '[]', true)) : [];
         $basic = $answers = [];
         if (isset($line['attachment'])) {
             $path = $line['attachment']->store('workshop', 'local');
@@ -206,10 +205,8 @@ class WorkshopOrders
                 $images[] = ['question_id' => $question->id, 'label' => $question->prompt, 'path' => $file];
                 $image = true;
             } elseif ($allowsImage && empty($line['remove_images'][$question->id])) {
-                $saved = $retained->first(fn ($item) => isset($item['question_id'])
-                    ? $item['question_id'] === $question->id : $item['label'] === $question->prompt);
-                if ($saved) {
-                    $images[] = $saved;
+                if (isset($retained[$question->id])) {
+                    $images[] = $retained[$question->id];
                     $image = true;
                 }
             }
@@ -224,6 +221,11 @@ class WorkshopOrders
             }
         }
 
+        foreach ($retained as $key => $saved) {
+            if (str_starts_with($key, 'old-') && empty($line['remove_images'][$key])) {
+                $images[] = $saved;
+            }
+        }
         $configuration = [
             'base_cents' => $checkout ? $this->pricing->cents($product->price) : null,
             'options' => array_filter($line['options'] ?? []),
@@ -276,7 +278,7 @@ class WorkshopOrders
             $place = DB::table('workshop_locations')->where('id', $location)->lockForUpdate()->first();
             abort_unless($place, 404);
             WorkshopStock::check(! DB::table('workshop_units')->where('location_id', $location)->whereNull('picked_at')->whereNull('withdrawal_id')->exists()
-                && ! DB::table('workshop_reports')->where('location_id', $location)->where('status', 'pending')->exists(),
+                && ! DB::table('workshop_reports')->where('location_id', $location)->where('status', 'pending')->whereNull('forwarded_at')->exists(),
                 'لا يمكن تغيير حجز موقع عليه قطع أو إنجازات بانتظار الاعتماد.');
             DB::table('workshop_locations')->where('id', $location)->update(['order_id' => $order]);
         }, 3);
@@ -289,9 +291,10 @@ class WorkshopOrders
             abort_unless($row && ! $row->dispatched_at, 404);
             $lines = DB::table('workshop_lines')->where('order_id', $order)->pluck('id');
             $done = DB::table('workshop_units')->where('id', $unit)->whereIn('line_id', $lines)
-                ->whereNull('stage_id')->whereNull('picked_at')->whereNotNull('location_id')
+                ->whereNull('stage_id')->whereNull('withdrawal_id')->whereNull('picked_at')->whereNotNull('location_id')
                 ->update(['picked_by' => $actor, 'picked_at' => now()]);
             WorkshopStock::check($done === 1, 'هذه القطعة غير متاحة للتجميع.');
+            WorkshopOrderStatus::sync([$order]);
         });
     }
 }

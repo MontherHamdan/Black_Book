@@ -7,7 +7,7 @@
 @endpush
 
 @section('content')
-<main class="workshop sash-text-start">
+<main @class(['workshop sash-text-start', 'ws-employee' => $employeeDesk ?? false])>
     @if($p['admin'])
         <a class="ws-home" href="{{ route('inventory-sashes.dashboard') }}"><i class="mdi mdi-arrow-right" aria-hidden="true"></i> رجوع للرئيسية</a>
     @endif

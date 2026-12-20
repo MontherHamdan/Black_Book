@@ -234,8 +234,13 @@ class WorkshopDemoSeeder extends Seeder
 
     private function sash(string $name, string $color, string $type = 'عادي', string $fabric = 'عادي'): array
     {
-        return $this->item('sash', $color, ['نوع الوشاح' => $type, 'نوع القماش' => $fabric, 'لون التطريز والشراشيب' => 'ذهبي'],
-            ['من اليمين' => $name, 'من الشمال' => 'هندسة البرمجيات', 'بالعرض' => 'دفعة '.now()->year, 'من الخلف' => 'الحمد لله']);
+        $writing = ['يمين بالطول' => $name, 'يسار بالطول' => 'هندسة البرمجيات',
+            'يمين بالعرض' => (string) now()->year, 'يسار بالعرض' => 'SE'];
+        if ($type === 'ملكي') {
+            $writing['من الخلف'] = 'الحمد لله';
+        }
+
+        return $this->item('sash', $color, ['نوع الوشاح' => $type, 'نوع القماش' => $fabric, 'لون الأطراف والكتابة' => 'ذهبي'], $writing);
     }
 
     private function order(string $sales, string $name, array $lines, string $status): int

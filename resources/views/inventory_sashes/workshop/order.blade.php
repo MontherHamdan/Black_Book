@@ -7,11 +7,15 @@
     $quantity = $lines->sum('quantity');
     $pieces = $units->collapse();
     $picked = $pieces->whereNotNull('picked_at')->count();
-    $state = match (true) {
-        (bool) $order->dispatched_at => 'خرج للتوصيل',
-        $picked === $quantity => 'اكتمل التجميع',
-        $pieces->whereNull('stage_id')->count() === $quantity => 'جاهز للتجميع',
-        default => 'قيد التجهيز',
+    $kinds = $statuses->collapse()->pluck('kind');
+    [$state, $tone] = match (true) {
+        (bool) $order->dispatched_at => ['خرج للتوصيل', 'done'],
+        $picked === $quantity => ['جاهز للتوصيل', 'done'],
+        $pieces->whereNull('stage_id')->count() === $quantity => ['جاهز للتجميع', 'done'],
+        $kinds->contains('missing') => ['نقص في المخزون', 'missing'],
+        $kinds->contains('help') => ['بانتظار المتابعة', 'waiting'],
+        $kinds->contains('production') => ['قيد الإنتاج', 'work'],
+        default => ['قيد التجهيز', 'work'],
     };
     $money = fn ($cents) => number_format($cents / 100, 2).' د.أ';
 @endphp
@@ -23,8 +27,9 @@
         <i class="mdi mdi-file-document-outline od-icon" aria-hidden="true"></i>
         <div>
             <div class="ws-row"><h1>تفاصيل الطلب</h1><span class="ghost tag">طلب #{{ $order->id }}</span></div>
-            <small><i class="mdi mdi-calendar-blank-outline" aria-hidden="true"></i> <bdi>{{ $order->created_at }}</bdi> · {{ $state }}</small>
+            <small><i class="mdi mdi-calendar-blank-outline" aria-hidden="true"></i> <bdi>{{ $order->created_at }}</bdi></small>
         </div>
+        @include('inventory_sashes.workshop.order-state')
         <div class="ws-row push">
             <a href="{{ route('workshop.orders') }}">كل الطلبات</a>
             @if($p['sales'])<a class="ws-button ghost" href="{{ route('workshop.order.new') }}">+ إدخال طلب جديد</a>@endif
@@ -41,6 +46,9 @@
     @endif
     @if($canEdit && !$editable)
         <div class="notice">التعديل مغلق {{ $order->dispatched_at ? 'لخروج الطلب للتوصيل' : 'لاعتماد دفعة الشحن' }}.</div>
+    @endif
+    @if($assignmentStages->isNotEmpty())
+        @include('inventory_sashes.workshop.order-assignments')
     @endif
     <div class="od-grid">
         <div class="od-products">
@@ -91,6 +99,7 @@
                 @if($p['admin'] || $order->created_by===auth()->id())
                     <div class="od-pair"><span>عمولة الإدخال</span><b>{{ \App\Services\InventorySashes\WorkshopPay::money($order->commission_fils) }} د.أ</b></div>
                 @endif
+                <div class="od-pair od-order-state"><span>تقدّم التجهيز</span><strong class="od-status-{{ $tone }}">{{ $state }}</strong></div>
                 <div class="od-pair"><span>تم تجميع</span><b>{{ $picked }} من {{ $quantity }}</b></div>
                 <progress value="{{ $picked }}" max="{{ $quantity }}" aria-label="تقدم التجميع"></progress>
                 @if($order->dispatched_at)<p>خرج للتوصيل {{ $order->dispatched_at }}</p>@endif

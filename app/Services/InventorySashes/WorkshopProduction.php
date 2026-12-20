@@ -131,9 +131,76 @@ class WorkshopProduction
                 'unit_ids' => json_encode($ids), 'location_id' => $input['location_id'], 'created_at' => now(),
             ]);
             DB::table('workshop_units')->whereIn('id', $ids)->update(['report_id' => $id, 'worker_id' => $worker]);
+            if ($unit->line_id) {
+                // Supervisors explicitly choose a destination. The employee form only knows the source shelf.
+                $this->forwardPlanning($id, automaticLocation: ! $manager);
+            }
 
             return $id;
         }, 3);
+    }
+
+    /** A dedicated order location takes precedence over the shared shelf for the customer's initial. */
+    public function embroideryLocation(int $line): ?int
+    {
+        $order = DB::table('workshop_lines as l')->join('workshop_orders as o', 'o.id', 'l.order_id')
+            ->where('l.id', $line)->first(['o.id', 'o.customer']);
+        if (! $order) {
+            return null;
+        }
+
+        preg_match('/\p{L}/u', str_replace('ـ', '', $order->customer), $match);
+        $initial = $match[0] ?? '';
+        $letters = match ($initial) {
+            'ا', 'أ', 'إ', 'آ', 'ٱ' => ['أ', 'ا', 'إ', 'آ', 'ٱ'],
+            'ى', 'ئ' => ['ي'],
+            'ؤ' => ['و'],
+            'ة' => ['ه'],
+            '' => [],
+            default => [$initial],
+        };
+
+        return DB::table('workshop_locations')->where('order_id', $order->id)
+            ->orWhere(fn ($q) => $q->whereNull('order_id')->where('kind', 'embroidered')->whereIn('shelf', $letters))
+            ->orderByRaw('order_id IS NULL')->orderBy('id')->value('id');
+    }
+
+    /** Also safe to run once for a planning report submitted before immediate handoffs. */
+    public function forwardPlanning(int $id, bool $automaticLocation = true): bool
+    {
+        return DB::transaction(function () use ($id, $automaticLocation) {
+            $unit = DB::table('workshop_reports as r')
+                ->join('workshop_units as u', 'u.report_id', 'r.id')
+                ->join('workshop_batches as b', 'b.id', 'r.batch_id')
+                ->where('r.id', $id)->where('r.status', 'pending')->whereNull('r.forwarded_at')
+                ->where('r.quantity', 1)->whereNotNull('u.line_id')->whereNull('u.help_id')
+                ->whereColumn('u.batch_id', 'r.batch_id')->whereColumn('u.stage_id', 'r.stage_id')
+                ->lockForUpdate()->first(['u.id', 'u.line_id', 'u.step', 'u.stage_id', 'r.unit_ids', 'r.location_id', 'b.recipe']);
+            if (! $unit) {
+                return false;
+            }
+            $recipe = json_decode($unit->recipe, true, flags: JSON_THROW_ON_ERROR);
+            $next = $recipe[$unit->step + 1]['stage_id'] ?? null;
+            if (! $next || ! WorkshopOrderStages::isPlanningToEmbroidery($unit->stage_id, $next)) {
+                return false;
+            }
+            WorkshopStock::check(($recipe[$unit->step]['stage_id'] ?? null) === $unit->stage_id
+                && json_decode($unit->unit_ids, true) === [$unit->id], 'تغيّرت القطعة قبل نقلها إلى التطريز.');
+            $location = $automaticLocation ? $this->embroideryLocation($unit->line_id) ?? $unit->location_id : $unit->location_id;
+            $this->location($location, $unit);
+            $this->move(DB::table('workshop_units')->where('id', $unit->id), $unit, $next, $location);
+            DB::table('workshop_reports')->where('id', $id)->update(['forwarded_at' => now(), 'location_id' => $location]);
+
+            return true;
+        }, 3);
+    }
+
+    private function move(Builder $pieces, object $unit, ?int $stage, int $location): void
+    {
+        $pieces->update([
+            'report_id' => null, 'worker_id' => WorkshopOrderAssignments::workerForStage($unit->line_id, $stage),
+            'location_id' => $location, 'step' => $unit->step + 1, 'stage_id' => $stage,
+        ]);
     }
 
     public function review(int $id, User $actor, bool $approve): void
@@ -145,29 +212,39 @@ class WorkshopProduction
             WorkshopStock::check($report->status === 'pending', 'سبق اتخاذ قرار بهذا الإنجاز.');
             $batch = DB::table('workshop_batches')->where('id', $report->batch_id)->lockForUpdate()->first();
             Product::lockForUpdate()->findOrFail($batch->product_id);
-            $query = DB::table('workshop_units')->where('report_id', $id);
-            $units = (clone $query)->orderBy('id')->lockForUpdate()->get();
-            WorkshopStock::check($units->count() === $report->quantity && $units->pluck('id')->all() === json_decode($report->unit_ids, true),
-                'تغيّرت الكمية قبل الاعتماد.');
-            $decision = ['reviewed_by' => $actor->id, 'reviewed_at' => now(), 'status' => $approve ? 'approved' : 'rejected'];
-            if (! $approve) {
-                $query->update(['report_id' => null]);
-            } else {
+            // A forwarded piece may already have another worker, report or location.
+            // Only the original report and its accounting are still up for review.
+            if (! $report->forwarded_at) {
+                $query = DB::table('workshop_units')->where('report_id', $id);
+                $units = (clone $query)->orderBy('id')->lockForUpdate()->get();
+                WorkshopStock::check($units->count() === $report->quantity && $units->pluck('id')->all() === json_decode($report->unit_ids, true),
+                    'تغيّرت الكمية قبل الاعتماد.');
                 $unit = $units->first();
+            }
+            $decision = ['reviewed_by' => $actor->id, 'reviewed_at' => now(), 'status' => $approve ? 'approved' : 'rejected'];
+            if (! $approve && ! $report->forwarded_at) {
+                $query->update(['report_id' => null]);
+            } elseif ($approve) {
                 $this->member($report->worker_id, $report->stage_id);
-                $this->location($report->location_id, $unit);
                 $recipe = json_decode($batch->recipe, true, flags: JSON_THROW_ON_ERROR);
-                $step = $recipe[$unit->step];
-                WorkshopStock::check($step['stage_id'] === $report->stage_id, 'المرحلة لا تطابق مسار الإنتاج.');
+                $step = $report->forwarded_at
+                    ? (array_column($recipe, null, 'stage_id')[$report->stage_id] ?? null)
+                    : ($recipe[$unit->step] ?? null);
+                WorkshopStock::check(($step['stage_id'] ?? null) === $report->stage_id, 'المرحلة لا تطابق مسار الإنتاج.');
                 $rate = WorkshopPay::rate($report->worker_id, $batch, $report->stage_id);
                 $materials = $this->stock->materials($step, $report->quantity, true);
                 $decision += ['rate_fils' => $rate, 'commission_fils' => $rate * $report->quantity, 'materials' => json_encode($materials)];
-                $next = $unit->step + 1;
-                $blank = ! $unit->line_id && $next === $batch->stock_steps;
-                $query->update(['report_id' => null, 'worker_id' => null, 'location_id' => $report->location_id,
-                    'step' => $next, 'stage_id' => $blank ? null : ($recipe[$next]['stage_id'] ?? null)]);
-                if ($blank) {
-                    $this->stock->allocate($batch->variant);
+                if (! $report->forwarded_at) {
+                    $this->location($report->location_id, $unit);
+                    $next = $unit->step + 1;
+                    $blank = ! $unit->line_id && $next === $batch->stock_steps;
+                    $this->move($query, $unit, $blank ? null : ($recipe[$next]['stage_id'] ?? null), $report->location_id);
+                    if ($blank) {
+                        $this->stock->allocate($batch->variant);
+                    } elseif ($unit->line_id && ! isset($recipe[$next])) {
+                        $order = DB::table('workshop_lines')->where('id', $unit->line_id)->value('order_id');
+                        WorkshopOrderStatus::sync([$order]);
+                    }
                 }
             }
             DB::table('workshop_reports')->where('id', $id)->update($decision);

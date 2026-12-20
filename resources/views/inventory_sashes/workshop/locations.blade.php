@@ -5,6 +5,20 @@
     @if($p['supervise'])<a class="ws-button ghost" href="{{ route('workshop.inventory') }}">مخزون المنتجات</a>@endif
 @endsection
 @section('workshop_content')
+<section>
+    <form method="get" action="{{ route('workshop.locations') }}" class="fields ws-location-search" role="search" aria-label="البحث عن قطع الطلب">
+        <label>ابحث برقم الهاتف أو اسم الزبون أو رقم الطلب أو كود الخصم
+            <input type="search" name="search" value="{{ $search ?? '' }}" maxlength="255" placeholder="اكتب هنا للبحث عن قطع الطلب">
+        </label>
+        <button type="submit"><i class="mdi mdi-magnify" aria-hidden="true"></i> بحث</button>
+        @isset($matches)
+            <a class="ws-button ghost" href="{{ route('workshop.locations') }}">مسح البحث</a>
+        @endisset
+    </form>
+</section>
+@isset($matches)
+    @include('inventory_sashes.workshop.location-results')
+@else
 <section class="stack">
     <h2>إضافة موقع تخزين</h2>
     <p>اترك اسم الرف فارغًا لتسجيل ستاند كامل. تخصيص الموقع للطلب يستمر حتى خروجه للتوصيل.</p>
@@ -45,4 +59,5 @@
         @endforeach
     </section>
 @endforeach
+@endisset
 @endsection

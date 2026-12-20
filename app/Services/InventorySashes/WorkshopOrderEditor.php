@@ -28,22 +28,24 @@ class WorkshopOrderEditor
 
     public function save(int $id, array $input, User $actor): void
     {
+        // Read hints before the transaction so the first stock and group counts see the locked data.
+        $candidate = DB::table('workshop_orders')->find($id);
+        abort_unless($candidate && ($actor->isAdmin() || $candidate->created_by === $actor->id), 403);
+        $productIds = DB::table('workshop_lines')->where('order_id', $id)->pluck('product_id')
+            ->merge(array_column($input['lines'], 'product_id'))->unique();
         $files = [];
         try {
-            DB::transaction(function () use ($actor, $id, $input, &$files) {
-                $candidate = DB::table('workshop_orders')->find($id);
-                abort_unless($candidate && ($actor->isAdmin() || $candidate->created_by === $actor->id), 403);
+            $obsolete = DB::transaction(function () use ($actor, $id, $input, $candidate, $productIds, &$files) {
                 $code = $this->pricing->code($input['code'] ?? null, true);
                 $oldGroup = $candidate->is_group && $candidate->discount_code_id !== $code?->id
                     ? DiscountCode::lockForUpdate()->findOrFail($candidate->discount_code_id) : null;
-                $productIds = DB::table('workshop_lines')->where('order_id', $id)->pluck('product_id')
-                    ->merge(array_column($input['lines'], 'product_id'))->unique();
                 $products = Product::whereIn('id', $productIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
                 $order = DB::table('workshop_orders')->lockForUpdate()->find($id);
                 $previous = DB::table('workshop_lines')->where('order_id', $id)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
                 WorkshopStock::check(self::editable($order), 'لا يمكن تعديل طلب بعد اعتماد دفعة الشحن أو إرساله للتوصيل.');
                 WorkshopStock::check(hash_equals(self::revision($order, $previous), $input['revision']), 'تغيّر الطلب. افتح صفحة التعديل من جديد لمراجعة آخر نسخة.');
 
+                $originalFiles = $previous->flatMap(fn ($line) => $this->paths((array) $line));
                 $changes = [];
                 foreach ($input['lines'] as $line) {
                     $key = $line['id'] ?? null;
@@ -65,7 +67,7 @@ class WorkshopOrderEditor
                 }
                 foreach ($changes as [$before, $record, $route]) {
                     if ($before) {
-                        $this->release($before, $record);
+                        $this->release($before, $record, $products[$record['product_id']]);
                         $variants[$before->variant] = true;
                         $lineId = $before->id;
                         DB::table('workshop_lines')->where('id', $lineId)->update($record);
@@ -87,7 +89,7 @@ class WorkshopOrderEditor
                 }
                 DB::table('workshop_orders')->where('id', $id)->update([
                     'customer' => $input['customer'], 'phone' => $input['phone'], 'address' => $destination['address'],
-                    'email' => $input['email'] ?? null, 'student' => $input['student'] ?? null,
+                    ...array_intersect_key($input, array_flip(['email', 'student'])),
                     'destination' => json_encode($destination, JSON_THROW_ON_ERROR),
                     'coupon' => $code?->discount_code, 'discount_code_id' => $code?->id, 'is_group' => $group,
                     'subtotal_cents' => $subtotal,
@@ -102,27 +104,61 @@ class WorkshopOrderEditor
                 $discount = DB::table('workshop_orders')->where('id', $id)->value('discount_cents');
                 WorkshopStock::check($subtotal - $discount === (int) $input['expected_cents'], 'تغيّر السعر. راجع المجموع قبل حفظ التعديل.');
                 foreach (array_keys($variants) as $variant) {
-                    $this->stock->allocate($variant);
+                    $this->stock->allocate($variant, $id);
                 }
                 foreach ($direct as [$lineId, $record, $route]) {
                     $this->orders->produceDirect($lineId, $record, $route, $actor->id);
                 }
+
+                WorkshopOrderStatus::sync([$id]);
+
+                $kept = collect($changes)->flatMap(fn ($change) => $this->paths($change[1]));
+
+                return $originalFiles->diff($kept)->values()->all();
             });
         } catch (\Throwable $e) {
             Storage::disk('local')->delete($files);
             throw $e;
         }
+        if ($obsolete) {
+            DB::afterCommit(fn () => Storage::disk('local')->delete($obsolete));
+        }
+    }
+
+    private function paths(array $line): array
+    {
+        $images = json_decode($line['images'] ?? '[]', true);
+
+        return array_filter([$line['attachment'], ...array_column($images, 'path')],
+            fn ($path) => $path && dirname($path) === 'workshop');
+    }
+
+    private function instructionsChanged(object $before, array $after, Product $product): bool
+    {
+        if (trim($before->details ?? '') === $after['details']) {
+            return false;
+        }
+        // Reworded sash prompts must not block adding a different item to an order in production.
+        if ($product->wear_kind !== 'sash') {
+            return true;
+        }
+        $original = WorkshopLineDetails::form($before, $product);
+        $current = WorkshopLineDetails::form((object) ($after + ['id' => $before->id]), $product);
+
+        return $original['options'] != $current['options']
+            || $original['basic'] !== $current['basic'] || $original['answers'] !== $current['answers']
+            || $original['details'] !== $current['details'];
     }
 
     /** Only return untouched blanks to inventory. Keep existing piece IDs and completed work. */
-    private function release(object $before, ?array $after): void
+    private function release(object $before, ?array $after, ?Product $product = null): void
     {
         $same = $after && $before->variant === $after['variant'];
         $units = DB::table('workshop_units as u')->join('workshop_batches as b', 'b.id', 'u.batch_id')
             ->where('u.line_id', $before->id)->orderByDesc('u.id')->lockForUpdate()->get(['u.*', 'b.stock_steps']);
         $undisturbed = $units->filter(fn ($u) => ! $u->worker_id && ! $u->report_id && ! $u->help_id
             && ! $u->picked_at && $u->step === $u->stock_steps);
-        $changed = ! $same || trim($before->details ?? '') !== $after['details'] || $before->attachment !== $after['attachment']
+        $changed = ! $same || $this->instructionsChanged($before, $after, $product) || $before->attachment !== $after['attachment']
             || json_decode($before->images ?? '[]', true) != json_decode($after['images'] ?? '[]', true);
         if ($changed) {
             WorkshopStock::check($units->count() === $undisturbed->count(), 'بدأ العمل على «'.$before->label.'». يمكنك إضافة منتج جديد مع إبقاء تفاصيل القطع الحالية.');

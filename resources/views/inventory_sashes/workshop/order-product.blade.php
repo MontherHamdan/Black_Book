@@ -9,6 +9,7 @@
         <span class="ghost tag">الكمية {{ $line->quantity }}</span>
         @if($line->unit_cents !== null)<b class="push">{{ $money($line->unit_cents * $line->quantity) }}</b>@endif
     </div>
+    @include('inventory_sashes.workshop.order-status', ['states' => $statuses[$line->id]])
     <div class="od-overview">
         <div class="od-gallery">
             @forelse($card['photos'] as $photo)
@@ -26,8 +27,8 @@
                     </div>
                 @endforeach
             </div>
-            @if(!$line->configuration && !str_starts_with($line->label, $product->name))
-                <p>{{ $line->label }}</p>
+            @if($card['originalLabel'])
+                <p>المواصفات عند الطلب · {{ $card['originalLabel'] }}</p>
             @endif
             @if($line->unit_cents !== null)
                 <div class="od-prices">
@@ -69,5 +70,4 @@
         </div>
     @endif
     @if(filled($card['notes']))<div class="od-notes"><b>ملاحظات التنفيذ</b><div class="copy">{{ $card['notes'] }}</div></div>@endif
-    @include('inventory_sashes.workshop.order-units')
 </section>

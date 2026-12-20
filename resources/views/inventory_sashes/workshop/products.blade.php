@@ -61,21 +61,21 @@
             </p>
         @endif
         @if($product->colors->count())
-            <label>لون المنتج<select data-field="color" required>
+            <label>@if($sale && $product->wear_kind === 'sash')<span class="ws-swatch" data-swatch="cloth"></span> لون الوشاح@else لون المنتج @endif<select data-field="color" required>
                 <option value="">اختر اللون</option>
-                @foreach($product->colors as $color)<option value="{{ $color->id }}">{{ $color->name }}</option>@endforeach
+                @foreach($product->colors as $color)<option value="{{ $color->id }}" data-hex="{{ $color->hex }}">{{ $color->name }}</option>@endforeach
             </select></label>
         @endif
         @foreach($product->optionGroups as $group)
             @continue(!$sale && $group->display==='swatch')
-            <label>{{ $group->name }}
+            <label>@if($sale && $product->wear_kind === 'sash' && $group->display === 'swatch')<span class="ws-swatch" data-swatch="thread"></span> @endif{{ $group->name }}
                 <select data-field="options" data-key="{{ $group->id }}" @required($group->is_required)>
                     <option value="">اختر {{ $group->name }}</option>
                     @foreach($group->values as $option)
                         @php
                             $delta = $sale ? $pricing->cents($option->price_delta) : 0;
                         @endphp
-                        <option value="{{ $option->id }}" @selected($option->is_default) @if($delta) data-delta="{{ $delta }}" @endif>
+                        <option value="{{ $option->id }}" data-hex="{{ $option->hex }}" @selected($option->is_default) @if($delta) data-delta="{{ $delta }}" @endif>
                             {{ $option->name }}@if($delta) (&lrm;{{ $delta > 0 ? '+' : '' }}{{ $option->price_delta }} د.أ)@endif
                         </option>
                     @endforeach
@@ -88,7 +88,31 @@
                     <input data-field="basic" data-key="{{ $q->id }}" maxlength="500" required>
                 </label>
             @endforeach
+            @php
+                $writing = $product->wear_kind === 'sash' ? $product->detailedQuestions->where('is_placement', true) : collect();
+                $examples = ['يمين بالطول' => 'أحمد محمد', 'يسار بالطول' => 'هندسة البرمجيات',
+                    'يمين بالعرض' => '2026', 'يسار بالعرض' => 'SE', 'من الخلف' => 'الحمد لله'];
+            @endphp
+            @if($writing->isNotEmpty())
+                <div class="ws-writing">
+                    <h4>كتابة الوشاح</h4>
+                    <small>الأطراف والكتابة بنفس اللون. الكتابة من الخلف متاحة للوشاح الملكي فقط.</small>
+                    <div class="ws-writing-grid">
+                        @foreach($writing as $q)
+                            <label data-when="{{ $q->show_when_value_id }}">
+                                @include('inventory_sashes.workshop.order-placement', ['field' => ['label' => $q->prompt]])
+                                <span>{{ $q->prompt }}
+                                    <input data-field="answers" data-placement data-key="{{ $q->id }}" maxlength="500"
+                                        dir="auto" @required($q->is_required) placeholder="{{ isset($examples[$q->prompt]) ? 'مثال · '.$examples[$q->prompt] : '' }}"
+                                        @if($q->suggestions) list="suggestions-{{ $q->id }}" @endif>
+                                </span>
+                            </label>
+                        @endforeach
+                    </div>
+                </div>
+            @endif
             @foreach($product->detailedQuestions as $q)
+                @continue($writing->contains('id', $q->id))
                 @if($q->answer_type !== 'image')
                     <label data-when="{{ $q->show_when_value_id }}">{{ $q->prompt }}
                         <input data-field="answers" data-key="{{ $q->id }}" maxlength="500" @required($q->is_required)
@@ -179,6 +203,7 @@
                 field.name = (sale ? 'lines['+index+']['+name+']' : name) + (key ? '['+key+']' : '');
                 const value = key ? data[name]?.[key] : data[name];
                 if (field.type !== 'file' && value != null) field.value = value;
+                else if (name === 'options' && data.id) field.value = '';
             });
         }
         if (sale && values.id) {
@@ -195,7 +220,8 @@
             for (const [key, file] of Object.entries(previous.files)) {
                 const main = key === 'attachment';
                 const field = extras.querySelector(main ? '[data-field=attachment]' : '[data-field=images][data-key="'+key+'"]');
-                if (!field) continue;
+                const archived = key.startsWith('old-');
+                if (!field && !archived) continue;
                 const box = document.createElement('span');
                 box.dataset.existingImage = '';
                 box.className = 'ws-retained';
@@ -211,15 +237,22 @@
                 remove.type = 'checkbox';
                 remove.value = '1';
                 remove.name = 'lines[' + index + ']' + (main ? '[remove_attachment]' : '[remove_images][' + key + ']');
-                const needed = field.required;
+                const needed = field?.required;
                 remove.checked = !!(main ? values.remove_attachment : values.remove_images?.[key]);
-                field.required = needed && remove.checked;
-                remove.onchange = () => { field.required = needed && remove.checked; };
+                if (needed) {
+                    field.required = remove.checked;
+                    remove.onchange = () => { field.required = remove.checked; };
+                }
                 const label = document.createElement('label');
                 label.append(remove, ' حذف الصورة الحالية');
                 box.append(link, label);
-                field.closest('label').after(box);
-                if (!main) box.dataset.when = field.closest('label').dataset.when;
+                if (archived) {
+                    box.prepend(file.label);
+                    extras.append(box);
+                } else {
+                    field.closest('label').after(box);
+                    if (!main) box.dataset.when = field.closest('label').dataset.when;
+                }
             }
         }
         function update() {
@@ -229,6 +262,13 @@
                 el.querySelectorAll('input').forEach(input=>input.disabled=el.hidden);
             });
             if (sale) {
+                for (const swatch of spec.querySelectorAll('[data-swatch]')) {
+                    const hex = swatch.parentElement.querySelector('option:checked')?.dataset.hex;
+                    const valid = /^#[a-f0-9]{6}$/i.test(hex);
+                    swatch.style.backgroundColor = valid ? hex : 'transparent';
+                    if (valid) spec.style.setProperty('--' + swatch.dataset.swatch, hex);
+                    else spec.style.removeProperty('--' + swatch.dataset.swatch);
+                }
                 const attachment = row.querySelector('[data-attachment]');
                 attachment.hidden = !!extras.querySelector('[data-field=images]:enabled');
                 attachment.querySelector('input').disabled = attachment.hidden;

@@ -16,6 +16,8 @@ Route::middleware('auth')->prefix('inventory-sashes/workshop')->name('workshop.'
         Route::get('/', [Work::class, 'index'])->name('index');
         Route::post('reports', [Work::class, 'report'])->name('report');
         Route::post('help', [Work::class, 'help'])->name('help');
+        Route::get('tasks/{line}/media/{type}/{image}', [Orders::class, 'taskMedia'])
+            ->whereNumber(['line', 'image'])->whereIn('type', ['product', 'question'])->name('task.media');
         Route::get('files/{line}', [Orders::class, 'attachment'])->name('file');
         Route::get('statement', [Staff::class, 'statement'])->name('statement');
     });
@@ -44,6 +46,7 @@ Route::middleware('auth')->prefix('inventory-sashes/workshop')->name('workshop.'
         Route::get('production', [Work::class, 'production'])->name('production');
         Route::get('production/create', [Work::class, 'createBatch'])->name('production.new');
         Route::post('batches', [Work::class, 'start'])->name('batch');
+        Route::put('orders/{order}/assignments', [Orders::class, 'assign'])->whereNumber('order')->name('order.assign');
         Route::post('assign', [Work::class, 'assign'])->name('assign');
         Route::post('assign-split', [Work::class, 'assignSplit'])->name('assign-split');
         Route::post('assign-next', [Work::class, 'assignNext'])->name('assign-next');
@@ -64,6 +67,8 @@ Route::middleware('auth')->prefix('inventory-sashes/workshop')->name('workshop.'
     Route::get('shipments/{shipment}', [Orders::class, 'shipment'])->whereNumber('shipment')
         ->middleware($access.':follow,dispatch')->name('shipment');
     Route::post('orders', [Orders::class, 'create'])->middleware($access.':sales')->name('order.create');
+    Route::patch('orders/{order}/status', [Orders::class, 'updateStatus'])->whereNumber('order')
+        ->middleware($access.':sales,follow,collect')->name('order.status');
     Route::post('orders/{order}/pick/{unit}', [Orders::class, 'pick'])->middleware($access.':collect')->name('pick');
     Route::post('orders/{order}/waybill', [Orders::class, 'waybill'])->middleware($access.':dispatch')->name('waybill');
     Route::post('orders/{order}/dispatch', [Orders::class, 'dispatch'])->middleware($access.':dispatch')->name('dispatch');

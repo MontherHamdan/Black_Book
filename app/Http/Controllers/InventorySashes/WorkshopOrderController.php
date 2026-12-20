@@ -6,11 +6,15 @@ use App\Exports\WorkshopOrdersExport;
 use App\Http\Controllers\Controller;
 use App\Models\DiscountCode;
 use App\Models\InventorySashes\Product;
+use App\Models\Order;
 use App\Models\Plan;
 use App\Services\InventorySashes\WorkshopDelivery;
 use App\Services\InventorySashes\WorkshopLineDetails;
+use App\Services\InventorySashes\WorkshopOrderAssignments;
 use App\Services\InventorySashes\WorkshopOrderEditor;
 use App\Services\InventorySashes\WorkshopOrders;
+use App\Services\InventorySashes\WorkshopOrderStages;
+use App\Services\InventorySashes\WorkshopOrderStatus;
 use App\Services\InventorySashes\WorkshopPricing;
 use App\Services\InventorySashes\WorkshopStock;
 use App\Services\OrderDiscountDetails;
@@ -22,6 +26,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
 
 class WorkshopOrderController extends Controller
 {
@@ -85,9 +90,12 @@ class WorkshopOrderController extends Controller
         ]);
 
         $filters = [];
-        foreach (['search', 'number', 'customer', 'phone', 'code', 'status', 'created_by', 'date_from', 'date_to'] as $key) {
+        foreach (['search', 'number', 'customer', 'phone', 'code', 'status', 'order_status', 'created_by', 'date_from', 'date_to'] as $key) {
             $value = $request->query($key);
             $filters[$key] = is_string($value) ? trim($value) : '';
+        }
+        if (! isset(WorkshopOrderStatus::options()[$filters['order_status']])) {
+            $filters['order_status'] = '';
         }
         if (! isset(__('workshop.progress')[$filters['status']])) {
             $filters['status'] = '';
@@ -104,6 +112,9 @@ class WorkshopOrderController extends Controller
             $orders->whereNull('o.created_by');
         } elseif ($filters['created_by'] !== '') {
             $orders->where('o.created_by', $filters['created_by']);
+        }
+        if ($filters['order_status'] !== '') {
+            $orders->where('o.status', $filters['order_status']);
         }
         if ($filters['date_from'] !== '') {
             $orders->where('o.created_at', '>=', $filters['date_from'].' 00:00:00');
@@ -132,20 +143,38 @@ class WorkshopOrderController extends Controller
             $orders->where(fn ($q) => $this->filterPhone($q, $filters['phone'], $request));
         }
 
-        // The dashboard also links here with one quick search term.
-        $search = $filters['search'];
-        if (preg_match('/^(?:#\s*(\d+)|(\d{1,6}))$/D', CustomerPhone::asciiDigits($search), $match)) {
-            $orders->where('o.id', $match[2] ?? $match[1]);
-        } elseif ($search !== '') {
-            $orders->where(function (Builder $q) use ($search, $request) {
-                (new OrderSearchText($q, $search))->whereAny($q, 'o.customer', 'o.coupon');
-                $q->orWhere(fn ($phone) => $this->filterPhone($phone, $search, $request));
-            });
-        }
+        $this->quickSearch($orders, $filters['search'], $request);
 
         return $this->orders->withProgress($orders)
             ->when($filters['status'], fn ($q, $status) => $q->where('progress', $status))
             ->orderByRaw('CASE WHEN dispatched_at IS NULL THEN 0 ELSE 1 END')->orderByDesc('id');
+    }
+
+    private function quickSearch(Builder $orders, string $search, Request $request): void
+    {
+        if ($search === '') {
+            return;
+        }
+        $digits = CustomerPhone::asciiDigits($search);
+        if (preg_match('/^#\s*(\d+)$/D', $digits, $match)) {
+            $orders->where('o.id', $match[1]);
+
+            return;
+        }
+
+        $orders->where(function (Builder $q) use ($search, $digits, $request) {
+            // Short numbers can be order IDs or numeric discount codes, not phone fragments.
+            if (preg_match('/^\d{1,6}$/D', $digits)) {
+                $q->where('o.id', $digits)->orWhere('o.coupon', $digits);
+
+                return;
+            }
+            (new OrderSearchText($q, $search))->whereAny($q, 'o.customer', 'o.coupon');
+            if (preg_match('/^[1-9]\d{6,18}$/D', $digits)) {
+                $q->orWhere('o.id', $digits);
+            }
+            $q->orWhere(fn ($phone) => $this->filterPhone($phone, $search, $request));
+        });
     }
 
     private function filterPhone(Builder $query, string $term, Request $request): void
@@ -281,14 +310,52 @@ class WorkshopOrderController extends Controller
         return redirect()->route('workshop.order', $id)->with('success', 'تم تسجيل الطلب رقم '.$id);
     }
 
-    public function show(int $order, Request $request)
+    public function updateStatus(int $order, Request $request)
+    {
+        $permissions = $request->attributes->get('workshop');
+        $current = $this->visible($request)->where('o.id', $order)->first();
+        abort_unless($current && WorkshopOrders::canChangeStatus($current, $permissions, $request->user()->id), 404);
+        $data = $request->validate([
+            'status' => ['required', 'string', Rule::in(array_keys(WorkshopOrderStatus::manual($permissions)))],
+            'previous_status' => ['required', 'string', Rule::in(array_keys(WorkshopOrderStatus::options()))],
+        ], ['status.*' => 'اختر حالة طلب صحيحة.', 'previous_status.*' => 'حدّث الصفحة وجرّب من جديد.']);
+
+        $status = DB::transaction(function () use ($data, $order) {
+            $row = DB::table('workshop_orders')->where('id', $order);
+            $previous = (clone $row)->lockForUpdate()->value('status');
+            WorkshopStock::check($previous === $data['previous_status'], 'تغيّرت حالة الطلب. راجع الحالة الحالية وجرّب من جديد.');
+            $row->update(['status' => $data['status']]);
+            if ($data['status'] === Order::STATUS_PREPARING) {
+                WorkshopOrderStatus::sync([$order]);
+
+                return $row->value('status');
+            }
+
+            return $data['status'];
+        }, 3);
+
+        return back()->with('success', 'تم تحديث حالة الطلب #'.$order.' إلى «'.WorkshopOrderStatus::options()[$status]['label'].'».');
+    }
+
+    public function assign(int $order, Request $request, WorkshopOrderAssignments $assignments)
+    {
+        $data = $request->validate([
+            'workers' => 'required|array',
+            'workers.*' => 'nullable|integer|min:1',
+        ]);
+        $assignments->save($order, $data['workers']);
+
+        return redirect()->route('workshop.order', $order)->with('success', 'تم حفظ توزيع الطلب.');
+    }
+
+    public function show(int $order, Request $request, WorkshopOrderAssignments $assignments, WorkshopStock $stock)
     {
         $order = $this->visible($request)->where('o.id', $order)->first();
         abort_unless($order, 404);
         $lines = DB::table('workshop_lines')->where('order_id', $order->id)->orderBy('id')->get();
         $units = DB::table('workshop_units as u')->leftJoin('production_stages as s', 'u.stage_id', 's.id')
             ->leftJoin('workshop_locations as p', 'u.location_id', 'p.id')->leftJoin('users as worker', 'u.worker_id', 'worker.id')
-            ->leftJoin('users as picker', 'u.picked_by', 'picker.id')->whereIn('u.line_id', $lines->pluck('id'))
+            ->leftJoin('users as picker', 'u.picked_by', 'picker.id')->whereIn('u.line_id', $lines->pluck('id'))->whereNull('u.withdrawal_id')
             ->orderBy('u.id')->get(['u.*', 's.name_ar', 'p.stand', 'p.shelf', 'worker.name as worker', 'picker.name as picker'])->groupBy('line_id');
 
         $shipment = $order->shipment_id ? DB::table('workshop_shipments')->find($order->shipment_id) : null;
@@ -316,24 +383,58 @@ class WorkshopOrderController extends Controller
 
         $products = Product::with(['colors.images', 'optionGroups.values', 'questions', 'detailedQuestions'])
             ->whereIn('id', $lines->pluck('product_id'))->get()->keyBy('id');
-        $cards = $lines->mapWithKeys(fn ($line) => [$line->id => WorkshopLineDetails::card($line, $products[$line->product_id])]);
+        $gallery = DB::table('product_media')->whereIn('product_id', $products->keys())->where('mime_type', 'like', 'image/%')
+            ->orderBy('id')->get(['id', 'product_id'])->groupBy('product_id');
+        $cards = $lines->mapWithKeys(fn ($line) => [$line->id => WorkshopLineDetails::card(
+            $line, $products[$line->product_id], $gallery->get($line->product_id, [])
+        )]);
         $canEdit = $access['admin'] || ($access['sales'] && $order->created_by === $request->user()->id);
         $editable = WorkshopOrderEditor::editable($order);
 
-        return view('inventory_sashes.workshop.order', compact('order', 'lines', 'units', 'shipment',
+        $pieces = $units->collapse();
+        $stages = new WorkshopOrderStages($lines, $pieces);
+        $assignmentStages = $access['supervise'] && ! $order->dispatched_at
+            ? $assignments->form($order->id, $stages->remaining, $pieces) : collect();
+        $waiting = $lines->filter(fn ($line) => $line->quantity > $units->get($line->id, collect())->count());
+        $coverage = $order->dispatched_at ? [] : $stock->lineCoverage($waiting->pluck('variant')->unique()->all());
+        $statuses = $lines->mapWithKeys(fn ($line) => [$line->id => $stages->summary(
+            $line, $units->get($line->id, collect()), $coverage[$line->id] ?? null, (bool) $order->dispatched_at
+        )]);
+
+        return view('inventory_sashes.workshop.order', compact('order', 'lines', 'units', 'shipment', 'assignmentStages', 'statuses',
             'members', 'receiver', 'revision', 'discount', 'cards', 'canEdit', 'editable'));
+    }
+
+    public function taskMedia(int $line, string $type, int $image, Request $request)
+    {
+        $item = DB::table('workshop_lines as l')
+            ->join('workshop_units as u', 'u.line_id', 'l.id')
+            ->join('stage_users as m', fn ($join) => $join->on('m.stage_id', 'u.stage_id')->on('m.user_id', 'u.worker_id'))
+            ->where('l.id', $line)->where('u.worker_id', $request->user()->id)
+            ->whereNull('u.report_id')->whereNull('u.help_id')->first(['l.*']);
+        abort_unless($item, 404);
+
+        return $this->lineMedia($item, $type, $image);
     }
 
     public function media(int $line, string $type, int $image, Request $request)
     {
         $line = DB::table('workshop_lines')->find($line);
         abort_unless($line && $this->visible($request)->where('o.id', $line->order_id)->exists(), 404);
+
+        return $this->lineMedia($line, $type, $image);
+    }
+
+    private function lineMedia(object $line, string $type, int $image)
+    {
         $product = Product::with(['colors.images', 'optionGroups.values', 'questions', 'detailedQuestions'])->findOrFail($line->product_id);
         $values = WorkshopLineDetails::form($line, $product);
         $color = $product->colors->find($values['color']);
         $path = match ($type) {
             'product' => $color?->image_path ?: $product->main_image_path,
             'color' => $color?->images->find($image)?->path,
+            'gallery' => DB::table('product_media')->where('product_id', $product->id)->where('id', $image)
+                ->where('mime_type', 'like', 'image/%')->value('path'),
             'option' => $product->optionValues()->whereKey($image)->value('image_path'),
             'question' => $product->detailedQuestions->find($image)?->illustration_path,
             default => null,
@@ -399,8 +500,13 @@ class WorkshopOrderController extends Controller
         return Storage::disk('local')->response($path, null, ['Cache-Control' => 'private, no-store']);
     }
 
-    public function locations()
+    public function locations(Request $request, WorkshopStock $inventory)
     {
+        $search = $request->query('search');
+        if (is_string($search) && trim($search) !== '') {
+            return $this->locateOrders($request, trim($search), $inventory);
+        }
+
         $places = DB::table('workshop_locations')->orderBy('stand')->orderBy('shelf')->get();
         $orders = DB::table('workshop_orders')->whereNull('dispatched_at')->orderBy('id')->pluck('id');
         $stock = DB::table('workshop_units as u')->join('workshop_batches as b', 'b.id', 'u.batch_id')
@@ -410,6 +516,36 @@ class WorkshopOrderController extends Controller
             ->selectRaw('u.location_id, b.label, l.order_id, s.name_ar, COUNT(*) as qty')->get()->groupBy('location_id');
 
         return view('inventory_sashes.workshop.locations', compact('places', 'orders', 'stock'));
+    }
+
+    private function locateOrders(Request $request, string $search, WorkshopStock $inventory)
+    {
+        $query = $this->visible($request);
+        $this->quickSearch($query, $search, $request);
+        $matches = $query->select('o.id', 'o.customer', 'o.phone', 'o.created_by', 'o.coupon', 'o.status', 'o.dispatched_at')
+            ->orderByRaw('CASE WHEN o.dispatched_at IS NULL THEN 0 ELSE 1 END')->orderByDesc('o.id')
+            ->paginate(10)->appends(['search' => $search]);
+
+        $lines = DB::table('workshop_lines')->whereIn('order_id', $matches->pluck('id'))->orderBy('id')
+            ->get(['id', 'order_id', 'label', 'quantity', 'variant']);
+        $open = $lines->whereIn('order_id', $matches->whereNull('dispatched_at')->pluck('id'));
+        // A picked unit retains its old location. Keep it separate even if only part of a shelf was picked.
+        $pieces = DB::table('workshop_units as u')
+            ->leftJoin('workshop_locations as p', 'p.id', 'u.location_id')
+            ->leftJoin('production_stages as s', 's.id', 'u.stage_id')
+            ->leftJoin('users as worker', 'worker.id', 'u.worker_id')
+            ->whereIn('u.line_id', $open->pluck('id'))->whereNull('u.withdrawal_id')
+            ->groupBy('u.line_id', 'p.stand', 'p.shelf', 's.name_ar', 'worker.name', 'u.help_id', 'u.report_id')
+            ->groupByRaw('u.picked_at IS NOT NULL')
+            ->select('u.line_id', 'p.stand', 'p.shelf', 's.name_ar as stage', 'worker.name as worker', 'u.help_id', 'u.report_id')
+            ->selectRaw('COUNT(*) AS quantity, COUNT(u.picked_at) AS picked, MIN(u.id) AS first_unit')
+            ->orderBy('first_unit')->get()->groupBy('line_id');
+
+        $waiting = $open->filter(fn ($line) => $line->quantity > $pieces->get($line->id, collect())->sum('quantity'));
+        $coverage = $inventory->lineCoverage($waiting->pluck('variant')->unique()->all());
+        $lines = $lines->groupBy('order_id');
+
+        return view('inventory_sashes.workshop.locations', compact('search', 'matches', 'lines', 'pieces', 'coverage'));
     }
 
     public function location(Request $request)

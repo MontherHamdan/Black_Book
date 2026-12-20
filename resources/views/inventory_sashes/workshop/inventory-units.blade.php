@@ -29,7 +29,8 @@
                     @else أمر إنتاج <bdi>#{{ $unit->batch_id }}</bdi>@endif
                 </li>
                 @foreach($steps[$unit->id] ?? [] as $step)
-                    <li><bdi>{{ $step->reviewed_at }}</bdi> · اعتماد {{ $step->name_ar }} ·
+                    <li><bdi>{{ $step->forwarded_at ?? $step->reviewed_at }}</bdi> ·
+                        {{ $step->forwarded_at ? 'انتقلت من التخطيط إلى التطريز' : 'اعتماد '.$step->name_ar }} ·
                         @include('inventory_sashes.workshop.inventory-place', ['place'=>$places->get($step->location_id)])
                     </li>
                 @endforeach

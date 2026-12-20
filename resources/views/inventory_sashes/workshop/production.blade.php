@@ -23,7 +23,31 @@
 <div class="tab-content">
     @include('inventory_sashes.workshop.production-needs')
     <section id="history-panel" class="tab-pane stack" role="tabpanel" aria-labelledby="history-tab" tabindex="0">
-        <h2>سجل أوامر الإنتاج</h2>
+        <div class="ws-row">
+            <h2>سجل أوامر الإنتاج</h2>
+            <span class="tag ghost">{{ $filters ? 'نتائج البحث' : 'عدد الأوامر' }} · {{ $batches->total() }}</span>
+        </div>
+        @if($errors->historyFilters->any())
+            <div class="notice warn" role="alert">{{ $errors->historyFilters->first() }}</div>
+        @endif
+        <form method="get" action="{{ route('workshop.production') }}#history" class="ws-history-filters" role="search" aria-label="تصفية سجل أوامر الإنتاج">
+            <label>من تاريخ
+                <input type="date" name="date_from" value="{{ $filters['date_from'] ?? '' }}">
+            </label>
+            <label>إلى تاريخ
+                <input type="date" name="date_to" value="{{ $filters['date_to'] ?? '' }}">
+            </label>
+            <label>المنتج
+                <select name="product_id">
+                    <option value="">كل المنتجات</option>
+                    @foreach($historyProducts as $id => $name)
+                        <option value="{{ $id }}" @selected(($filters['product_id'] ?? '') == $id)>{{ $name }}</option>
+                    @endforeach
+                </select>
+            </label>
+            <button type="submit"><i class="mdi mdi-magnify" aria-hidden="true"></i> بحث</button>
+            <a class="ws-button ghost" href="{{ route('workshop.production') }}#history"><i class="mdi mdi-filter-remove-outline" aria-hidden="true"></i> مسح الفلاتر</a>
+        </form>
         @forelse($batches as $batch)
             <div class="entry ws-row ws-batch-row">
                 <bdi class="tag ghost">#{{ $batch->id }}</bdi>
@@ -31,7 +55,9 @@
                 <strong>{{ $batch->quantity }} قطعة</strong>
                 <small dir="ltr">{{ $batch->created_at }}</small>
             </div>
-        @empty<p>لا توجد أوامر بعد.</p>@endforelse
+        @empty
+            <p>{{ $filters ? 'لا توجد أوامر إنتاج تطابق الفلاتر.' : 'لا توجد أوامر بعد.' }}</p>
+        @endforelse
         @include('inventory_sashes.workshop.pages',['pages'=>$batches])
     </section>
 </div>
@@ -75,12 +101,22 @@
 <script>
 (() => {
     const tabs = document.querySelector('.ws-production-tabs');
+    const {date_from: from, date_to: to} = document.querySelector('.ws-history-filters').elements;
+    function checkRange() {
+        to.setCustomValidity(from.value && to.value && to.value < from.value
+            ? 'تاريخ النهاية لازم يكون نفس تاريخ البداية أو بعده.' : '');
+    }
+    from.addEventListener('input', checkRange);
+    to.addEventListener('input', checkRange);
+    checkRange();
+
     function openTab() {
         if (location.hash === '#new') {
             location.replace(@js(route('workshop.production.new')));
             return;
         }
-        const id = location.hash === '#history' ? 'history-tab' : 'needs-tab';
+        const showHistory = location.hash === '#history' || (!location.hash && @js((bool) $filters || $batches->currentPage() > 1));
+        const id = showHistory ? 'history-tab' : 'needs-tab';
         bootstrap.Tab.getOrCreateInstance(document.getElementById(id)).show();
     }
     openTab();

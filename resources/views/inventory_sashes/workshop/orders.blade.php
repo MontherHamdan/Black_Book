@@ -28,8 +28,16 @@
                 </select>
             </label>
             <label>حالة الطلب
-                <select name="status">
+                <select name="order_status">
                     <option value="">كل الحالات</option>
+                    @foreach(\App\Services\InventorySashes\WorkshopOrderStatus::options() as $key => $config)
+                        <option value="{{ $key }}" @selected($filters['order_status'] === $key)>{{ $config['label'] }}</option>
+                    @endforeach
+                </select>
+            </label>
+            <label>تقدّم التجهيز
+                <select name="status">
+                    <option value="">كل المراحل</option>
                     @foreach(__('workshop.progress') as $key => $label)
                         <option value="{{ $key }}" @selected($filters['status'] === $key)>{{ $label }}</option>
                     @endforeach
@@ -119,8 +127,11 @@
             <div class="ws-order-progress">
                 <strong>{{ $orderProducts->get($order->id) }}</strong>
                 <div>{{ $order->quantity }} قطعة · مكتمل الإنتاج {{ $order->ready }} · تم جمع {{ $order->picked }}</div>
+                @if($order->status !== $order->progress)
+                    <small>{{ __('workshop.progress.'.$order->progress) }}</small>
+                @endif
             </div>
-            <span @class(['tag', 'warn'=>$order->progress === 'preparing'])>{{ __('workshop.progress.'.$order->progress) }}</span>
+            @include('inventory_sashes.workshop.order-state')
             <a class="ws-button ghost" href="{{ route('workshop.order',$order->id) }}">عرض الطلب</a>
         </div>
     @empty<p>لا توجد طلبات مطابقة.</p>@endforelse

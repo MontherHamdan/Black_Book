@@ -3,6 +3,7 @@
 namespace App\Services\InventorySashes;
 
 use App\Models\DiscountCode;
+use App\Models\Order;
 use App\Traits\LogesTechsIntegration;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
@@ -126,7 +127,7 @@ class WorkshopDelivery
         $ids = $members->pluck('id');
         $lines = DB::table('workshop_lines')->whereIn('order_id', $ids)->get();
         $picked = DB::table('workshop_units')->whereIn('line_id', $lines->pluck('id'))
-            ->whereNull('stage_id')->whereNotNull('picked_at')->selectRaw('line_id, count(*) as qty')
+            ->whereNull('stage_id')->whereNull('withdrawal_id')->whereNotNull('picked_at')->selectRaw('line_id, count(*) as qty')
             ->groupBy('line_id')->pluck('qty', 'line_id');
         WorkshopStock::check($lines->pluck('order_id')->unique()->count() === $members->count()
             && $lines->every(fn ($l) => (int) $picked->get($l->id) === $l->quantity), 'أكمل تجميع كل القطع قبل إرسال الشحنة.');
@@ -186,6 +187,7 @@ class WorkshopDelivery
                     'لم تؤكّد شركة التوصيل رقم البوليصة. بقيت الطلبات في المشغل. تحقق من الشحنة قبل إعادة المحاولة.');
             }
             DB::table('workshop_orders')->whereIn('id', $ids)->update([
+                'status' => Order::STATUS_OUT_FOR_DELIVERY,
                 'logestechs_order_id' => $waybill, 'dispatched_by' => $actor, 'dispatched_at' => now(),
             ]);
             DB::table('workshop_locations')->whereIn('order_id', $ids)->update(['order_id' => null]);
@@ -213,6 +215,7 @@ class WorkshopDelivery
                 'reference_order_id' => $members->first()->id, 'waybill' => $waybill, 'canceled_by' => $actor, 'canceled_at' => now(),
             ]);
             DB::table('workshop_orders')->whereIn('id', $members->pluck('id'))->update([
+                'status' => WorkshopOrderStatus::DISPATCH,
                 'dispatched_at' => null, 'dispatched_by' => null, 'logestechs_order_id' => null,
             ]);
         });

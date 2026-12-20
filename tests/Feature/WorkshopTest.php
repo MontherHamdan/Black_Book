@@ -1707,10 +1707,12 @@ class WorkshopTest extends TestCase
         $this->assertDatabaseHas('workshop_orders', ['id' => 9, 'status' => 'out_for_delivery']);
     }
 
-    public function test_order_status_uses_the_notebook_options_independently_of_fulfillment(): void
+    public function test_follow_up_uses_the_notebook_status_options_independently_of_fulfillment(): void
     {
         $this->actingAs($this->admin)->post(route('workshop.order.create'), $this->order(1))->assertSessionHasNoErrors();
         $this->post(route('workshop.order.create'), $this->order(1))->assertSessionHasNoErrors();
+        DB::table('workshop_staff')->where('user_id', $this->worker->id)->update(['follow' => true]);
+        $this->actingAs($this->worker);
         $details = route('workshop.order', 1);
         $save = route('workshop.order.status', 1);
         $page = $this->get($details)->assertOk()->assertSee('data-state="new_order"', false)
@@ -1733,7 +1735,7 @@ class WorkshopTest extends TestCase
         $this->assertSame('مؤجل', $sheet->getCell('R2')->getValue());
         $this->assertSame('قيد التجهيز', $sheet->getCell('J2')->getValue());
         $this->patch($save, ['status' => 'Printed', 'previous_status' => 'new_order'])->assertSessionHasErrors('workshop');
-        foreach (['out_for_delivery', 'dispatch', 'invalid', 'pending'] as $status) {
+        foreach (['out_for_delivery', 'dispatch', 'collect', 'invalid', 'pending'] as $status) {
             $this->patchJson($save, ['status' => $status, 'previous_status' => 'postponed'])
                 ->assertUnprocessable()->assertJsonValidationErrors('status');
         }
@@ -1743,7 +1745,43 @@ class WorkshopTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_status_changes_are_limited_to_follow_up_and_the_salespersons_own_orders(): void
+    public function test_collectors_can_change_all_order_statuses_without_picking_or_shipping(): void
+    {
+        $this->seed(WorkshopDemoSeeder::class);
+        $this->actingAs(User::firstWhere('email', 'collect1@workshop.test'));
+        $details = route('workshop.order', 4);
+        $save = route('workshop.order.status', 4);
+        $units = DB::table('workshop_units')->whereIn('line_id', DB::table('workshop_lines')->where('order_id', 4)->select('id'));
+        $before = $units->first();
+        $this->assertNotNull($before->stage_id);
+        Http::fake();
+        foreach ([$details, route('workshop.orders', ['number' => 4])] as $url) {
+            $page = $this->get($url)->assertOk()->assertSee('data-status-url="'.$save.'"', false)
+                ->assertSee('جاهز للتوصيل')->assertSee('خرج للتوصيل');
+            foreach (['dispatch', 'collect', ...array_keys(\App\Support\OrderStatuses::ALL)] as $status) {
+                $page->assertSee('name="status" value="'.$status.'"', false);
+            }
+        }
+
+        $previous = 'preparing';
+        foreach (['dispatch', 'out_for_delivery', 'Received', 'returned', 'collect'] as $status) {
+            $this->from($details)->patch($save, ['previous_status' => $previous, 'status' => $status])
+                ->assertRedirect($details)->assertSessionHasNoErrors();
+            $this->assertDatabaseHas('workshop_orders', ['id' => 4, 'status' => $status,
+                'dispatched_at' => null, 'dispatched_by' => null, 'logestechs_order_id' => null]);
+            $this->get($details)->assertOk()->assertSee('data-state="'.$status.'"', false);
+            $previous = $status;
+        }
+        $this->assertEquals($before, $units->first());
+        $this->patchJson($save, ['previous_status' => 'collect', 'status' => 'sent'])->assertJsonValidationErrors('status');
+        $this->patch($save, ['previous_status' => 'preparing', 'status' => 'dispatch'])->assertSessionHasErrors('workshop');
+        $this->assertDatabaseHas('workshop_orders', ['id' => 4, 'status' => 'collect']);
+        $this->post(route('workshop.dispatch', 7))->assertForbidden();
+        $this->post(route('workshop.waybill', 7))->assertForbidden();
+        Http::assertNothingSent();
+    }
+
+    public function test_sales_cannot_change_other_orders_or_set_delivery_status_without_collection_permission(): void
     {
         DB::table('workshop_staff')->where('user_id', $this->worker->id)->update(['sales' => true]);
         $this->actingAs($this->worker)->post(route('workshop.order.create'), $this->order(1))->assertSessionHasNoErrors();
@@ -1752,10 +1790,12 @@ class WorkshopTest extends TestCase
         $this->actingAs($this->other)->patch($save, $input)->assertForbidden();
         DB::table('workshop_staff')->where('user_id', $this->other->id)->update(['sales' => true]);
         $this->patch($save, $input)->assertNotFound();
-        DB::table('workshop_staff')->where('user_id', $this->other->id)->update(['collect' => true]);
+        DB::table('workshop_staff')->where('user_id', $this->other->id)->update(['supervise' => true]);
         $this->get(route('workshop.order', 1))->assertOk()->assertSee('حالة الطلب')->assertDontSee('data-status-url', false);
         $this->patch($save, $input)->assertNotFound();
-        $this->actingAs($this->worker)->patch($save, $input)->assertSessionHasNoErrors();
+        $this->actingAs($this->worker)->patchJson($save, ['status' => 'out_for_delivery'] + $input)
+            ->assertUnprocessable()->assertJsonValidationErrors('status');
+        $this->patch($save, $input)->assertSessionHasNoErrors();
         $this->assertDatabaseHas('workshop_orders', ['id' => 1, 'status' => 'needs_modification']);
         DB::table('workshop_staff')->where('user_id', $this->other->id)->update(['follow' => true, 'sales' => false]);
         $this->actingAs($this->other)->patch($save, ['previous_status' => 'needs_modification', 'status' => 'Completed'])

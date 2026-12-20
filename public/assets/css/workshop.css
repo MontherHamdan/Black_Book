@@ -238,11 +238,20 @@
     border-radius: 10px;
     cursor: pointer;
 }
+#ws-status-dialog label:last-child:nth-child(odd) { grid-column: 1 / -1; }
 #ws-status-dialog label:has(:checked) { background: var(--sash-soft); color: var(--sash-link); border-color: var(--sash-link); }
 #ws-status-dialog input[type=radio] { flex: 0 0 18px; width: 18px; min-height: 18px; height: 18px; margin: 0; accent-color: var(--sash-solid); }
-#ws-status-dialog .ws-row { margin-top: 18px; }
+#ws-status-dialog .ws-row { position: sticky; bottom: 0; padding-top: 12px; background: var(--sash-paper); }
 #ws-status-dialog button { flex: 1 1 auto; }
 #ws-status-dialog button:disabled { cursor: default; }
+@media (max-width: 359px) {
+    .workshop #ws-status-dialog { padding: 10px; }
+    #ws-status-dialog label { padding-inline: 5px; gap: 4px; }
+}
+@media (max-height: 700px) {
+    #ws-status-dialog .ws-state-options { gap: 6px; margin: 8px 0; }
+    #ws-status-dialog label { min-height: 46px; }
+}
 .workshop .ws-order-info { flex: 1 1 230px; }
 .workshop .ws-order-progress { flex: 0 1 218px; }
 .workshop .ws-order-filters > * + * { margin-top: 16px; }

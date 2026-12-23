@@ -7,7 +7,7 @@
 @endpush
 @section('actions')
     @if($manager)
-        <a class="ws-button ghost" href="{{ route('workshop.season') }}">أمر خياطة للمخزون</a>
+        <a class="ws-button ghost" href="{{ route('workshop.season') }}">أمر تجهيز للمخزون</a>
         <a href="{{ route('workshop.production') }}">الإنتاج والاحتياج</a>
     @endif
     @if(!$cutOnly || $history->total())<a href="#history">سجل الأكياس</a>@endif
@@ -32,7 +32,7 @@
         </div>
         @forelse($cuts as $cut)
             <form class="entry ws-row cut-row" method="post" action="{{ route('workshop.bags.finish') }}"
-                  data-confirm="تأكيد تسجيل الكمية المنجزة وإضافتها للمخزون؟">
+                  data-confirm="تأكيد تسجيل الكمية المنجزة؟">
                 @csrf
                 <input type="hidden" name="stage_id" value="{{ $cut->stage_id }}">
                 <input type="hidden" name="jobs[]" value="{{ $cut->id }}">
@@ -45,7 +45,7 @@
                     </small>
                 </div>
                 <div class="cut-required">المطلوب <strong>{{ $cut->quantity }} قطعة</strong></div>
-                @if($shelves->count() > 1)
+                @if($cut->to_shelf && $shelves->count() > 1)
                     <label class="cut-place">موقع تخزين المقصوص
                         <select name="shelf">
                             @foreach($shelves as $place)
@@ -91,6 +91,7 @@
             </div>
             @forelse($groups as $stage => $group)
                 @php($selectionId = ($mine ? 'finish-' : 'claim-').$stage)
+                @php($sewing = \App\Services\InventorySashes\WorkshopBlanks::sewing(request()->attributes->get('workshopStages')->firstWhere('id', $stage)))
                 <div class="entry stack bag-selection">
                     <div class="ws-row">
                         <h3>{{ $names[$stage] }}</h3>
@@ -110,7 +111,7 @@
                                     @if($unit->order_id)
                                         طلب #{{ $unit->order_id }} · {{ $unit->customer }}
                                     @else
-                                        خياطة للمخزون #{{ $unit->sewing_run_id }}
+                                        تجهيز للمخزون #{{ $unit->sewing_run_id }}
                                     @endif
                                     <small>{{ $job->pluck('label')->unique()->join(' / ') }}</small>
                                 </span>
@@ -122,11 +123,11 @@
                                     @if($picked === $job->count())
                                         <b>تجهيز كيس فقط</b>
                                     @else
-                                        <b>مطلوب خياطته {{ $job->count() - $picked }}</b>
+                                        <b>{{ $sewing ? 'مطلوب خياطته' : 'مطلوب تنفيذه' }} {{ $job->count() - $picked }}</b>
                                     @endif
                                 </div>
                                 @if($mine && $picked === $job->count())
-                                    <p>اجمع القطع من الرفوف الموضحة وضعها في الكيس. لن تُحسب عمولة خياطة إضافية.</p>
+                                    <p>اجمع القطع من الرفوف الموضحة وضعها في الكيس. لن تُحسب عمولة إضافية.</p>
                                 @elseif($mine)
                                     <p>ضع القطع الجاهزة مع القطع التي أنهيتها في نفس الكيس. تُحسب العمولة على الشغل الجديد فقط.</p>
                                 @endif
@@ -137,7 +138,7 @@
                                     <div class="ws-row">
                                         <span class="tag">{{ $items->count() }} × ستاند {{ $place->stand }} {{ $place->shelf }}</span>
                                         @if($picked)
-                                            <span>{{ $items->first()->stock_pick ? 'جاهز للكيس' : 'للخياطة' }} · {{ $items->first()->label }}</span>
+                                            <span>{{ $items->first()->stock_pick ? 'جاهز للكيس' : 'للتنفيذ' }} · {{ $items->first()->label }}</span>
                                         @endif
                                     </div>
                                 @endforeach
@@ -147,7 +148,7 @@
                                         <summary>تفاصيل التنفيذ</summary>
                                         @foreach($jobLines as $line => $items)
                                             <b>@if($jobLines->count() > 1)البند #{{ $line }} · @endif الكمية {{ $items->count() }}
-                                                @if($picked) · جاهز {{ $items->where('stock_pick', true)->count() }} · للخياطة {{ $items->where('stock_pick', false)->count() }} @endif
+                                                @if($picked) · جاهز {{ $items->where('stock_pick', true)->count() }} · للتنفيذ {{ $items->where('stock_pick', false)->count() }} @endif
                                             </b>
                                             @include('inventory_sashes.workshop.employee-product', ['card' => $cards[$line]])
                                         @endforeach
@@ -192,7 +193,7 @@
                 @if($item->order_id)
                     <a href="{{ route('workshop.order', $item->order_id) }}">طلب #{{ $item->order_id }}</a>
                 @else
-                    <b>{{ $item->sewing_run_id ? 'خياطة للمخزون #'.$item->sewing_run_id : 'أمر قص #'.$item->batch_id }}</b>
+                    <b>{{ $item->sewing_run_id ? 'تجهيز للمخزون #'.$item->sewing_run_id : 'أمر قص #'.$item->batch_id }}</b>
                 @endif
                 <span>{{ $item->label }} × {{ $item->qty }}</span>
                 @if(!$item->order_id && !$item->sewing_run_id && !$item->name)

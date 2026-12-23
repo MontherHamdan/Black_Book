@@ -80,7 +80,8 @@ class WorkshopStock
         }
         self::check(count($recipe) > 0 || ($allowUnconfigured && ! $steps), 'حدّد مراحل الإنتاج للمنتج أولاً.');
 
-        // Cutting produces shared base stock. Prepared blanks can also cover a prefix of the remaining route.
+        // Keep the leading cut separate for the cutter's quantity queue, even when
+        // it feeds the next worker directly. Only enabled steps can replenish shelves.
         if ($selfService && $recipe) {
             $cut = self::isCut($stages[$recipe[0]['stage_id']]);
             $last = count($recipe) - 1;
@@ -112,6 +113,12 @@ class WorkshopStock
             }
             $route = $this->recipe($product, $spec);
             self::check($route['stock_steps'] > 0, 'هذا المنتج ينفّذ مباشرة عند إدخال طلب الزبون.');
+            if (isset($route['origin'])) {
+                $recipe = json_decode($route['recipe'], true, flags: JSON_THROW_ON_ERROR);
+                self::check(($recipe[0]['stock_after'] ?? true)
+                    && (int) ($request['completed_stage'] ?? $recipe[0]['stage_id']) === $recipe[0]['stage_id'],
+                    'القص غير محدّد للتخزين. اختر مرحلة مفعّلة من أمر تجهيز المخزون.');
+            }
 
             return $this->batch($spec, $route, $request['quantity'], $creator, $request['submission']);
         }, 3);
@@ -128,7 +135,7 @@ class WorkshopStock
         // A counted blank has already completed every stock step. Only personalization remains.
         $stage = $readyLocation ? null : json_decode($route['recipe'], true, flags: JSON_THROW_ON_ERROR)[0]['stage_id'];
         $worker = match ($route['origin'] ?? null) {
-            'cut', 'auto_cut' => WorkshopCutting::worker($stage),
+            'cut', 'auto_cut', 'run_cut', 'order_cut' => WorkshopCutting::worker($stage),
             null => WorkshopOrderAssignments::workerForStage($line, $stage),
             default => null,
         };
@@ -142,10 +149,11 @@ class WorkshopStock
         return $batch;
     }
 
-    public function available(string $variant): Builder
+    public function available(string $variant, bool $includeTransfers = false): Builder
     {
         return DB::table('workshop_units as u')->join('workshop_batches as b', 'b.id', 'u.batch_id')
             ->where('b.variant', $variant)->whereNull('u.line_id')->whereNull('u.stage_id')
+            ->unless($includeTransfers, fn ($q) => $q->whereNotNull('u.location_id'))
             ->whereNull('u.blank_id')->whereNull('u.sewing_run_id')->whereNull('u.withdrawal_id')->whereNull('u.picked_at');
     }
 
@@ -233,7 +241,8 @@ class WorkshopStock
         }
         $route = $this->recipe(Product::findOrFail($sample->product_id), (array) $sample);
         if ($route['stock_steps'] && isset($route['origin'])) {
-            $route['origin'] = 'auto_cut';
+            $recipe = json_decode($route['recipe'], true, flags: JSON_THROW_ON_ERROR);
+            $route['origin'] = ($recipe[0]['stock_after'] ?? true) ? 'auto_cut' : 'order_cut';
             for (; $missing > 0; $missing -= 10000) {
                 $this->batch((array) $sample, $route, min(10000, $missing), $actor, (string) Str::uuid());
             }
@@ -251,7 +260,7 @@ class WorkshopStock
         WorkshopBlanks::reserve($waiting);
         $orders = $waiting->filter(fn ($line) => $before[$line->id] > $line->needed)->pluck('order_id');
         $waiting = $waiting->where('needed', '>', 0);
-        $units = $this->available($variant)
+        $units = $this->available($variant, includeTransfers: true)
             ->orderBy('u.id')->limit((int) $waiting->sum('needed'))->lockForUpdate()
             ->get(['u.id', 'u.step', 'b.recipe', 'b.id as batch_id', 'b.product_id', 'b.options']);
 
@@ -345,9 +354,12 @@ class WorkshopStock
 
         // Prepared blanks cover demand only when matched to a line. In the stock table
         // those units have their own row, so remove them from the base demand as well.
-        $prepared = $splitStock ? "WHEN u.blank_id IS NOT NULL THEN 'started'" : '';
+        // A direct job may be ready for the worker without occupying a shelf.
+        $prepared = $splitStock ? "WHEN u.blank_id IS NOT NULL
+            OR (u.line_id IS NOT NULL AND u.self_service = 1 AND u.location_id IS NULL) THEN 'started'" : '';
         $state = "CASE
             $prepared
+            WHEN b.origin = 'order_cut' AND u.stage_id IS NULL AND u.line_id IS NULL THEN 'transfer'
             WHEN u.line_id IS NULL THEN CASE WHEN u.stage_id IS NULL THEN 'free' ELSE 'pending' END
             WHEN u.stage_id IS NOT NULL AND u.worker_id IS NULL AND u.bag_id IS NULL
                 AND u.report_id IS NULL AND u.help_id IS NULL AND u.picked_at IS NULL

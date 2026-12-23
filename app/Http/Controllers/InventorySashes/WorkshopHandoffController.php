@@ -113,7 +113,7 @@ class WorkshopHandoffController extends Controller
             ? redirect()->route('workshop.bags.label', $result['bags'][0]) : redirect()->route('workshop.bags');
 
         return $redirect->with($result)->with('success', $quantity
-            ? 'تم تسجيل قص '.$quantity.' قطعة وإضافتها للمخزون.'
+            ? 'تم تسجيل قص '.$quantity.' قطعة.'
             : ($result['picked'] ? 'تم تجهيز الكيس. من المخزون '.$result['picked'].' · إنجاز جديد '.$result['worked'] : 'تم إنهاء الشغل وتسجيل الإنجاز.'));
     }
 

@@ -6,10 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Models\InventorySashes\Product;
 use App\Services\InventorySashes\WorkshopBlanks;
 use App\Services\InventorySashes\WorkshopInventory;
-use App\Services\InventorySashes\WorkshopOrderStages;
 use App\Services\InventorySashes\WorkshopStock;
 use Illuminate\Http\Request;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 class WorkshopInventoryController extends Controller
@@ -29,28 +27,23 @@ class WorkshopInventoryController extends Controller
 
     public function season()
     {
-        $eligible = $this->stockStages()->filter(function ($steps) {
-            $step = $steps->first();
-            if ($step && WorkshopStock::isCut($step)) {
-                $step = $steps->get(1);
-            }
-
-            return $step && WorkshopBlanks::sewing($step);
-        });
+        $stockStages = WorkshopBlanks::checkpoints()->map(fn ($steps) =>
+            $steps->reject(fn ($stage) => WorkshopStock::isCut($stage))->values()
+        )->filter->isNotEmpty();
         $products = Product::with(['colors', 'optionGroups.values', 'detailedQuestions'])->where('is_active', true)
-            ->whereIn('id', $eligible->keys())->inDisplayOrder()->get();
+            ->whereIn('id', $stockStages->keys())->inDisplayOrder()->get();
 
-        return view('inventory_sashes.workshop.season', compact('products'));
+        return view('inventory_sashes.workshop.season', compact('products', 'stockStages'));
     }
 
     public function sew(Request $request)
     {
         $data = $request->validate(WorkshopController::SPEC + [
-            'submission' => 'required|uuid', 'answers' => 'sometimes|array', 'answers.*' => 'nullable|string|max:50',
+            'submission' => 'required|uuid', 'completed_stage' => 'nullable|integer|min:1', 'answers' => 'sometimes|array', 'answers.*' => 'nullable|string|max:50',
         ]);
-        $id = $this->inventory->sew($data, $request->user()->id);
+        $id = $this->inventory->prepare($data, $request->user()->id);
 
-        return redirect()->route('workshop.inventory')->with('success', 'أمر خياطة المخزون رقم '.$id.' متاح للحجز.');
+        return redirect()->route('workshop.inventory')->with('success', 'تم إنشاء أمر تجهيز المخزون رقم '.$id.'.');
     }
 
     public function create(Request $request)
@@ -87,35 +80,13 @@ class WorkshopInventoryController extends Controller
                 ->where('is_active', true)->inDisplayOrder()->get()
             : collect();
 
-        $stockStages = $count === null && config('workshop.self_service', true) ? $this->stockStages() : collect();
+        $stockStages = collect();
+        if ($count === null && config('workshop.self_service', true)) {
+            $stockStages = WorkshopBlanks::checkpoints();
+            $products = $products->filter(fn ($product) => ! $product->has_route || $stockStages->get($product->id)?->isNotEmpty());
+        }
 
         return view('inventory_sashes.workshop.inventory-form', compact('shelves', 'location', 'count', 'prefill', 'products', 'stockStages'));
-    }
-
-    private function stockStages(): Collection
-    {
-        // A conditional personalisation stage only blocks later stock stages when its option is selected.
-        return DB::table('product_stages as ps')->join('production_stages as s', 's.id', 'ps.stage_id')
-            ->leftJoin('workshop_conditions as c', fn ($join) => $join->on('ps.product_id', 'c.product_id')->on('ps.stage_id', 'c.stage_id'))
-            ->orderBy('ps.position')->get(['ps.product_id', 's.id', 's.name_ar', 's.code', 's.is_active', 'c.option_id'])
-            ->groupBy('product_id')->map(function ($steps) {
-                $allowed = collect();
-                $exclude = [];
-                foreach ($steps as $stage) {
-                    if (! $stage->is_active || WorkshopOrderStages::role($stage)) {
-                        if (! $stage->option_id) {
-                            break;
-                        }
-                        $exclude[] = $stage->option_id;
-
-                        continue;
-                    }
-                    $stage->exclude = array_unique($exclude);
-                    $allowed->push($stage);
-                }
-
-                return $allowed;
-            });
     }
 
     public function store(Request $request)

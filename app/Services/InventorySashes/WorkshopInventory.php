@@ -58,8 +58,8 @@ class WorkshopInventory
             ->selectRaw('r.id, r.label, u.stage_id, p.stand, p.shelf, COUNT(*) AS quantity')->orderByDesc('r.id')->get();
     }
 
-    /** Reserve only surplus blanks for sewing before the season. */
-    public function sew(array $input, int $actor): int
+    /** A stock run stops at the selected checkpoint, using surplus cut pieces when applicable. */
+    public function prepare(array $input, int $actor): int
     {
         return DB::transaction(function () use ($input, $actor) {
             $product = Product::lockForUpdate()->findOrFail($input['product_id']);
@@ -71,28 +71,34 @@ class WorkshopInventory
             }
             $spec = $this->stock->specification($product, $input);
             $route = $this->stock->recipe($product, $spec);
-            $step = json_decode($route['recipe'], true)[$route['stock_steps']] ?? null;
-            $stage = $step ? DB::table('production_stages')->find($step['stage_id']) : null;
-            WorkshopStock::check(isset($route['origin']) && $stage && WorkshopBlanks::sewing($stage),
-                'يجب أن يبدأ المسار بالخياطة أو بالقص ثم الخياطة.');
-            $profile = WorkshopBlanks::opening($product, $spec, $route, ['completed_stage' => $stage->id] + $input);
-            if ($route['stock_steps']) {
+            $recipe = json_decode($route['recipe'], true, flags: JSON_THROW_ON_ERROR);
+            $base = $route['stock_steps'];
+            $target = (int) ($input['completed_stage'] ?? $recipe[$base]['stage_id'] ?? 0);
+            $profile = WorkshopBlanks::opening($product, $spec, $route, ['completed_stage' => $target] + $input);
+            WorkshopStock::check((bool) $profile, 'لإنتاج المقصوص وحده استخدم أمر القص.');
+            $useCutStock = $base && ($recipe[0]['stock_after'] ?? true);
+            $start = $useCutStock ? $base : 0;
+            $steps = array_slice($recipe, $start, $base + $profile->depth - $start);
+            if ($useCutStock) {
                 $this->stock->allocate($spec['variant']);
                 $ids = $this->stock->available($spec['variant'])->orderBy('u.id')->limit($input['quantity'])->lockForUpdate()->pluck('u.id');
                 WorkshopStock::check($ids->count() === (int) $input['quantity'],
                     'المتاح بعد حجز طلبات الزبائن '.$ids->count().' قطعة. أكمل القص أولاً أو خفّض الكمية.');
             } else {
+                if ($base) {
+                    $route['origin'] = 'run_cut';
+                }
                 $batch = $this->stock->batch($spec, $route, $input['quantity'], $actor, (string) Str::uuid());
                 $ids = DB::table('workshop_units')->where('batch_id', $batch)->pluck('id');
             }
             $spec['options'] = $profile->options;
             $spec['label'] = $profile->label;
             $run = DB::table('workshop_sewing_runs')->insertGetId($spec + [
-                'submission' => $input['submission'], 'quantity' => $ids->count(), 'sewing_step' => json_encode($step, JSON_THROW_ON_ERROR),
+                'submission' => $input['submission'], 'quantity' => $ids->count(), 'sewing_step' => json_encode($steps, JSON_THROW_ON_ERROR),
                 'created_by' => $actor, 'created_at' => now(),
             ]);
             DB::table('workshop_units')->whereIntegerInRaw('id', $ids)->update([
-                'self_service' => true, 'stage_id' => $stage->id, 'sewing_run_id' => $run, 'step' => 0, 'blank_id' => $profile->id,
+                'self_service' => true, 'stage_id' => $steps[0]['stage_id'], 'sewing_run_id' => $run, 'step' => 0, 'blank_id' => $profile->id,
             ]);
 
             return $run;

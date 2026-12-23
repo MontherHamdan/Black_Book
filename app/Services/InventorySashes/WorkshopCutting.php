@@ -32,7 +32,7 @@ final class WorkshopCutting
             }
 
             DB::table('workshop_units')->where('self_service', true)->where('stage_id', $stage->id)
-                ->whereNull('worker_id')->whereNull('line_id')->whereNull('sewing_run_id')
+                ->whereNull('worker_id')->whereNull('line_id')->where('step', 0)
                 ->whereNull('bag_id')->whereNull('picked_at')->whereNull('withdrawal_id')
                 ->whereNull('report_id')->whereNull('help_id')
                 ->update(['worker_id' => $worker]);

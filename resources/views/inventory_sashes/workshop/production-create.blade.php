@@ -10,7 +10,15 @@
 @endsection
 @section('workshop_content')
 <section class="stack ws-production-form">
-    <h2>المنتج والكمية</h2>
+    @if(config('workshop.self_service', true))
+        <div class="ws-row">
+            <h2>قص للمخزون</h2>
+            <a class="ws-button ghost push" href="{{ route('workshop.season') }}">تجهيز للمخزون بعد الخياطة أو مرحلة أخرى</a>
+        </div>
+        @if($products->isEmpty())<p>لم يُحدَّد التخزين بعد القص لأي منتج. اختر مرحلة التخزين من تبويب المراحل في المنتج.</p>@endif
+    @else
+        <h2>المنتج والكمية</h2>
+    @endif
     @if($prefill)
         <div class="ws-row nest">
             @if($orderLine)<a href="{{ route('workshop.order', $prefill['line']->order_id) }}">طلب #{{ $prefill['line']->order_id }}</a>@endif
@@ -28,7 +36,7 @@
     @elseif(request()->filled('line'))
         <div class="notice warn">لم يعد هناك نقص مسجّل لهذا الصنف. <a href="{{ route('workshop.production') }}">راجع الاحتياج الحالي</a></div>
     @endif
-    @if(!$orderLine || $prefill)
+    @if((!$orderLine || $prefill) && $products->isNotEmpty())
         <form method="post" action="{{ route('workshop.batch') }}" class="stack">
             @csrf
             @if($orderLine)<input type="hidden" name="order_line" value="{{ $orderLine }}">@endif

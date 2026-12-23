@@ -178,7 +178,7 @@ class WorkshopOrderEditor
             $same = $physical($before->configuration) === $physical($after['configuration']);
         }
         $units = DB::table('workshop_units as u')->join('workshop_batches as b', 'b.id', 'u.batch_id')
-            ->where('u.line_id', $before->id)->orderByDesc('u.id')->lockForUpdate()->get(['u.*', 'b.stock_steps']);
+            ->where('u.line_id', $before->id)->orderByDesc('u.id')->lockForUpdate()->get(['u.*', 'b.stock_steps', 'b.origin']);
         $undisturbed = $units->filter(fn ($u) => ! $u->worker_id && ! $u->report_id && ! $u->help_id
             && ! $u->picked_at && ! $u->bag_id && $u->step === ($u->self_service ? 0 : $u->stock_steps));
         $changed = ! $same || $this->instructionsChanged($before, $after, $product) || $before->attachment !== $after['attachment']
@@ -191,12 +191,13 @@ class WorkshopOrderEditor
         }
         $excess = $units->count() - ($same ? $after['quantity'] : 0);
         if ($excess > 0) {
-            $direct = $undisturbed->where('self_service', true)->whereNull('location_id')->take($excess);
+            $direct = $undisturbed->where('self_service', true)->whereNull('location_id')->where('origin', '!=', 'order_cut')->take($excess);
             if ($direct->isNotEmpty()) {
                 DB::table('workshop_units')->whereIn('id', $direct->pluck('id'))->delete();
                 $excess -= $direct->count();
             }
-            $release = $undisturbed->whereNotNull('location_id')->sortBy(fn ($unit) => (int) (bool) $unit->blank_id)->take($excess);
+            $release = $undisturbed->filter(fn ($unit) => $unit->location_id || $unit->origin === 'order_cut')
+                ->sortBy(fn ($unit) => (int) (bool) $unit->blank_id)->take($excess);
             WorkshopStock::check($release->count() === $excess, 'تعذّر إرجاع قطع قيد التنفيذ للمخزون. راجع الكمية أو أضف بندًا آخر.');
             foreach ($release->groupBy('stock_steps') as $step => $units) {
                 DB::table('workshop_units')->whereIn('id', $units->pluck('id'))

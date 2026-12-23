@@ -5,7 +5,7 @@
     <link rel="stylesheet" href="{{ asset('assets/css/workshop-inventory.css') }}?v={{ filemtime(public_path('assets/css/workshop-inventory.css')) }}">
 @endpush
 @section('actions')
-    <a class="ws-button ghost" href="{{ route('workshop.season') }}">أمر خياطة للمخزون</a>
+    <a class="ws-button ghost" href="{{ route('workshop.season') }}">أمر تجهيز للمخزون</a>
     @if($p['admin'])
         <a class="ws-button" href="{{ route('workshop.inventory.new') }}"><i class="mdi mdi-plus" aria-hidden="true"></i> تسجيل رصيد افتتاحي</a>
     @endif
@@ -16,16 +16,16 @@
 @section('workshop_content')
 @if($sewn->isNotEmpty())
 <section class="stack">
-    <h2>خياطة الموسم</h2>
-    <p>القطع المخيطة المتاحة محسوبة ضمن أرصدة المشغل أدناه.</p>
+    <h2>تجهيز مخزون الموسم</h2>
+    <p>القطع الجاهزة المتاحة محسوبة ضمن أرصدة المشغل أدناه.</p>
     <div class="ws-row">
-        <b class="tag">مخيط بالمخزون {{ $sewn->whereNull('stage_id')->sum('quantity') }}</b>
-        <b class="tag ghost">قيد الخياطة {{ $sewn->whereNotNull('stage_id')->sum('quantity') }}</b>
+        <b class="tag">جاهز بالمخزون {{ $sewn->whereNull('stage_id')->sum('quantity') }}</b>
+        <b class="tag ghost">قيد التجهيز {{ $sewn->whereNotNull('stage_id')->sum('quantity') }}</b>
     </div>
     @foreach($sewn as $row)
         <div class="ws-row nest">
             <b>أمر #{{ $row->id }}</b> {{ $row->label }} <b>× {{ $row->quantity }}</b>
-            <span class="push">{{ $row->stage_id ? 'قيد التجهيز' : 'مخيط بالمخزون' }} · {{ $row->stand }} {{ $row->shelf }}</span>
+            <span class="push">{{ $row->stage_id ? 'قيد التجهيز' : 'جاهز بالمخزون' }} · {{ $row->stand }} {{ $row->shelf }}</span>
         </div>
     @endforeach
 </section>

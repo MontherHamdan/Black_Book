@@ -388,7 +388,8 @@ class WorkshopController extends Controller
         [$stages, $steps, $conditions] = $this->productionSetup();
         $products = Product::with(['colors', 'optionGroups.values'])->where('is_active', true)->inDisplayOrder()->get();
         if (config('workshop.self_service', true)) {
-            $steps = $steps->map(fn ($route) => $route->take(1)->filter(fn ($step) => WorkshopStock::isCut($stages[$step->stage_id])));
+            $steps = $steps->map(fn ($route) => $route->take(1)->filter(fn ($step) =>
+                ($step->stock_after ?? true) && WorkshopStock::isCut($stages[$step->stage_id])));
             $products = $products->filter(fn ($product) => $steps->get($product->id)?->isNotEmpty());
         }
         $line = $request->integer('line');

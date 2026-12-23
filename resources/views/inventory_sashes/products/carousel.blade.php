@@ -30,7 +30,7 @@
 </div>
 @once
 @push('styles')
-<link rel="stylesheet" href="{{ asset('css/sash-product.css') }}">
+<link rel="stylesheet" href="{{ asset('css/sash-product.css') }}?v={{ filemtime(public_path('css/sash-product.css')) }}">
 @endpush
 @push('scripts')
 <script src="{{ asset('assets/js/sash-gallery.js') }}"></script>

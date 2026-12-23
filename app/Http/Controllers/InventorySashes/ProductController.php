@@ -60,7 +60,9 @@ class ProductController extends Controller
         $reviews = DB::table('product_reviews')->join('customers', 'customers.id', '=', 'product_reviews.customer_id')
             ->where('product_id', $product->id)->latest('product_reviews.id')->get(['product_reviews.id', 'customers.name', 'rating', 'comment']);
 
-        return compact('product', 'recipe', 'stages', 'items', 'media', 'reviews');
+        $conditionalStages = ProductRecipe::conditionalStages($product);
+
+        return compact('product', 'recipe', 'stages', 'items', 'media', 'reviews', 'conditionalStages');
     }
 
     public function destroy(Product $product)

@@ -7,6 +7,7 @@ use App\Models\InventorySashes\Product;
 use App\Models\Plan;
 use App\Models\User;
 use App\Services\GroupPricing;
+use App\Services\InventorySashes\ProductRecipe;
 use App\Services\InventorySashes\WorkshopPay;
 use App\Services\InventorySashes\WorkshopPayment;
 use App\Services\InventorySashes\WorkshopProduction;
@@ -70,7 +71,7 @@ class WorkshopTest extends TestCase
             $t->string('password');
             $t->timestamps();
         });
-        foreach (['2026_12_07_*', '2026_12_08_*', '2026_12_14_*', '2026_12_16_010000*', '2026_12_16_020000*', '2026_12_17_010000*', '2026_12_17_020000*', '2026_12_18_010000*', '2026_12_18_020000*', '2026_12_19_010000*', '2026_12_19_040000*', '2026_12_19_050000*', '2026_12_20_010000*', '2026_12_22_010000*', '2026_12_22_020000*', '2026_12_23_010000*', '2026_12_23_020000*'] as $pattern) {
+        foreach (['2026_12_07_*', '2026_12_08_*', '2026_12_14_*', '2026_12_16_010000*', '2026_12_16_020000*', '2026_12_17_010000*', '2026_12_17_020000*', '2026_12_18_010000*', '2026_12_18_020000*', '2026_12_19_010000*', '2026_12_19_040000*', '2026_12_19_050000*', '2026_12_20_010000*', '2026_12_22_010000*', '2026_12_22_020000*', '2026_12_23_010000*', '2026_12_23_020000*', '2026_12_23_030000*'] as $pattern) {
             foreach (glob(database_path("migrations/$pattern")) as $file) {
                 (require $file)->up();
             }
@@ -2865,6 +2866,137 @@ class WorkshopTest extends TestCase
         return ['stage_id' => $this->stages['DEMO-'.$stage], 'jobs' => $jobs];
     }
 
+    private function stockAfter(Product $product, array $stages): \Illuminate\Testing\TestResponse
+    {
+        $steps = ProductRecipe::read($product);
+        $ids = $this->stages->only($stages);
+        foreach ($steps as &$step) {
+            $step['stock_after'] = $ids->containsStrict($step['stage_id']);
+        }
+
+        return $this->actingAs($this->admin)->put(route('inventory-sashes.products.updateStages', $product), [
+            'recipe' => json_encode($steps, JSON_THROW_ON_ERROR),
+        ]);
+    }
+
+    public function test_stock_checkpoints_belong_to_the_product_and_cannot_include_personalization(): void
+    {
+        $this->bags();
+        $other = Product::firstWhere('demo_key', 'american_sash');
+        $cut = $this->stages['DEMO-CUT'];
+        $sew = $this->stages['DEMO-SEW'];
+        $this->stockAfter($this->sash, ['DEMO-SEW'])->assertSessionHasNoErrors();
+        $this->stockAfter($other, ['DEMO-CUT', 'DEMO-SEW'])->assertSessionHasNoErrors();
+        $this->get(route('inventory-sashes.products.show', $this->sash))->assertOk()->assertSee('إدخال للمخزون بعد المرحلة');
+        foreach (['DEMO-PLAN', 'DEMO-EMBROIDERY', 'DEMO-PACK'] as $stage) {
+            $this->stockAfter($this->sash, [$stage])->assertSessionHasErrors('recipe');
+        }
+        $this->assertSame([false, true, false, false, false], array_column(ProductRecipe::read($this->sash), 'stock_after'));
+        $choices = $this->get(route('workshop.inventory.new'))->assertOk()->viewData('stockStages');
+        $this->assertSame([$sew], $choices[$this->sash->id]->pluck('id')->all());
+        $this->assertSame([$cut, $sew], $choices[$other->id]->pluck('id')->all());
+        $this->post(route('workshop.inventory.store'), $this->opening(2) + ['completed_stage' => $cut])->assertSessionHasErrors('workshop');
+        $this->post(route('workshop.batch'), $this->spec + ['quantity' => 2, 'submission' => (string) Str::uuid()])->assertSessionHasErrors('workshop');
+        $this->post(route('workshop.inventory.store'), $this->opening(2) + ['completed_stage' => $sew])->assertSessionHasNoErrors();
+        $this->stockAfter($this->sash, [])->assertSessionHasNoErrors();
+        $this->post(route('workshop.inventory.store'), $this->opening(3))->assertSessionHasErrors('workshop');
+        $this->post(route('workshop.season.store'), $this->spec + ['quantity' => 1, 'submission' => (string) Str::uuid()])->assertSessionHasErrors('workshop');
+        $this->assertDatabaseCount('workshop_units', 2);
+        $this->assertDatabaseCount('workshop_stock_entries', 1);
+    }
+
+    public function test_stock_run_bypasses_unselected_cut_and_keeps_its_original_destination_after_an_edit(): void
+    {
+        $this->bags();
+        $this->stockAfter($this->sash, ['DEMO-SEW'])->assertSessionHasNoErrors();
+        $run = $this->spec + ['quantity' => 2, 'submission' => (string) Str::uuid(), 'completed_stage' => $this->stages['DEMO-SEW']];
+        $this->post(route('workshop.season.store'), $run)->assertSessionHasNoErrors();
+        $this->stockAfter($this->sash, ['DEMO-CUT'])->assertSessionHasNoErrors();
+        $this->assertSame(0, $this->get(route('workshop.inventory'))->viewData('rows')->sum('available'));
+        $this->actingAs($this->worker)->get(route('workshop.bags'))->assertOk()
+            ->assertViewHas('cuts', fn ($cuts) => $cuts->sole()->quantity === 2)->assertViewHas('jobs', fn ($jobs) => $jobs->isEmpty());
+        $this->post(route('workshop.bags.finish'), $this->job('CUT', [1]) + ['quantity' => 2])->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('workshop_units', ['id' => 1, 'stage_id' => $this->stages['DEMO-SEW'], 'location_id' => null, 'worker_id' => null]);
+        $this->assertSame(0, $this->actingAs($this->admin)->get(route('workshop.inventory'))->viewData('rows')->sum('available'));
+        $job = $this->job('SEW', [1]);
+        $this->actingAs($this->other)->post(route('workshop.bags.claim'), $job)->assertSessionHasNoErrors();
+        $this->post(route('workshop.bags.finish'), $job + ['shelf' => $this->shelf])->assertSessionHasNoErrors();
+        $this->post(route('workshop.bags.finish'), $job)->assertSessionHasErrors('workshop');
+        $this->assertDatabaseCount('workshop_bags', 0);
+        $this->assertDatabaseCount('workshop_reports', 2);
+        $this->assertSame(2, $this->actingAs($this->admin)->get(route('workshop.inventory'))->viewData('rows')->sum('available'));
+        $this->post(route('workshop.order.create'), $this->order(2))->assertSessionHasNoErrors();
+        $this->actingAs($this->other)->post(route('workshop.bags.claim'), $job)->assertSessionHasNoErrors();
+        $this->post(route('workshop.bags.finish'), $job)->assertSessionHasNoErrors()->assertSessionHas('worked', 0)->assertSessionHas('picked', 2);
+        $this->assertDatabaseCount('workshop_reports', 2);
+        $this->assertDatabaseHas('workshop_bags', ['to_stage' => $this->stages['DEMO-PLAN']]);
+    }
+
+    public function test_customer_cut_with_storage_disabled_stays_out_of_inventory_and_continues_to_sewing(): void
+    {
+        $this->bags();
+        $this->stockAfter($this->sash, ['DEMO-SEW'])->assertSessionHasNoErrors();
+        $this->post(route('workshop.order.create'), $this->order(2))->assertSessionHasNoErrors();
+        $this->actingAs($this->worker)->post(route('workshop.bags.finish'), $this->job('CUT', [1]) + ['quantity' => 2])
+            ->assertSessionHasNoErrors()->assertSessionHas('locations', []);
+        $this->assertDatabaseHas('workshop_units', ['id' => 1, 'line_id' => 1, 'location_id' => null, 'stage_id' => $this->stages['DEMO-SEW']]);
+        $this->assertSame(0, $this->actingAs($this->admin)->get(route('workshop.inventory'))->viewData('rows')->sum('available'));
+        $this->actingAs($this->worker)->post(route('workshop.bags.claim'), $this->job('SEW', [1]))->assertSessionHasNoErrors();
+        $this->post(route('workshop.bags.finish'), $this->job('SEW', [1]))->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('workshop_bag_lines', ['line_id' => 1, 'quantity' => 2]);
+        $this->assertSame(0, $this->actingAs($this->admin)->get(route('workshop.inventory'))->viewData('rows')->sum('available'));
+    }
+
+    public function test_stock_after_packing_for_a_plain_cap_respects_conditional_customization_and_charges_each_step_once(): void
+    {
+        $this->bags();
+        $cap = Product::firstWhere('demo_key', 'cap');
+        [$shape, $embroidery] = $cap->optionGroups;
+        $this->stockAfter($cap, ['DEMO-PACK'])->assertSessionHasNoErrors();
+        $spec = ['product_id' => $cap->id, 'quantity' => 3, 'completed_stage' => $this->stages['DEMO-PACK'],
+            'submission' => (string) Str::uuid(), 'options' => [$shape->id => $shape->values[0]->id, $embroidery->id => $embroidery->values[1]->id]];
+        $this->post(route('workshop.season.store'), $spec)->assertSessionHasErrors('workshop');
+        $spec['options'][$embroidery->id] = $embroidery->values[0]->id;
+        $this->post(route('workshop.season.store'), $spec)->assertSessionHasNoErrors();
+        foreach (['SEW', 'PACK'] as $code) {
+            $this->assertSame(0, $this->actingAs($this->admin)->get(route('workshop.inventory'))->viewData('rows')->sum('available'));
+            $job = $this->job($code, [1]);
+            $this->actingAs($this->worker)->post(route('workshop.bags.claim'), $job)->assertSessionHasNoErrors();
+            $this->post(route('workshop.bags.finish'), $job)->assertSessionHasNoErrors();
+        }
+        $this->assertDatabaseCount('workshop_reports', 2);
+        $this->assertDatabaseCount('workshop_bags', 0);
+        $this->assertSame(3, $this->actingAs($this->admin)->get(route('workshop.inventory'))->viewData('rows')->sum('available'));
+        $this->post(route('workshop.order.create'), ['lines' => [$spec]] + $this->order(1))->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('workshop_orders', ['id' => 1, 'status' => 'collect']);
+        $this->assertDatabaseCount('workshop_units', 3);
+    }
+
+    public function test_piece_stored_after_a_custom_stage_joins_the_order_at_that_stage_without_duplicate_work(): void
+    {
+        $this->bags();
+        $press = DB::table('production_stages')->insertGetId(['name_ar' => 'الكي', 'code' => 'PRESS', 'is_active' => true]);
+        DB::table('stage_users')->insert(['stage_id' => $press, 'user_id' => $this->other->id]);
+        $steps = ProductRecipe::read($this->sash);
+        array_splice($steps, 2, 0, [['stage_id' => $press, 'materials' => [], 'stock_after' => true]]);
+        $this->put(route('inventory-sashes.products.updateStages', $this->sash), ['recipe' => json_encode($steps)])
+            ->assertSessionHasNoErrors();
+        $this->post(route('workshop.inventory.store'), $this->opening(1) + ['completed_stage' => $press])->assertSessionHasNoErrors();
+        $this->post(route('workshop.inventory.store'), $this->opening(1))->assertSessionHasNoErrors();
+        $this->post(route('workshop.order.create'), $this->order(2))->assertSessionHasNoErrors();
+        $this->actingAs($this->other)->get(route('workshop.bags'))->assertViewHas('jobs', fn ($jobs) => ! $jobs->has(1));
+        $this->actingAs($this->worker)->post(route('workshop.bags.claim'), $this->job('SEW', [2]))->assertSessionHasNoErrors();
+        $this->post(route('workshop.bags.finish'), $this->job('SEW', [2]))->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('workshop_bag_lines', ['bag_id' => 1, 'quantity' => 1]);
+        $this->actingAs($this->other)->post(route('workshop.bags.receive'), ['code' => DB::table('workshop_bags')->sole()->token])
+            ->assertSessionHasNoErrors();
+        $this->assertSame(2, DB::table('workshop_units')->where('worker_id', $this->other->id)->count());
+        $this->post(route('workshop.bags.finish'), ['stage_id' => $press, 'jobs' => [1]])
+            ->assertSessionHasNoErrors()->assertSessionHas('picked', 1)->assertSessionHas('worked', 1);
+        $this->assertDatabaseHas('workshop_bag_lines', ['bag_id' => 2, 'quantity' => 2]);
+        $this->assertDatabaseHas('workshop_reports', ['stage_id' => $press, 'quantity' => 1]);
+    }
+
     public function test_cutting_goes_straight_to_the_only_active_cutter_and_pays_on_finish_only(): void
     {
         $this->bags();
@@ -3333,7 +3465,7 @@ class WorkshopTest extends TestCase
         $this->post(route('workshop.bags.claim'), $job)->assertSessionHasNoErrors();
         $this->post(route('workshop.bags.finish'), $job)->assertSessionHasNoErrors();
         $this->assertDatabaseCount('workshop_bags', 0);
-        $this->actingAs($this->admin)->get(route('workshop.inventory'))->assertOk()->assertSee('مخيط بالمخزون 2');
+        $this->actingAs($this->admin)->get(route('workshop.inventory'))->assertOk()->assertSee('جاهز بالمخزون 2');
         $this->post(route('workshop.order.create'), $this->order(2))->assertSessionHasNoErrors();
         $this->assertDatabaseHas('workshop_batches', ['quantity' => 2, 'origin' => 'auto_cut']);
         $this->assertSame(2, DB::table('workshop_units')->where('sewing_run_id', 1)->whereNull('stage_id')->whereNull('line_id')->count());

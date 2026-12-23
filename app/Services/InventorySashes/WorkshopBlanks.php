@@ -59,24 +59,59 @@ final class WorkshopBlanks
     }
 
     /** Only stages before personalisation can produce interchangeable stock. */
-    public static function stages(Collection $steps): Collection
+    public static function checkpoints(): Collection
     {
-        return $steps->takeUntil(fn ($stage) => WorkshopOrderStages::role($stage) !== null);
+        return DB::table('product_stages as ps')->join('production_stages as s', 's.id', 'ps.stage_id')
+            ->leftJoin('workshop_conditions as c', fn ($join) => $join->on('ps.product_id', 'c.product_id')->on('ps.stage_id', 'c.stage_id'))
+            ->orderBy('ps.position')->get(['ps.product_id', 'ps.stock_after', 'ps.position', 's.id', 's.name_ar', 's.code', 's.is_active', 'c.option_id'])
+            ->groupBy('product_id')->map(function ($steps) {
+                $allowed = collect();
+                $exclude = [];
+                foreach ($steps as $stage) {
+                    if (! $stage->is_active || WorkshopOrderStages::role($stage)) {
+                        if (! $stage->option_id) {
+                            break;
+                        }
+                        // E.g. a plain cap skips planning and embroidery, unlike an embroidered cap.
+                        $exclude[] = $stage->option_id;
+                    } elseif ($stage->stock_after ?? true) {
+                        $stage->exclude = array_unique($exclude);
+                        $allowed->push($stage);
+                    }
+                }
+
+                return $allowed;
+            });
+    }
+
+    /** Use the actual option-filtered route, retaining every intermediate step. */
+    private static function target(array $recipe, ?int $requested): array
+    {
+        $stages = DB::table('production_stages')->whereIn('id', array_column($recipe, 'stage_id'))->get()->keyBy('id');
+        foreach ($recipe as $index => $step) {
+            $stage = $stages->get($step['stage_id']);
+            if (! $stage?->is_active || WorkshopOrderStages::role($stage)) {
+                break;
+            }
+            if (($step['stock_after'] ?? true) && ($requested === null || $requested === $stage->id)) {
+                return [$index, $stage->name_ar];
+            }
+        }
+
+        throw \Illuminate\Validation\ValidationException::withMessages([
+            'workshop' => 'اختر مرحلة تخزين مفعّلة لهذا المنتج ومواصفاته قبل التخطيط أو التطريز.',
+        ]);
     }
 
     public static function opening(Product $product, array $spec, array $route, array $input): ?object
     {
-        if (empty($input['completed_stage']) && ($route['origin'] ?? null) !== 'direct') {
+        if (! isset($route['origin'])) {
+            WorkshopStock::check(empty($input['completed_stage']), 'حدّد مراحل المنتج أولًا.');
             return null;
         }
-        $ids = array_column(json_decode($route['recipe'], true), 'stage_id');
-        $stages = DB::table('production_stages')->whereIn('id', $ids)->get()->keyBy('id');
-        $steps = self::stages(collect($ids)->map(fn ($id) => $stages[$id]));
-        if (empty($input['completed_stage']) && (! $steps->first() || ! self::sewing($steps->first()))) {
-            return null;
-        }
-        $index = $steps->search(fn ($stage) => $stage->id === (int) ($input['completed_stage'] ?? $ids[0]));
-        WorkshopStock::check(isset($route['origin']) && $index !== false, 'اختر آخر مرحلة مكتملة من مسار القطعة السادة.');
+        $recipe = json_decode($route['recipe'], true, flags: JSON_THROW_ON_ERROR);
+        $ids = array_column($recipe, 'stage_id');
+        [$index, $stageName] = self::target($recipe, isset($input['completed_stage']) ? (int) $input['completed_stage'] : null);
         $completed = array_slice($ids, $route['stock_steps'], $index + 1 - $route['stock_steps']);
         if (! $completed) {
             return null;
@@ -102,7 +137,7 @@ final class WorkshopBlanks
                 'أدخل '.$field->prompt.' للروب الجاهز.');
             $label .= ' · '.$field->prompt.' '.$value;
         }
-        $name = preg_replace('/\s*\(تجريبي\)$/u', '', $steps[$index]->name_ar);
+        $name = preg_replace('/\s*\(تجريبي\)$/u', '', $stageName);
 
         return self::profile($product->id, $completed, self::physicalOptions($product, $options, $answers), $label.' · بعد '.$name);
     }

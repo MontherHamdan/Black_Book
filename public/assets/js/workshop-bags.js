@@ -34,9 +34,9 @@
             if (submit.hasAttribute('data-confirm')) {
                 if (picks && picks === quantity) {
                     button.textContent = 'تجهيز الكيس وطباعة QR';
-                    submit.dataset.confirm = 'تأكيد وضع ' + picks + ' قطعة جاهزة في الكيس وطباعة QR؟ لن تُحسب عمولة خياطة إضافية.';
+                    submit.dataset.confirm = 'تأكيد وضع ' + picks + ' قطعة جاهزة في الكيس وطباعة QR؟ لن تُحسب عمولة إضافية.';
                 } else {
-                    button.textContent = picks ? 'إنهاء الخياطة وتجهيز الكيس وطباعة QR' : 'إنهاء المحدد وتسليمه';
+                    button.textContent = picks ? 'إنهاء المرحلة وتجهيز الكيس وطباعة QR' : 'إنهاء المحدد وتسليمه';
                     submit.dataset.confirm = picks
                         ? 'تأكيد تسليم ' + quantity + ' قطعة؟ منها ' + picks + ' جاهزة من المخزون. ستُحسب العمولة على ' + (quantity - picks) + ' قطعة فقط.'
                         : 'تأكيد إنهاء الشغل المحدد وتسجيل الإنجاز والعمولة؟';

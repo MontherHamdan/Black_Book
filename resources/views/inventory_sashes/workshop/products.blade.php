@@ -64,7 +64,7 @@
             $checkpoints = isset($stockStages) ? $stockStages->get($product->id, collect()) : collect();
         @endphp
         @if($checkpoints->isNotEmpty())
-            <label>آخر مرحلة مكتملة
+            <label>{{ !empty($season) ? 'دخول المخزون' : 'آخر مرحلة مكتملة' }}
                 <select data-field="completed_stage" required>
                     @foreach($checkpoints as $stage)
                         <option value="{{ $stage->id }}" data-prepared="{{ (int) !\App\Services\InventorySashes\WorkshopStock::isCut($stage) }}"
@@ -73,6 +73,7 @@
                         </option>
                     @endforeach
                 </select>
+                <small data-no-stock-stage hidden>لا توجد مرحلة تخزين مفعّلة لهذه المواصفات.</small>
             </label>
         @endif
         @if($product->colors->count())
@@ -296,6 +297,10 @@
                 if (!stage.selectedOptions[0] || stage.selectedOptions[0].disabled) {
                     stage.value = stage.querySelector('option:enabled')?.value ?? '';
                 }
+                const missing = !stage.value;
+                const hint = spec.querySelector('[data-no-stock-stage]');
+                hint.hidden = !missing;
+                stage.setCustomValidity(missing ? hint.textContent : '');
                 const prepared = stage.selectedOptions[0]?.dataset.prepared === '1';
                 spec.querySelectorAll('[data-prepared-field]').forEach(label => {
                     label.hidden = !prepared;

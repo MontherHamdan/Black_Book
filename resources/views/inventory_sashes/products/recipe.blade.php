@@ -6,6 +6,7 @@
     @if($stages->isEmpty())
         <a href="{{ route('inventory-sashes.stages.create') }}">تعريف مرحلة إنتاج</a>
     @endif
+    <p class="text-muted mb-3">حدّد مرحلة أو أكثر لتخزين القطع السادة لهذا المنتج. تبقى القطع المخصّصة لزبون مرتبطة بطلبه.</p>
     <noscript>فعّل JavaScript لتحرير مراحل المنتج وموادها.</noscript>
     <input type="hidden" id="product-recipe" name="recipe" disabled>
     <div id="recipe-steps" class="d-grid gap-4"></div>
@@ -19,6 +20,10 @@
                 <span class="stage-number"></span><span class="stage-name"></span>
                 <i class="mdi mdi-chevron-down stage-chevron" aria-hidden="true"></i>
             </button>
+            <label class="stock-checkpoint">
+                <input type="checkbox" class="stock-after">
+                <span>إدخال للمخزون بعد المرحلة</span>
+            </label>
             <button type="button" class="btn btn-sm btn-light move-up" aria-label="تقديم المرحلة" title="تقديم المرحلة">↑</button>
             <button type="button" class="btn btn-sm btn-light move-down" aria-label="تأخير المرحلة" title="تأخير المرحلة">↓</button>
         </div>
@@ -28,7 +33,10 @@
                 <select class="form-select stage-choice" data-search-select="ابحث عن مرحلة" required>
                     <option value="">اختر المرحلة</option>
                     @foreach($stages as $stage)
-                        <option value="{{ $stage->id }}">{{ $stage->name_ar }}{{ $stage->is_active ? '' : ' (متوقفة)' }}</option>
+                        <option value="{{ $stage->id }}"
+                                data-personal="{{ (int) (\App\Services\InventorySashes\WorkshopOrderStages::role($stage) !== null) }}"
+                                data-inactive="{{ (int) ! $stage->is_active }}"
+                                data-conditional="{{ (int) in_array($stage->id, $conditionalStages, true) }}">{{ $stage->name_ar }}{{ $stage->is_active ? '' : ' (متوقفة)' }}</option>
                     @endforeach
                 </select>
             </label>
@@ -86,10 +94,26 @@
         const stages = Array.from(steps.children);
         disableDuplicates(stages.map(row => row.querySelector('.stage-choice')));
         addStep.disabled = stages.length >= {{ $stages->count() }};
+        let blocked = false;
+        let conditional = false;
         stages.forEach((stage, index) => {
             stage.querySelector('.stage-number').textContent = index + 1;
             const selected = stage.querySelector('.stage-choice');
             stage.querySelector('.stage-name').textContent = selected.value ? selected.selectedOptions[0].textContent : 'اختر المرحلة';
+            const option = selected.selectedOptions[0];
+            const checkpoint = stage.querySelector('.stock-after');
+            const personal = option?.dataset.personal === '1';
+            const inactive = option?.dataset.inactive === '1';
+            checkpoint.disabled = blocked || personal || inactive || !selected.value;
+            checkpoint.checked = !checkpoint.disabled && checkpoint.dataset.enabled === '1';
+            const label = checkpoint.nextElementSibling;
+            label.textContent = !selected.value ? 'اختر المرحلة أولًا' : inactive ? 'مرحلة متوقفة'
+                : checkpoint.disabled ? 'للطلب فقط' : conditional ? 'للمخزون عند عدم التخصيص' : 'إدخال للمخزون بعد المرحلة';
+            checkpoint.setAttribute('aria-label', label.textContent + ' · ' + (option?.textContent ?? ''));
+            if (personal || inactive) {
+                if (option.dataset.conditional === '1') conditional = true;
+                else blocked = true;
+            }
             stage.querySelector('.move-up').disabled = index === 0;
             stage.querySelector('.move-down').disabled = index === stages.length - 1;
             const items = Array.from(stage.querySelectorAll('.item-choice'));
@@ -136,7 +160,13 @@
         toggle.addEventListener('click', () => expand(row, body.hidden));
         expand(row, !select.value);
         row.addEventListener('invalid', () => expand(row, true), true);
-        $(select).on('change', refresh);
+        const checkpoint = row.querySelector('.stock-after');
+        checkpoint.dataset.enabled = String(Number(data.stock_after ?? Boolean(data.stage_id)));
+        checkpoint.addEventListener('change', () => { checkpoint.dataset.enabled = checkpoint.checked ? '1' : '0'; });
+        $(select).on('change', () => {
+            checkpoint.dataset.enabled = '0';
+            refresh();
+        });
         row.querySelector('.move-up').addEventListener('click', () => { steps.insertBefore(row, row.previousElementSibling); refresh(); });
         row.querySelector('.move-down').addEventListener('click', () => { steps.insertBefore(row.nextElementSibling, row); refresh(); });
         row.querySelector('.remove-step').addEventListener('click', () => { SashSelect.destroy(row); row.remove(); refresh(); });
@@ -182,6 +212,7 @@
     function serializeSteps() {
         return JSON.stringify(Array.from(steps.children, stage => ({
             stage_id: stage.querySelector('.stage-choice').value,
+            stock_after: stage.querySelector('.stock-after').checked,
             materials: Array.from(stage.querySelector('.material-rows').children, material => ({
                 stock_item_id: material.querySelector('.item-choice').value,
                 quantity_per_piece: material.querySelector('.quantity').value,

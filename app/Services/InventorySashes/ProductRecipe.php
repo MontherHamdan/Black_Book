@@ -6,11 +6,21 @@ use App\Models\InventorySashes\Product;
 use App\Models\InventorySashes\ProductionStage;
 use App\Models\InventorySashes\StockItem;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 
 class ProductRecipe
 {
+    public static function conditionalStages(Product $product): array
+    {
+        if (! $product->exists || ! Schema::hasTable('workshop_conditions')) {
+            return [];
+        }
+
+        return DB::table('workshop_conditions')->where('product_id', $product->id)->pluck('stage_id')->all();
+    }
+
     public static function read(Product $product): array
     {
         $steps = DB::table('product_stages')->where('product_id', $product->id)->orderBy('position')->get();
@@ -23,7 +33,7 @@ class ProductRecipe
                 'stock_item_id' => $material->stock_item_id,
                 'quantity_per_piece' => $material->quantity_per_piece,
             ])->values()->all(),
-        ])->all();
+        ] + (isset($step->stock_after) ? ['stock_after' => (bool) $step->stock_after] : []))->all();
     }
 
     /** Called while holding the product lock. Array order is the production order. */
@@ -34,7 +44,8 @@ class ProductRecipe
             throw ValidationException::withMessages(['recipe' => 'تعذّر قراءة ترتيب المراحل.']);
         }
         Validator::make(['steps' => $steps], [
-            'steps.*' => ['required', 'array:stage_id,materials'],
+            'steps.*' => ['required', 'array:stage_id,materials,stock_after'],
+            'steps.*.stock_after' => ['sometimes', 'boolean'],
             'steps.*.stage_id' => ['required', 'integer', 'min:1', 'distinct'],
             'steps.*.materials' => ['present', 'array'],
             'steps.*.materials.*' => ['required', 'array:stock_item_id,quantity_per_piece'],
@@ -52,18 +63,32 @@ class ProductRecipe
         (clone $query)->whereNotIn('stage_id', $stageIds)->delete();
         // Move retained positions out of the target range so two stages can swap places.
         (clone $query)->increment('position', max(count($steps), (int) $existing->max('position')) + 1);
+        $conditional = self::conditionalStages($product);
+        $personalized = false;
         foreach ($steps as $index => $step) {
             $stage = $stages->get($step['stage_id']);
             if (!$stage || (!$stage->is_active && !$existing->has($stage->id))) {
                 throw ValidationException::withMessages(['recipe' => 'إحدى المراحل المحدّدة لم تعد متاحة.']);
             }
             $row = $existing->get($stage->id);
+            $placement = ['position' => $index + 1];
+            $personal = WorkshopOrderStages::role($stage) !== null;
+            $blocked = $personal || ! $stage->is_active;
+            if (array_key_exists('stock_after', $step)) {
+                if ($step['stock_after'] && ($personalized || $blocked)) {
+                    throw ValidationException::withMessages(['recipe' => 'يمكن تخزين القطع السادة فقط قبل التخطيط أو التطريز. راجع مرحلة '.$stage->name_ar]);
+                }
+                $placement['stock_after'] = (bool) $step['stock_after'];
+            }
+            if ($blocked && ! in_array($stage->id, $conditional, true)) {
+                $personalized = true;
+            }
             if ($row) {
                 $stepId = $row->id;
-                (clone $query)->where('id', $stepId)->update(['position' => $index + 1]);
+                (clone $query)->where('id', $stepId)->update($placement);
             } else {
-                $stepId = DB::table('product_stages')->insertGetId([
-                    'product_id' => $product->id, 'stage_id' => $stage->id, 'position' => $index + 1,
+                $stepId = DB::table('product_stages')->insertGetId($placement + [
+                    'product_id' => $product->id, 'stage_id' => $stage->id,
                 ]);
             }
 

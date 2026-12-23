@@ -60,6 +60,21 @@
                 <a href="{{ route('inventory-sashes.products.show', $product) }}#stages" target="_blank" rel="noopener">مراحل الإنتاج</a>.
             </p>
         @endif
+        @php
+            $checkpoints = isset($stockStages) ? $stockStages->get($product->id, collect()) : collect();
+        @endphp
+        @if($checkpoints->isNotEmpty())
+            <label>آخر مرحلة مكتملة
+                <select data-field="completed_stage" required>
+                    @foreach($checkpoints as $stage)
+                        <option value="{{ $stage->id }}" data-prepared="{{ (int) !\App\Services\InventorySashes\WorkshopStock::isCut($stage) }}"
+                                data-condition="{{ $stage->option_id }}" data-exclude="{{ implode(',', $stage->exclude) }}">
+                            بعد {{ preg_replace('/\s*\(تجريبي\)$/u', '', $stage->name_ar) }}
+                        </option>
+                    @endforeach
+                </select>
+            </label>
+        @endif
         @if($product->colors->count())
             <label>@if($sale && $product->wear_kind === 'sash')<span class="ws-swatch" data-swatch="cloth"></span> لون الوشاح@else لون المنتج @endif<select data-field="color" required>
                 <option value="">اختر اللون</option>
@@ -67,8 +82,8 @@
             </select></label>
         @endif
         @foreach($product->optionGroups as $group)
-            @continue(!$sale && empty($season) && $group->display==='swatch')
-            <label>@if($sale && $product->wear_kind === 'sash' && $group->display === 'swatch')<span class="ws-swatch" data-swatch="thread"></span> @endif{{ $group->name }}
+            @continue(!$sale && empty($season) && $checkpoints->isEmpty() && $group->display==='swatch')
+            <label @if($checkpoints->isNotEmpty() && $group->display === 'swatch') data-prepared-field @endif>@if($sale && $product->wear_kind === 'sash' && $group->display === 'swatch')<span class="ws-swatch" data-swatch="thread"></span> @endif{{ $group->name }}
                 <select data-label="{{ $group->name }}" data-field="options" data-key="{{ $group->id }}" @required($group->is_required)>
                     <option value="">اختر {{ $group->name }}</option>
                     @foreach($group->values as $option)
@@ -82,6 +97,14 @@
                 </select>
             </label>
         @endforeach
+        @if($checkpoints->isNotEmpty() || !empty($season))
+            @foreach(\App\Services\InventorySashes\WorkshopBlanks::measurements($product) as $q)
+                <label @if(empty($season)) data-prepared-field @endif>{{ $q->prompt }}
+                    <input data-field="answers" data-key="{{ $q->id }}" maxlength="50" required
+                           @if($q->answer_type === 'number') type="number" min="0.01" step="any" @endif>
+                </label>
+            @endforeach
+        @endif
         @if($sale)
             @foreach($product->questions as $q)
                 <label>{{ $q->prompt }}
@@ -263,6 +286,22 @@
         }
         function update() {
             const choices = [...spec.querySelectorAll('[data-field=options]')].map(el=>el.value);
+            const stage = spec.querySelector('[data-field=completed_stage]');
+            if (stage) {
+                for (const option of stage.options) {
+                    const {condition, exclude} = option.dataset;
+                    option.disabled = option.hidden = (!!condition && !choices.includes(condition))
+                        || (!!exclude && exclude.split(',').some(id => choices.includes(id)));
+                }
+                if (!stage.selectedOptions[0] || stage.selectedOptions[0].disabled) {
+                    stage.value = stage.querySelector('option:enabled')?.value ?? '';
+                }
+                const prepared = stage.selectedOptions[0]?.dataset.prepared === '1';
+                spec.querySelectorAll('[data-prepared-field]').forEach(label => {
+                    label.hidden = !prepared;
+                    label.querySelector('input,select').disabled = !prepared;
+                });
+            }
             row.querySelectorAll('[data-when]').forEach(el=>{
                 el.hidden = !!el.dataset.when && !choices.includes(el.dataset.when);
                 if (el.hasAttribute('data-historical') && !el.querySelector('textarea').value) el.hidden = true;

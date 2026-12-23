@@ -4,6 +4,7 @@ namespace App\Services\InventorySashes;
 
 use App\Models\InventorySashes\Product;
 use Brick\Math\BigDecimal;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -79,7 +80,7 @@ class WorkshopStock
         }
         self::check(count($recipe) > 0 || ($allowUnconfigured && ! $steps), 'حدّد مراحل الإنتاج للمنتج أولاً.');
 
-        // Only cutting produces stock for the new flow. Freeze the remaining route per order line.
+        // Cutting produces shared base stock. Prepared blanks can also cover a prefix of the remaining route.
         if ($selfService && $recipe) {
             $cut = self::isCut($stages[$recipe[0]['stage_id']]);
             $last = count($recipe) - 1;
@@ -141,14 +142,14 @@ class WorkshopStock
         return $batch;
     }
 
-    public function available(string $variant): \Illuminate\Database\Query\Builder
+    public function available(string $variant): Builder
     {
         return DB::table('workshop_units as u')->join('workshop_batches as b', 'b.id', 'u.batch_id')
             ->where('b.variant', $variant)->whereNull('u.line_id')->whereNull('u.stage_id')
-            ->whereNull('u.sewing_run_id')->whereNull('u.withdrawal_id')->whereNull('u.picked_at');
+            ->whereNull('u.blank_id')->whereNull('u.sewing_run_id')->whereNull('u.withdrawal_id')->whereNull('u.picked_at');
     }
 
-    private function waiting(array $variants): \Illuminate\Support\Collection
+    private function waiting(array $variants): Collection
     {
         return DB::table('workshop_lines as l')->join('workshop_orders as o', 'o.id', 'l.order_id')
             ->whereNull('o.dispatched_at')->leftJoin('workshop_units as u', 'u.line_id', 'l.id')
@@ -170,7 +171,7 @@ class WorkshopStock
         }
         $supply = DB::table('workshop_units as u')->join('workshop_batches as b', 'b.id', 'u.batch_id')
             ->leftJoin('production_stages as s', 's.id', 'u.stage_id')
-            ->whereIn('b.variant', $variants)->whereNull('u.line_id')->whereNull('u.sewing_run_id')->whereNull('u.withdrawal_id')->whereNull('u.picked_at')
+            ->whereIn('b.variant', $variants)->whereNull('u.line_id')->whereNull('u.blank_id')->whereNull('u.sewing_run_id')->whereNull('u.withdrawal_id')->whereNull('u.picked_at')
             ->groupBy('b.variant', 'u.step', 'u.stage_id', 's.name_ar')
             ->selectRaw('b.variant, u.stage_id, s.name_ar, COUNT(*) AS qty')
             ->orderByRaw('u.stage_id IS NULL DESC')->orderByDesc('u.step')->orderBy('u.stage_id')
@@ -246,13 +247,23 @@ class WorkshopStock
         if ($waiting->isEmpty()) {
             return;
         }
+        $before = $waiting->pluck('needed', 'id');
+        WorkshopBlanks::reserve($waiting);
+        $orders = $waiting->filter(fn ($line) => $before[$line->id] > $line->needed)->pluck('order_id');
+        $waiting = $waiting->where('needed', '>', 0);
         $units = $this->available($variant)
             ->orderBy('u.id')->limit((int) $waiting->sum('needed'))->lockForUpdate()
             ->get(['u.id', 'u.step', 'b.recipe', 'b.id as batch_id', 'b.product_id', 'b.options']);
 
-        if ($units->isEmpty()) {
-            return;
+        if ($units->isNotEmpty()) {
+            $this->assignBase($waiting, $units);
+            $orders = $orders->merge($waiting->take($units->count())->pluck('order_id'));
         }
+        WorkshopOrderStatus::sync($orders->unique()->reject(fn ($id) => $id === $deferOrder)->values()->all());
+    }
+
+    private function assignBase(Collection $waiting, Collection $units): void
+    {
         $lineIds = $waiting->take($units->count())->pluck('id')->all();
         $routes = DB::table('workshop_lines')->whereIn('id', $lineIds)->whereNotNull('work_route')->pluck('work_route', 'id');
         $workers = WorkshopOrderAssignments::workersForLines(array_diff($lineIds, $routes->keys()->all()));
@@ -272,9 +283,7 @@ class WorkshopStock
             }
         }
         $index = 0;
-        $orders = [];
         foreach ($waiting as $line) {
-            $orders[$line->order_id] = true;
             $personal = $routes->has($line->id);
             $first = $personal ? (json_decode($routes[$line->id], true)[0]['stage_id'] ?? 0) : null;
             $groups = [];
@@ -293,9 +302,6 @@ class WorkshopStock
                 break;
             }
         }
-        // Creation and editing check their own order once, after all variants have been processed.
-        unset($orders[$deferOrder]);
-        WorkshopOrderStatus::sync(array_keys($orders));
     }
 
     /** Fixed-point amounts, one deduction per approved report, in stock ID lock order. */
@@ -330,14 +336,18 @@ class WorkshopStock
      * Later handoffs clear worker_id, so also check the route position. New orders restart
      * at step zero after cutting. Older orders continue from their batch's stock steps.
      */
-    public function balances(): Collection
+    public function balances(bool $splitStock = false): Collection
     {
         $orders = DB::table('workshop_lines as l')->join('workshop_orders as o', 'o.id', 'l.order_id')
             ->whereNull('o.dispatched_at')->selectRaw('l.variant, MIN(l.id) AS sample, SUM(l.quantity) AS quantity')
             ->groupBy('l.variant')->get()->keyBy('variant');
         $lines = DB::table('workshop_lines')->whereIn('id', $orders->pluck('sample'))->get()->keyBy('id');
 
+        // Prepared blanks cover demand only when matched to a line. In the stock table
+        // those units have their own row, so remove them from the base demand as well.
+        $prepared = $splitStock ? "WHEN u.blank_id IS NOT NULL THEN 'started'" : '';
         $state = "CASE
+            $prepared
             WHEN u.line_id IS NULL THEN CASE WHEN u.stage_id IS NULL THEN 'free' ELSE 'pending' END
             WHEN u.stage_id IS NOT NULL AND u.worker_id IS NULL AND u.bag_id IS NULL
                 AND u.report_id IS NULL AND u.help_id IS NULL AND u.picked_at IS NULL
@@ -347,11 +357,14 @@ class WorkshopStock
         $groups = DB::table('workshop_units as u')->join('workshop_batches as b', 'b.id', 'u.batch_id')
             ->leftJoin('workshop_lines as l', 'l.id', 'u.line_id')->leftJoin('workshop_orders as o', 'o.id', 'l.order_id')
             ->leftJoin('production_stages as s', 's.id', 'u.stage_id')
-            ->whereNull('u.sewing_run_id')->whereNull('u.withdrawal_id')->whereNull('o.dispatched_at')
+            ->where(fn ($q) => $q->whereNotNull('u.line_id')
+                ->orWhere(fn ($q) => $q->whereNull('u.sewing_run_id')->whereNull('u.blank_id')))
+            ->whereNull('u.withdrawal_id')->whereNull('o.dispatched_at')
             ->where(fn ($q) => $q->whereNull('u.picked_at')->orWhereNotNull('u.line_id'))
-            ->selectRaw("b.variant, MAX(b.label) AS label, MIN(b.id) AS batch_id, u.location_id, s.name_ar,
+            ->selectRaw("COALESCE(l.variant, b.variant) as variant, MAX(b.label) AS label,
+                MIN(CASE WHEN l.variant IS NULL OR l.variant = b.variant THEN b.id END) AS batch_id, u.location_id, s.name_ar,
                 $state AS stock_state, COUNT(*) AS qty")
-            ->groupBy('b.variant', 'u.location_id', 's.name_ar', 'stock_state')
+            ->groupBy('l.variant', 'b.variant', 'u.location_id', 's.name_ar', 'stock_state')
             ->get()->groupBy('variant');
 
         return $groups->keys()->merge($orders->keys())->unique()->map(function ($variant) use ($groups, $orders, $lines) {
@@ -378,7 +391,7 @@ class WorkshopStock
 
             return compact('line', 'variant', 'available', 'demand', 'ready', 'shortage', 'working', 'missing') + [
                 'label' => $line->label ?? $items->first()->label,
-                'batch' => $items->first()->batch_id ?? null,
+                'batch' => $items->min('batch_id'),
                 'locations' => $blanks->groupBy('location_id'),
             ];
         });

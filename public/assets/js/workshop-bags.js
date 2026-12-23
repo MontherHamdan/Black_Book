@@ -24,10 +24,25 @@
             all.disabled = ready.length === 0;
             all.checked = !all.disabled && selected.length === ready.length;
             all.indeterminate = selected.length > 0 && !all.checked;
+            const quantity = selected.reduce((sum, box) => sum + Number(box.dataset.quantity), 0);
+            const picks = selected.reduce((sum, box) => sum + Number(box.dataset.pick), 0);
+            const submit = form.querySelector('.bag-submit');
+            const button = submit.querySelector('[type="submit"]');
             form.querySelector('[data-summary]').textContent = selected.length
-                ? 'المحدد ' + selected.length + ' · ' + selected.reduce((sum, box) => sum + Number(box.dataset.quantity), 0) + ' قطعة'
+                ? 'المحدد ' + selected.length + ' · ' + quantity + ' قطعة' + (picks ? ' · جاهز من المخزون ' + picks : '')
                 : '';
-            form.querySelector('.bag-submit [type="submit"]').disabled = !selected.length;
+            if (submit.hasAttribute('data-confirm')) {
+                if (picks && picks === quantity) {
+                    button.textContent = 'تجهيز الكيس وطباعة QR';
+                    submit.dataset.confirm = 'تأكيد وضع ' + picks + ' قطعة جاهزة في الكيس وطباعة QR؟ لن تُحسب عمولة خياطة إضافية.';
+                } else {
+                    button.textContent = picks ? 'إنهاء الخياطة وتجهيز الكيس وطباعة QR' : 'إنهاء المحدد وتسليمه';
+                    submit.dataset.confirm = picks
+                        ? 'تأكيد تسليم ' + quantity + ' قطعة؟ منها ' + picks + ' جاهزة من المخزون. ستُحسب العمولة على ' + (quantity - picks) + ' قطعة فقط.'
+                        : 'تأكيد إنهاء الشغل المحدد وتسجيل الإنجاز والعمولة؟';
+                }
+            }
+            button.disabled = !selected.length;
         };
         // Hidden orders must never be included in a handoff.
         filter?.addEventListener('keydown', event => {

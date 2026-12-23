@@ -6,14 +6,17 @@
 @endsection
 @section('workshop_content')
 <section class="stack">
-    <h2>{{ $units->first()->label }}</h2>
+    <h2>{{ $profile->label ?? $units->first()->label }}</h2>
     <p>اضغط على رقم القطعة لعرض مراحلها ومواقعها السابقة. يشمل السجل القطع التي جُمعت أو سُحبت بالجرد.</p>
     @foreach($units as $unit)
         <details class="entry">
             <summary>
                 قطعة <bdi>#{{ $unit->id }}</bdi> ·
                 @if($unit->withdrawal_id) مسحوبة بالجرد
-                @elseif($unit->sewing_run_id)
+                @elseif($unit->stock_pick)
+                    جاهزة لتجهيز الكيس
+                    @include('inventory_sashes.workshop.inventory-place', ['place'=>$places->get($unit->location_id)])
+                @elseif($unit->sewing_run_id && !$unit->order_id)
                     أمر خياطة #{{ $unit->sewing_run_id }} · {{ $unit->sewn_label }} · {{ $unit->stage_id ? 'قيد التجهيز' : 'مخيط بالمخزون' }}
                     @include('inventory_sashes.workshop.inventory-place', ['place'=>$places->get($unit->location_id)])
                 @elseif($unit->bag_id) كيس #{{ $unit->bag_id }} · بانتظار البدء بمرحلة {{ $unit->name_ar }}
@@ -26,6 +29,7 @@
                 @if($unit->order_id) · للطلب <bdi>#{{ $unit->order_id }}</bdi>@endif
             </summary>
             <ol>
+                @if($unit->blank_label)<li>{{ $unit->blank_label }}</li>@endif
                 <li><bdi>{{ $unit->created_at }}</bdi> ·
                     @if($unit->kind)
                         {{ $unit->kind === 'opening' ? 'رصيد افتتاحي' : 'زيادة بالجرد' }} ·

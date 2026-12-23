@@ -17,6 +17,7 @@
 @if($sewn->isNotEmpty())
 <section class="stack">
     <h2>خياطة الموسم</h2>
+    <p>القطع المخيطة المتاحة محسوبة ضمن أرصدة المشغل أدناه.</p>
     <div class="ws-row">
         <b class="tag">مخيط بالمخزون {{ $sewn->whereNull('stage_id')->sum('quantity') }}</b>
         <b class="tag ghost">قيد الخياطة {{ $sewn->whereNotNull('stage_id')->sum('quantity') }}</b>
@@ -73,7 +74,7 @@
                         @if($row['batch'])
                             <a href="{{ route('workshop.inventory.units', $row['variant']) }}">القطع وسجل حركتها</a>
                         @endif
-                        @if($p['admin'])
+                        @if($p['admin'] && empty($row['prepared']))
                             <a href="{{ route('workshop.inventory.new', $row['batch'] ? ['variant'=>$row['variant']] : ['line'=>$row['line']]) }}">تسجيل رصيد افتتاحي لهذا الصنف</a>
                         @endif
                         @if($row['toProduce'])

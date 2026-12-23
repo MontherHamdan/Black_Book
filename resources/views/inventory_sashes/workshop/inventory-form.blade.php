@@ -14,7 +14,7 @@
         @if($count === null)
             <input type="hidden" name="kind" value="opening">
             <h2>القطع السادة الجاهزة على الرف</h2>
-            <p>أدخل فقط القطع الموجودة فعليًا ولم يسبق تسجيلها. سجّل كل لون ومواصفة وموقع على حدة.</p>
+            <p>سجّل القطع السادة الموجودة على الرف مرة واحدة، وافصل المقصوص عن المخيط. حدّد آخر مرحلة مكتملة ومواصفات كل صنف وموقعه.</p>
             @include('inventory_sashes.workshop.products', ['sale'=>false, 'opening'=>true])
             <div class="fields">
                 <label>الستاند والرف

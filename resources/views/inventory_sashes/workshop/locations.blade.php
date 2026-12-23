@@ -45,7 +45,7 @@
                 @forelse($items as $item)
                     <div class="ws-row">{{ $item->label }} × {{ $item->qty }}
                         @if($item->order_id)<a href="{{ route('workshop.order',$item->order_id) }}">طلب #{{ $item->order_id }}</a>@endif
-                        <small>{{ $item->name_ar ?: ($item->sewing_run_id ? 'مخيط بالمخزون' : ($item->order_id ? 'بانتظار التجميع' : 'متاح للحجز')) }}</small>
+                        <small>{{ $item->stock_pick ? 'جاهزة لتجهيز الكيس' : ($item->name_ar ?: ($item->order_id ? 'بانتظار التجميع' : ($item->sewing_run_id ? 'مخيط بالمخزون' : 'متاح للحجز'))) }}</small>
                     </div>
                 @empty
                 <form class="fields" method="post" action="{{ route('workshop.reserve',$place->id) }}">@csrf @method('PUT')

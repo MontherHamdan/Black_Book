@@ -101,6 +101,7 @@ class WorkshopOrderStages
                 ! $unit->stage_id => 'ready',
                 (bool) $unit->help_id => 'help',
                 (bool) $unit->report_id => 'review',
+                (bool) $unit->stock_pick => $unit->worker_id ? 'packing' : 'awaiting_bag',
                 (bool) $unit->self_service => $unit->worker_id ? 'started' : 'queued',
                 ! $unit->worker_id => 'unassigned',
                 default => 'assigned',
@@ -139,6 +140,8 @@ class WorkshopOrderStages
             default => '',
         };
         [$title, $detail, $tone] = match ($kind) {
+            'awaiting_bag' => ['بانتظار تجهيز الكيس', 'جاهزة من المخزون', 'waiting'],
+            'packing' => ['تجهيز الكيس', 'جاهزة من المخزون', 'work'],
             'queued' => ['بانتظار البدء بمرحلة '.$stage, '', 'waiting'],
             'started' => ['قيد العمل بمرحلة '.$stage, '', 'work'],
             'dispatched' => ['خرجت للتوصيل', '', 'done'],

@@ -101,10 +101,11 @@
                     </div>
                     @foreach($group as $job)
                         @php($unit = $job->first())
+                        @php($picked = $job->where('stock_pick', true)->count())
                         <div class="bag-job" data-search="{{ $unit->order_id ?? $unit->sewing_run_id ?? $unit->batch_id }} {{ $unit->customer }} {{ $job->pluck('label')->unique()->join(' ') }}">
                             <label>
                                 <input type="checkbox" name="jobs[]" form="{{ $selectionId }}" value="{{ $unit->id }}"
-                                       data-quantity="{{ $job->count() }}" @if($unit->help_id) disabled data-waiting @endif>
+                                       data-quantity="{{ $job->count() }}" data-pick="{{ $picked }}" @if($unit->help_id) disabled data-waiting @endif>
                                 <span>
                                     @if($unit->order_id)
                                         طلب #{{ $unit->order_id }} · {{ $unit->customer }}
@@ -115,16 +116,39 @@
                                 </span>
                                 <span class="tag ghost push">{{ $job->count() }} قطعة</span>
                             </label>
+                            @if($picked)
+                                <div class="ws-row">
+                                    <span class="tag">جاهز من المخزون {{ $picked }}</span>
+                                    @if($picked === $job->count())
+                                        <b>تجهيز كيس فقط</b>
+                                    @else
+                                        <b>مطلوب خياطته {{ $job->count() - $picked }}</b>
+                                    @endif
+                                </div>
+                                @if($mine && $picked === $job->count())
+                                    <p>اجمع القطع من الرفوف الموضحة وضعها في الكيس. لن تُحسب عمولة خياطة إضافية.</p>
+                                @elseif($mine)
+                                    <p>ضع القطع الجاهزة مع القطع التي أنهيتها في نفس الكيس. تُحسب العمولة على الشغل الجديد فقط.</p>
+                                @endif
+                            @endif
                             @if($mine)
-                                @foreach($job->whereNotNull('location_id')->groupBy('location_id') as $location => $items)
-                                    <span class="tag">{{ $items->count() }} × ستاند {{ $places[$location]->stand }} {{ $places[$location]->shelf }}</span>
+                                @foreach($job->whereNotNull('location_id')->groupBy(fn ($u) => $u->location_id.'-'.$u->stock_pick.'-'.$u->line_id) as $items)
+                                    @php($place = $places[$items->first()->location_id])
+                                    <div class="ws-row">
+                                        <span class="tag">{{ $items->count() }} × ستاند {{ $place->stand }} {{ $place->shelf }}</span>
+                                        @if($picked)
+                                            <span>{{ $items->first()->stock_pick ? 'جاهز للكيس' : 'للخياطة' }} · {{ $items->first()->label }}</span>
+                                        @endif
+                                    </div>
                                 @endforeach
                                 @if($unit->order_id)
                                     @php($jobLines = $job->groupBy('line_id'))
                                     <details @if($group->count() === 1) open @endif>
                                         <summary>تفاصيل التنفيذ</summary>
                                         @foreach($jobLines as $line => $items)
-                                            <b>@if($jobLines->count() > 1)البند #{{ $line }} · @endif الكمية {{ $items->count() }}</b>
+                                            <b>@if($jobLines->count() > 1)البند #{{ $line }} · @endif الكمية {{ $items->count() }}
+                                                @if($picked) · جاهز {{ $items->where('stock_pick', true)->count() }} · للخياطة {{ $items->where('stock_pick', false)->count() }} @endif
+                                            </b>
                                             @include('inventory_sashes.workshop.employee-product', ['card' => $cards[$line]])
                                         @endforeach
                                     </details>
@@ -173,6 +197,8 @@
                 <span>{{ $item->label }} × {{ $item->qty }}</span>
                 @if(!$item->order_id && !$item->sewing_run_id && !$item->name)
                     <span class="tag danger push">حدّد موظفًا واحدًا مفعّلًا لمرحلة {{ $names[$item->stage_id] }} لإسناد الأمر تلقائيًا.</span>
+                @elseif($item->stock_pick)
+                    <span class="tag push">{{ $item->name ? 'تجهيز الكيس · '.$item->name : 'بانتظار تجهيز الكيس' }}</span>
                 @else
                     <span class="tag {{ $item->name ? '' : 'ghost' }} push">
                         {{ $item->name ? $names[$item->stage_id].' · '.$item->name : 'بانتظار البدء بمرحلة '.$names[$item->stage_id] }}

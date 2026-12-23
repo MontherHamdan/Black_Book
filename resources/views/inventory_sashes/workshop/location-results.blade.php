@@ -49,7 +49,7 @@
                                         <span class="tag warn">لم يُحدّد موقع بعد</span>
                                     @endif
                                     <span>
-                                        {{ $piece->stage ?: 'جاهزة للتجميع' }}
+                                        {{ $piece->stock_pick ? 'تجهيز الكيس' : ($piece->stage ?: 'جاهزة للتجميع') }}
                                         @if($piece->worker) · {{ $piece->worker }} @endif
                                         @if($piece->help_id) · بانتظار رد المتابعة
                                         @elseif($piece->report_id) · بانتظار الاعتماد

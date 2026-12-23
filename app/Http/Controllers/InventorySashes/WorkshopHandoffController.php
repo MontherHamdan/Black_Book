@@ -60,10 +60,11 @@ class WorkshopHandoffController extends Controller
         $progress = $manager ? DB::table('workshop_units as u')->join('workshop_batches as b', 'b.id', 'u.batch_id')
             ->leftJoin('users as w', 'w.id', 'u.worker_id')->leftJoin('workshop_lines as l', 'l.id', 'u.line_id')
             ->leftJoin('workshop_sewing_runs as run', 'run.id', 'u.sewing_run_id')
+            ->leftJoin('workshop_blank_profiles as bp', 'bp.id', 'u.blank_id')
             ->where('u.self_service', true)->whereNotNull('u.stage_id')
-            ->groupBy('u.stage_id', 'u.worker_id', 'w.name', 'u.bag_id', 'l.order_id', 'u.sewing_run_id', 'u.batch_id', 'b.label', 'run.label')
+            ->groupBy('u.stage_id', 'u.worker_id', 'w.name', 'u.bag_id', 'l.order_id', 'u.sewing_run_id', 'u.batch_id', 'b.label', 'run.label', 'bp.label', 'u.stock_pick')
             ->orderBy('u.stage_id')->orderBy('u.batch_id')
-            ->selectRaw('u.stage_id, w.name, u.bag_id, l.order_id, u.sewing_run_id, u.batch_id, COALESCE(run.label, b.label) AS label, COUNT(*) AS qty')
+            ->selectRaw('u.stage_id, w.name, u.bag_id, l.order_id, u.sewing_run_id, u.batch_id, u.stock_pick, COALESCE(bp.label, run.label, b.label) AS label, COUNT(*) AS qty')
             ->paginate(30, ['*'], 'progress')->fragment('progress') : null;
 
         return view('inventory_sashes.workshop.bags', compact('createdBags', 'jobs', 'cuts', 'cutOnly', 'stages', 'names', 'manager', 'places', 'cards',
@@ -113,7 +114,7 @@ class WorkshopHandoffController extends Controller
 
         return $redirect->with($result)->with('success', $quantity
             ? 'تم تسجيل قص '.$quantity.' قطعة وإضافتها للمخزون.'
-            : 'تم إنهاء الشغل وتسجيل الإنجاز.');
+            : ($result['picked'] ? 'تم تجهيز الكيس. من المخزون '.$result['picked'].' · إنجاز جديد '.$result['worked'] : 'تم إنهاء الشغل وتسجيل الإنجاز.'));
     }
 
     public function receive(Request $request)

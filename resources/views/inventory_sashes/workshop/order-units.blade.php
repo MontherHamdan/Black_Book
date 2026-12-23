@@ -5,9 +5,10 @@
             <span>جمعها {{ $unit->picker }} · <bdi>{{ $unit->picked_at }}</bdi></span>
         @else
             @unless($single)
-                <b>{{ $unit->name_ar ?: 'جاهزة للتجميع' }}</b>
+                <b>{{ $unit->stock_pick ? 'تجهيز الكيس' : ($unit->name_ar ?: 'جاهزة للتجميع') }}</b>
                 @if($unit->help_id) بانتظار رد المتابعة
                 @elseif($unit->report_id) بانتظار الاعتماد
+                @elseif($unit->stock_pick) جاهزة من المخزون
                 @elseif($unit->stage_id && !$unit->worker_id) {{ $unit->self_service ? 'بانتظار البدء بالمرحلة' : 'بانتظار التوزيع' }}
                 @endif
             @endunless

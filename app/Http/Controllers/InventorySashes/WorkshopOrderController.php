@@ -551,9 +551,11 @@ class WorkshopOrderController extends Controller
         $stock = DB::table('workshop_units as u')->join('workshop_batches as b', 'b.id', 'u.batch_id')
             ->leftJoin('workshop_lines as l', 'l.id', 'u.line_id')->leftJoin('production_stages as s', 's.id', 'u.stage_id')
             ->leftJoin('workshop_sewing_runs as r', 'r.id', 'u.sewing_run_id')
+            ->leftJoin('workshop_blank_profiles as bp', 'bp.id', 'u.blank_id')
             ->whereNotNull('u.location_id')->whereNull('u.picked_at')->whereNull('u.withdrawal_id')
-            ->groupBy('u.location_id', 'b.label', 'r.id', 'r.label', 'l.order_id', 's.name_ar')
-            ->selectRaw('u.location_id, r.id AS sewing_run_id, COALESCE(r.label, b.label) AS label, l.order_id, s.name_ar, COUNT(*) as qty')->get()->groupBy('location_id');
+            ->groupBy('u.location_id', 'b.label', 'r.id', 'r.label', 'bp.label', 'l.order_id', 'l.label', 's.name_ar', 'u.stock_pick')
+            ->selectRaw('u.location_id, r.id AS sewing_run_id, COALESCE(bp.label, r.label, l.label, b.label) AS label,
+                l.order_id, s.name_ar, u.stock_pick, COUNT(*) as qty')->get()->groupBy('location_id');
 
         return view('inventory_sashes.workshop.locations', compact('places', 'orders', 'stock'));
     }
@@ -575,9 +577,9 @@ class WorkshopOrderController extends Controller
             ->leftJoin('production_stages as s', 's.id', 'u.stage_id')
             ->leftJoin('users as worker', 'worker.id', 'u.worker_id')
             ->whereIn('u.line_id', $open->pluck('id'))->whereNull('u.withdrawal_id')
-            ->groupBy('u.line_id', 'p.stand', 'p.shelf', 's.name_ar', 'worker.name', 'u.help_id', 'u.report_id', 'u.self_service', 'u.bag_id')
+            ->groupBy('u.line_id', 'p.stand', 'p.shelf', 's.name_ar', 'worker.name', 'u.help_id', 'u.report_id', 'u.self_service', 'u.bag_id', 'u.stock_pick')
             ->groupByRaw('u.picked_at IS NOT NULL')
-            ->select('u.line_id', 'p.stand', 'p.shelf', 's.name_ar as stage', 'worker.name as worker', 'u.help_id', 'u.report_id', 'u.self_service', 'u.bag_id')
+            ->select('u.line_id', 'p.stand', 'p.shelf', 's.name_ar as stage', 'worker.name as worker', 'u.help_id', 'u.report_id', 'u.self_service', 'u.bag_id', 'u.stock_pick')
             ->selectRaw('COUNT(*) AS quantity, COUNT(u.picked_at) AS picked, MIN(u.id) AS first_unit')
             ->orderBy('first_unit')->get()->groupBy('line_id');
 

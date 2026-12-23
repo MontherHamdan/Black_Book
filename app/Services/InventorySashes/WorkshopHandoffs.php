@@ -60,7 +60,12 @@ final class WorkshopHandoffs
     /** A customer job spans every matching line, even if supplied by several cut batches. */
     private function groups(Collection $pieces): Collection
     {
-        $expected = DB::table('workshop_lines')->whereIn('order_id', $pieces->where('step', 0)->pluck('order_id')->filter()->unique())
+        $orders = $pieces->where('step', 0)->pluck('order_id')->filter()->unique();
+        $ready = DB::table('workshop_units as u')->join('workshop_lines as l', 'l.id', 'u.line_id')
+            ->whereIn('l.order_id', $orders)->whereNotNull('u.blank_id')->whereNull('u.stage_id')
+            ->groupBy('l.order_id', 'l.product_id')->selectRaw('l.order_id, l.product_id, COUNT(*) AS qty')->get()
+            ->mapWithKeys(fn ($line) => [$line->order_id.'-'.$line->product_id => (int) $line->qty]);
+        $expected = DB::table('workshop_lines')->whereIn('order_id', $orders)
             ->whereNotNull('work_route')->groupBy('order_id', 'product_id')
             ->selectRaw('order_id, product_id, SUM(quantity) AS qty')->get()
             ->mapWithKeys(fn ($line) => [$line->order_id.'-'.$line->product_id => (int) $line->qty]);
@@ -69,11 +74,11 @@ final class WorkshopHandoffs
             $job = $unit->order_id ? 'order-'.$unit->order_id.'-'.$unit->product_id : 'run-'.$unit->sewing_run_id;
 
             return $unit->stage_id.'-'.$job;
-        })->filter(function ($group) use ($expected) {
+        })->filter(function ($group) use ($expected, $ready) {
             $first = $group->first();
 
             return ! $first->order_id || $first->step > 0
-                || $group->count() === $expected->get($first->order_id.'-'.$first->product_id);
+                || $group->count() + $ready->get($first->order_id.'-'.$first->product_id, 0) === $expected->get($first->order_id.'-'.$first->product_id);
         })->keyBy(fn ($group) => $group->first()->id);
     }
 
@@ -83,10 +88,11 @@ final class WorkshopHandoffs
             ->where(fn ($q) => $q->whereNotNull('u.line_id')->orWhereNotNull('u.sewing_run_id'))
             ->where(fn ($q) => $q->whereNull('u.worker_id')->orWhere('u.worker_id', $actor))
             ->leftJoin('workshop_sewing_runs as r', 'r.id', 'u.sewing_run_id')
+            ->leftJoin('workshop_blank_profiles as bp', 'bp.id', 'u.blank_id')
             ->leftJoin('workshop_orders as o', 'o.id', 'l.order_id')
             ->orderBy('u.id')->get(['u.id', 'u.stage_id', 'u.batch_id', 'u.line_id', 'u.worker_id', 'u.step',
-                'u.sewing_run_id', 'u.location_id', 'u.help_id', 'l.order_id', 'b.product_id', 'o.customer',
-                DB::raw('COALESCE(r.label, b.label) as label')]);
+                'u.stock_pick', 'u.sewing_run_id', 'u.location_id', 'u.help_id', 'l.order_id', 'b.product_id', 'o.customer',
+                DB::raw('COALESCE(bp.label, r.label, b.label) as label')]);
 
         return $this->groups($pieces)->sortBy(fn ($group) => $group->first()->order_id ?? $group->first()->id);
     }
@@ -150,26 +156,30 @@ final class WorkshopHandoffs
         return DB::transaction(function () use ($actor, $stage, $ids, $shelf, $cutQuantity) {
             $pieces = $this->select($actor, $stage, $ids, true, $cutQuantity);
             $batches = DB::table('workshop_batches')->whereIn('id', $pieces->pluck('batch_id')->unique())->get()->keyBy('id');
-            $routes = DB::table('workshop_lines')->whereIn('id', $pieces->pluck('line_id')->filter()->unique())->pluck('work_route', 'id');
+            $lines = DB::table('workshop_lines')->whereIn('id', $pieces->pluck('line_id')->filter()->unique())
+                ->get(['id', 'work_route', 'product_id', 'options'])->keyBy('id');
             $runs = DB::table('workshop_sewing_runs')->whereIn('id', $pieces->pluck('sewing_run_id')->filter()->unique())->pluck('sewing_step', 'id');
+            $depths = DB::table('workshop_blank_profiles')->whereIn('id', $pieces->pluck('blank_id')->filter()->unique())->pluck('depth', 'id');
             $plain = DB::table('workshop_locations')->where('kind', 'plain')->whereNull('order_id')
                 ->when($shelf, fn ($q) => $q->where('id', $shelf))->orderBy('id')->lockForUpdate()->value('id');
             WorkshopStock::check((bool) $plain, 'اختر موقعًا متاحًا للمخزون السادة.');
             $bags = $locations = [];
             $packages = [];
-            foreach ($pieces->groupBy(fn ($u) => $u->batch_id.'-'.$u->line_id.'-'.$u->sewing_run_id.'-'.$u->step) as $pile) {
+            $worked = 0;
+            foreach ($pieces->groupBy(fn ($u) => $u->batch_id.'-'.$u->line_id.'-'.$u->sewing_run_id.'-'.$u->blank_id.'-'.$u->step) as $pile) {
                 $unit = $pile->first();
                 $batch = $batches[$unit->batch_id];
                 $line = $unit->line_id;
                 $run = $unit->sewing_run_id;
-                $route = $line ? json_decode($routes[$line], true, flags: JSON_THROW_ON_ERROR) : [];
+                $route = $line ? json_decode($lines[$line]->work_route, true, flags: JSON_THROW_ON_ERROR) : [];
+                $index = $unit->stock_pick ? $depths[$unit->blank_id] - 1 : $unit->step;
                 $step = match (true) {
-                    (bool) $line => $route[$unit->step] ?? null,
+                    (bool) $line => $route[$index] ?? null,
                     (bool) $run => json_decode($runs[$run], true, flags: JSON_THROW_ON_ERROR),
                     default => json_decode($batch->recipe, true, flags: JSON_THROW_ON_ERROR)[0],
                 };
                 WorkshopStock::check(($step['stage_id'] ?? null) === $stage, 'المرحلة لا تطابق أمر الإنتاج.');
-                $next = $route[$unit->step + 1]['stage_id'] ?? null;
+                $next = $route[$index + 1]['stage_id'] ?? null;
                 $location = $plain;
                 if ($next) {
                     $bags[$next] ??= DB::table('workshop_bags')->insertGetId([
@@ -183,24 +193,29 @@ final class WorkshopHandoffs
                 } elseif ($run) {
                     $locations['أمر خياطة #'.$run] = $plain;
                 }
-                $quantity = $pile->count();
-                $rate = WorkshopPay::rate($actor, $batch, $stage);
-                $materials = $this->stock->materials($step, $quantity, true);
-                DB::table('workshop_reports')->insert([
-                    'submission' => (string) Str::uuid(), 'batch_id' => $batch->id, 'stage_id' => $stage,
-                    'worker_id' => $actor, 'reported_by' => $actor, 'quantity' => $quantity,
-                    'location_id' => $next ? ($unit->location_id ?? $plain) : $location,
-                    'unit_ids' => $pile->pluck('id')->toJson(), 'status' => 'approved', 'created_at' => now(),
-                    'reviewed_at' => now(), 'rate_fils' => $rate, 'commission_fils' => $rate * $quantity,
-                    'materials' => json_encode($materials, JSON_THROW_ON_ERROR),
-                ]);
+                // Picking a sewn blank only moves the piece. Its original sewing report remains the sole charge.
+                if (! $unit->stock_pick) {
+                    $worked += $pile->count();
+                    $quantity = $pile->count();
+                    // A plain cap can now have an embroidered order's rate for the remaining work.
+                    $rate = WorkshopPay::rate($actor, $line ? $lines[$line] : $batch, $stage);
+                    $materials = $this->stock->materials($step, $quantity, true);
+                    DB::table('workshop_reports')->insert([
+                        'submission' => (string) Str::uuid(), 'batch_id' => $batch->id, 'stage_id' => $stage,
+                        'worker_id' => $actor, 'reported_by' => $actor, 'quantity' => $quantity,
+                        'location_id' => $next ? ($unit->location_id ?? $plain) : $location,
+                        'unit_ids' => $pile->pluck('id')->toJson(), 'status' => 'approved', 'created_at' => now(),
+                        'reviewed_at' => now(), 'rate_fils' => $rate, 'commission_fils' => $rate * $quantity,
+                        'materials' => json_encode($materials, JSON_THROW_ON_ERROR),
+                    ]);
+                }
                 DB::table('workshop_units')->whereIntegerInRaw('id', $pile->pluck('id'))->update([
                     'stage_id' => $next, 'worker_id' => null, 'bag_id' => $bags[$next] ?? null,
-                    'step' => $unit->step + 1, 'location_id' => $next ? null : $location,
+                    'step' => $index + 1, 'stock_pick' => false, 'location_id' => $next ? null : $location,
                 ]);
             }
-            foreach ($packages as $next => $lines) {
-                foreach ($lines as $line => $quantity) {
+            foreach ($packages as $next => $contents) {
+                foreach ($contents as $line => $quantity) {
                     DB::table('workshop_bag_lines')->insert(['bag_id' => $bags[$next], 'line_id' => $line, 'quantity' => $quantity]);
                 }
             }
@@ -210,9 +225,14 @@ final class WorkshopHandoffs
                 $locations[$cutQuantity.' قطعة · '.$spec->label] = $plain;
                 $this->stock->allocate($spec->variant);
             }
+            // Orders may have arrived while the tailor was making seasonal stock.
+            $finishedRuns = $pieces->whereNull('line_id')->whereNotNull('sewing_run_id')->pluck('batch_id');
+            foreach ($batches->only($finishedRuns->all())->pluck('variant')->unique() as $variant) {
+                $this->stock->allocate($variant);
+            }
             WorkshopOrderStatus::sync($pieces->pluck('order_id')->filter()->unique()->values()->all());
 
-            return ['bags' => array_values($bags), 'locations' => $locations];
+            return ['bags' => array_values($bags), 'locations' => $locations, 'worked' => $worked, 'picked' => $pieces->count() - $worked];
         }, 3);
     }
 

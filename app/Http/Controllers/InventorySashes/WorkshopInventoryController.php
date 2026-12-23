@@ -4,14 +4,17 @@ namespace App\Http\Controllers\InventorySashes;
 
 use App\Http\Controllers\Controller;
 use App\Models\InventorySashes\Product;
+use App\Services\InventorySashes\WorkshopBlanks;
 use App\Services\InventorySashes\WorkshopInventory;
+use App\Services\InventorySashes\WorkshopOrderStages;
 use App\Services\InventorySashes\WorkshopStock;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 class WorkshopInventoryController extends Controller
 {
-    public function __construct(private WorkshopInventory $inventory, private WorkshopStock $stock) {}
+    public function __construct(private WorkshopInventory $inventory) {}
 
     public function index()
     {
@@ -26,15 +29,25 @@ class WorkshopInventoryController extends Controller
 
     public function season()
     {
-        $products = Product::with(['colors', 'optionGroups.values'])->where('is_active', true)
-            ->where('wear_kind', 'sash')->inDisplayOrder()->get();
+        $eligible = $this->stockStages()->filter(function ($steps) {
+            $step = $steps->first();
+            if ($step && WorkshopStock::isCut($step)) {
+                $step = $steps->get(1);
+            }
+
+            return $step && WorkshopBlanks::sewing($step);
+        });
+        $products = Product::with(['colors', 'optionGroups.values', 'detailedQuestions'])->where('is_active', true)
+            ->whereIn('id', $eligible->keys())->inDisplayOrder()->get();
 
         return view('inventory_sashes.workshop.season', compact('products'));
     }
 
     public function sew(Request $request)
     {
-        $data = $request->validate(WorkshopController::SPEC + ['submission' => 'required|uuid']);
+        $data = $request->validate(WorkshopController::SPEC + [
+            'submission' => 'required|uuid', 'answers' => 'sometimes|array', 'answers.*' => 'nullable|string|max:50',
+        ]);
         $id = $this->inventory->sew($data, $request->user()->id);
 
         return redirect()->route('workshop.inventory')->with('success', 'أمر خياطة المخزون رقم '.$id.' متاح للحجز.');
@@ -49,11 +62,18 @@ class WorkshopInventoryController extends Controller
         if ($request->filled('variant')) {
             $variant = $request->query('variant');
             abort_unless(is_string($variant) && preg_match('/^[a-f0-9]{64}$/D', $variant), 404);
-            $item = DB::table('workshop_batches')->where('variant', $variant)->first();
+            $profile = DB::table('workshop_blank_profiles')->where('variant', $variant)->first();
+            $item = $profile ? DB::table('workshop_batches as b')->join('workshop_units as u', 'u.batch_id', 'b.id')
+                ->where('u.blank_id', $profile->id)->first(['b.*'])
+                : DB::table('workshop_batches')->where('variant', $variant)->first();
+            if ($item && $profile) {
+                $item->variant = $variant;
+                $item->label = $profile->label;
+            }
             abort_unless($item, 404);
             if ($request->filled('location')) {
                 abort_unless($location, 404);
-                $count = $this->stock->available($item->variant)->where('u.location_id', $location->id)->count();
+                $count = $this->inventory->freeOnShelf($item->variant, $location->id)->count();
             }
         } elseif ($request->filled('line')) {
             $item = DB::table('workshop_lines')->find($request->integer('line'));
@@ -62,17 +82,46 @@ class WorkshopInventoryController extends Controller
             $prefill = ['line' => $item];
         }
         $products = $count === null
-            ? Product::with(['colors', 'optionGroups.values'])->select('products.*')
+            ? Product::with(['colors', 'optionGroups.values', 'detailedQuestions'])->select('products.*')
                 ->selectSub(DB::table('product_stages')->selectRaw('1')->whereColumn('product_id', 'products.id')->limit(1), 'has_route')
                 ->where('is_active', true)->inDisplayOrder()->get()
             : collect();
 
-        return view('inventory_sashes.workshop.inventory-form', compact('shelves', 'location', 'count', 'prefill', 'products'));
+        $stockStages = $count === null && config('workshop.self_service', true) ? $this->stockStages() : collect();
+
+        return view('inventory_sashes.workshop.inventory-form', compact('shelves', 'location', 'count', 'prefill', 'products', 'stockStages'));
+    }
+
+    private function stockStages(): Collection
+    {
+        // A conditional personalisation stage only blocks later stock stages when its option is selected.
+        return DB::table('product_stages as ps')->join('production_stages as s', 's.id', 'ps.stage_id')
+            ->leftJoin('workshop_conditions as c', fn ($join) => $join->on('ps.product_id', 'c.product_id')->on('ps.stage_id', 'c.stage_id'))
+            ->orderBy('ps.position')->get(['ps.product_id', 's.id', 's.name_ar', 's.code', 's.is_active', 'c.option_id'])
+            ->groupBy('product_id')->map(function ($steps) {
+                $allowed = collect();
+                $exclude = [];
+                foreach ($steps as $stage) {
+                    if (! $stage->is_active || WorkshopOrderStages::role($stage)) {
+                        if (! $stage->option_id) {
+                            break;
+                        }
+                        $exclude[] = $stage->option_id;
+
+                        continue;
+                    }
+                    $stage->exclude = array_unique($exclude);
+                    $allowed->push($stage);
+                }
+
+                return $allowed;
+            });
     }
 
     public function store(Request $request)
     {
         $data = $request->validate([
+            'completed_stage' => 'nullable|integer|min:1', 'answers' => 'sometimes|array', 'answers.*' => 'nullable|string|max:50',
             'submission' => 'required|uuid', 'kind' => 'required|in:opening,count',
             'location_id' => $request->input('kind') === 'opening' && $request->input('location_id') === 'new'
                 ? 'required|in:new' : 'required|integer|min:1',
@@ -93,14 +142,16 @@ class WorkshopInventoryController extends Controller
 
     public function units(string $variant)
     {
+        $profile = DB::table('workshop_blank_profiles')->where('variant', $variant)->first();
         $units = DB::table('workshop_units as u')->join('workshop_batches as b', 'b.id', 'u.batch_id')
+            ->leftJoin('workshop_blank_profiles as bp', 'bp.id', 'u.blank_id')
             ->leftJoin('workshop_sewing_runs as run', 'run.id', 'u.sewing_run_id')
             ->leftJoin('workshop_lines as l', 'l.id', 'u.line_id')->leftJoin('workshop_orders as o', 'o.id', 'l.order_id')
             ->leftJoin('production_stages as s', 's.id', 'u.stage_id')
             ->leftJoin('workshop_stock_entries as e', 'e.batch_id', 'b.id')
             ->leftJoin('workshop_stock_entries as w', 'w.id', 'u.withdrawal_id')
-            ->where('b.variant', $variant)
-            ->select('u.*', 'b.label', 'run.label as sewn_label', 'b.created_at', 'l.order_id', 'o.dispatched_at', 's.name_ar',
+            ->when($profile, fn ($q) => $q->where('u.blank_id', $profile->id), fn ($q) => $q->where('b.variant', $variant))
+            ->select('u.*', 'b.label', 'bp.label as blank_label', 'run.label as sewn_label', 'b.created_at', 'l.order_id', 'o.dispatched_at', 's.name_ar',
                 'e.kind', 'e.location_id as initial_location', 'w.created_at as removed_at')
             ->orderByRaw('u.withdrawal_id IS NOT NULL, u.picked_at IS NOT NULL')->orderByDesc('u.id')->paginate(25);
         abort_if($units->isEmpty(), 404);
@@ -120,6 +171,6 @@ class WorkshopInventoryController extends Controller
             }
         }
 
-        return view('inventory_sashes.workshop.inventory-units', compact('units', 'places', 'steps'));
+        return view('inventory_sashes.workshop.inventory-units', compact('units', 'places', 'steps', 'profile'));
     }
 }

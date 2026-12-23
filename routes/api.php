@@ -39,6 +39,7 @@ Route::middleware('auth:sanctum')->get('/user', function (Request $request) {
 });
 
 Route::prefix('v1')->name('api.')->group(function () {
+    Route::get('sashes/storefront', [SashGraduationWearController::class, 'storefront'])->name('sashes.storefront');
     Route::get('sashes/accessories', [SashAccessoriesController::class, 'index'])->name('sashes.accessories.index');
     Route::get('sashes/accessories/{product}/image', [SashAccessoriesController::class, 'image'])
         ->whereNumber('product')->name('sashes.accessories.image');

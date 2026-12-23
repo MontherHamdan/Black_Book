@@ -44,7 +44,17 @@
     @endsection
 @endif
 @section('workshop_content')
-@if($p['admin'])
+@if(isset($tasks) && ($manager || $employeeDesk) && !isset($activeGroup))
+    <section class="ws-row">
+        @if(request()->attributes->get('workshopCutOnly'))
+            <a class="ws-button" href="{{ route('workshop.bags') }}"><i class="mdi mdi-content-cut" aria-hidden="true"></i> أوامر القص</a>
+        @else
+            <a class="ws-button" href="{{ route('workshop.bags') }}"><i class="mdi mdi-qrcode-scan" aria-hidden="true"></i> حجز الطلبات واستلام الأكياس</a>
+        @endif
+        <p>تابع الشغل الجديد وسلّم الطلبات المنجزة من هنا.</p>
+    </section>
+@endif
+@if($p['admin'] || in_array($view, ['help', 'answered'], true))
     @unless(isset($tasks))
         <nav class="ws-tabs" aria-label="أقسام المشغل">
             @php($tabs = isset($tickets) ? ['help'=>'بانتظار الرد', 'answered'=>'الردود السابقة'] : ['approvals'=>'بانتظار الاعتماد', 'reports'=>'سجل الإنجازات'])
@@ -69,18 +79,25 @@
     </section>
 </div>
 @endif
-@if(isset($tickets) && ($p['admin'] || $employeeDesk || $tickets->count()))
+@if(isset($tickets) && ($p['follow'] || $employeeDesk || $tickets->count()))
 <section id="help" class="stack">
     <h2>{{ $p['follow'] ? 'متابعة طلبات المساعدة' : 'أسئلتي وردود المتابعة' }}</h2>
     @forelse($tickets as $ticket)
         <div class="entry stack">
             <div class="ws-row"><b>{{ $ticket->name }} · {{ $ticket->name_ar }}</b> أمر #{{ $ticket->batch_id }} · {{ $ticket->label }}
-                @if($ticket->order_id && $p['follow'])<a href="{{ route('workshop.order',$ticket->order_id) }}">الطلب #{{ $ticket->order_id }}</a>@endif
+                @if($ticket->order_id)
+                    @if($p['follow'])
+                        <a href="{{ route('workshop.order',$ticket->order_id) }}">الطلب #{{ $ticket->order_id }}</a>
+                    @else
+                        <span>الطلب #{{ $ticket->order_id }}</span>
+                    @endif
+                    <span>البند #{{ $ticket->line_id }}</span>
+                @endif
                 <span @class(['tag','warn'=>!$ticket->answered_at])>{{ $ticket->answered_at ? 'تم الرد' : 'بانتظار المتابعة' }}</span>
             </div>
             <p>القطع {{ implode('، ',json_decode($ticket->unit_ids,true)) }}</p>
             @if($ticket->details && $p['follow'])<div class="copy">{{ $ticket->details }}</div>@endif
-            <div class="copy">{{ $ticket->question }}</div>
+            <div class="copy"><b>السؤال</b> · {{ $ticket->question }}</div>
             @if($ticket->answered_at)<div class="notice copy">{{ $ticket->answer }}</div>
             @elseif($p['follow'])
                 <form method="post" action="{{ route('workshop.answer',$ticket->id) }}" class="fields">@csrf
@@ -127,9 +144,10 @@
     @forelse($reports as $report)
         <div class="ws-row entry">
             <div><b>{{ $report->name }} · {{ $report->name_ar }} × {{ $report->quantity }}</b>
-                <p>أمر #{{ $report->batch_id }} · {{ $report->label }} · {{ $report->stand }} {{ $report->shelf }}</p>
+                <p>أمر #{{ $report->batch_id }} · {{ $report->label }} @if(!$report->reviewed_at || $report->reviewer) · {{ $report->stand }} {{ $report->shelf }} @endif</p>
                 <small>سجّله {{ $report->reporter }} · {{ $report->created_at }}
-                    @if($report->reviewed_at) · راجعه {{ $report->reviewer }} · {{ $report->reviewed_at }} @endif
+                    @if($report->reviewed_at && !$report->reviewer) · احتُسب تلقائيًا عند الإنجاز
+                    @elseif($report->reviewed_at) · راجعه {{ $report->reviewer }} · {{ $report->reviewed_at }} @endif
                 </small>
                 @if($manager && $report->materials && json_decode($report->materials,true))
                     <details><summary>المواد المخصومة</summary>

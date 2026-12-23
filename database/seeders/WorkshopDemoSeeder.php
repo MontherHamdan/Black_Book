@@ -60,6 +60,18 @@ class WorkshopDemoSeeder extends Seeder
 
     public function run(): void
     {
+        // These fixtures demonstrate the supervised flow, including pending reviews.
+        $current = config('workshop.self_service', true);
+        config(['workshop.self_service' => false]);
+        try {
+            $this->seedSupervisedOrders();
+        } finally {
+            config(['workshop.self_service' => $current]);
+        }
+    }
+
+    private function seedSupervisedOrders(): void
+    {
         $db = DB::connection();
         if (! app()->environment('local', 'testing') || ($db->getDriverName() !== 'sqlite'
             && ! in_array($db->getConfig('host'), ['localhost', '127.0.0.1', '::1'], true))) {

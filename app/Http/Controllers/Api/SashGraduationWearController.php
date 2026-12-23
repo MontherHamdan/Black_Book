@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\InventorySashes\Product;
+use App\Models\Setting;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -12,6 +13,12 @@ use Symfony\Component\HttpFoundation\Response;
 
 class SashGraduationWearController extends Controller
 {
+    public function storefront(): JsonResponse
+    {
+        return response()->json(['visible' => Setting::sashStorefrontVisible()])
+            ->header('Cache-Control', 'no-store');
+    }
+
     public function index(Request $request): JsonResponse
     {
         $query = $this->products()->inDisplayOrder();

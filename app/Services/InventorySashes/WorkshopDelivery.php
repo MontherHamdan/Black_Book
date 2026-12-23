@@ -91,7 +91,7 @@ class WorkshopDelivery
             $location = (object) $input;
             $name = $input['customer'];
             $phone = $input['phone'];
-            $second = '';
+            $second = $input['second_phone'] ?? '';
         }
         if ($target === 'university') {
             $table = ! $group && $input['institution_type'] === 'college' ? 'diplomas' : 'universities';
@@ -165,7 +165,7 @@ class WorkshopDelivery
                     'أكمل إعدادات حساب شركة التوصيل أولًا.');
                 $destination = json_decode($members->first()->destination, true, flags: JSON_THROW_ON_ERROR);
                 if (! $shipment && ! $destination['region']) {
-                    $destination = self::destination($destination + ['delivery_target' => 'university', 'customer' => $candidate->customer]);
+                    $destination = self::destination($destination + ['delivery_target' => 'university', 'customer' => $candidate->customer, 'second_phone' => $candidate->second_phone]);
                     if ($destination['region']) {
                         DB::table('workshop_orders')->where('id', $id)->update([
                             'destination' => json_encode($destination, JSON_THROW_ON_ERROR), 'address' => $destination['address'],
@@ -173,7 +173,7 @@ class WorkshopDelivery
                     }
                 }
                 WorkshopStock::check((bool) $destination['region'], 'اربط الجامعة أو الكلية بمنطقة التوصيل قبل إصدار البوليصة.');
-                $total = $members->sum(fn ($o) => $o->subtotal_cents - $o->discount_cents);
+                $total = $members->sum(fn ($o) => WorkshopPayment::due($o));
                 $invoice = $shipment ? 'WS-G-'.$shipment : 'WS-'.$id;
                 $cancellation = DB::table('workshop_waybill_cancellations')->where('reference_order_id', $ids->first())->max('id');
                 if ($cancellation) {

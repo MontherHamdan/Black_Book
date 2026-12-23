@@ -22,6 +22,7 @@ class WorkspaceSelectionTest extends TestCase
             'database.connections.sqlite.database' => ':memory:',
         ]);
         DB::purge('sqlite');
+        (require database_path('migrations/2026_03_14_223501_create_settings_table.php'))->up();
 
         Schema::create('users', function (Blueprint $table) {
             $table->id();
@@ -115,6 +116,29 @@ class WorkspaceSelectionTest extends TestCase
             ->assertSee(route('workspace.select'))
             ->assertSee(route('admin.dashboard'))
             ->assertDontSee('Notebook Binding');
+    }
+
+    public function test_storefront_defaults_to_notebooks_and_only_admins_can_change_the_public_homepage(): void
+    {
+        $public = '/api/v1/sashes/storefront';
+        $update = route('inventory-sashes.storefront.update');
+        $dashboard = route('inventory-sashes.dashboard');
+        $this->getJson($public)->assertOk()->assertExactJson(['visible' => false])
+            ->assertHeader('Cache-Control', 'no-store, private');
+        $this->put($update, ['visible' => '1'])->assertRedirect(route('auth.login'));
+        $this->actingAs($this->createUser(User::ROLE_WORKSHOP))->put($update, ['visible' => '1'])->assertForbidden();
+        $this->actingAs($this->createUser(User::ROLE_SUPERVISOR))->put($update, ['visible' => '1'])->assertForbidden();
+
+        $this->actingAs($this->createUser('admin', true));
+        $this->putJson($update, ['visible' => 'bad'])->assertJsonValidationErrors('visible');
+        $this->get($dashboard)->assertOk()->assertSee('إظهار الأوشحة والمستلزمات')->assertSee($update);
+        foreach (['1', '1', '0'] as $value) {
+            $this->put($update, ['visible' => $value])->assertRedirect($dashboard)->assertSessionHasNoErrors();
+            $this->getJson($public)->assertOk()->assertExactJson(['visible' => $value === '1']);
+            $this->get($dashboard)->assertOk()
+                ->assertSee($value === '1' ? 'إخفاء الأوشحة والمستلزمات' : 'إظهار الأوشحة والمستلزمات');
+        }
+        $this->assertDatabaseCount('settings', 1);
     }
 
     public function test_inventory_sashes_language_persists_and_localizes_stock_forms(): void

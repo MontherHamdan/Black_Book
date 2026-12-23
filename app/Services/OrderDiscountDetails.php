@@ -63,7 +63,7 @@ class OrderDiscountDetails
             $prices = [
                 'original_price' => $order->subtotal_cents / 100,
                 'discount_amount' => $order->discount_cents / 100,
-                'applied_price' => ($order->subtotal_cents - $order->discount_cents) / 100,
+                'applied_price' => \App\Services\InventorySashes\WorkshopPayment::total($order) / 100,
             ];
             $details[$order->id] = ['code' => $order->coupon ?? $code->discount_code]
                 + $this->details($code, $group, $prices, $order->shipment_id !== null);

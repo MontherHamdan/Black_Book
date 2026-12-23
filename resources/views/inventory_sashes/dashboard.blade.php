@@ -25,6 +25,22 @@
         @endif
     </div>
 
+    <section class="card storefront-setting" aria-labelledby="storefront-heading">
+        <div>
+            <h2 id="storefront-heading"><i class="mdi mdi-storefront-outline" aria-hidden="true"></i>{{ __('inventory_sashes.storefront') }}</h2>
+            <p>{{ __($storefrontVisible ? 'inventory_sashes.storefront_enabled' : 'inventory_sashes.storefront_disabled') }}</p>
+        </div>
+        <form action="{{ route('inventory-sashes.storefront.update') }}" method="post">
+            @csrf
+            @method('PUT')
+            <input type="hidden" name="visible" value="{{ $storefrontVisible ? 0 : 1 }}">
+            <button type="submit" @class(['home-button', 'secondary' => $storefrontVisible])>
+                <i class="mdi {{ $storefrontVisible ? 'mdi-eye-off-outline' : 'mdi-eye-outline' }}" aria-hidden="true"></i>
+                {{ __($storefrontVisible ? 'inventory_sashes.storefront_hide' : 'inventory_sashes.storefront_show') }}
+            </button>
+        </form>
+    </section>
+
     @if($counts)
         <div class="home-counts">
             @foreach([
@@ -88,6 +104,7 @@
                 @foreach([
                     ['production', 'factory', route('workshop.production')],
                     ['inventory', 'package-variant-closed', route('workshop.inventory')],
+                    ['bags', 'qrcode-scan', route('workshop.bags')],
                     ['tasks', 'account-group-outline', route('workshop.index')],
                     ['locations', 'layers-outline', route('workshop.locations')],
                     ['staff', 'account-cash-outline', route('workshop.staff')],

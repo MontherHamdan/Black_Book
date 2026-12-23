@@ -13,6 +13,8 @@
 @php
     $access = request()->attributes->get('workshop');
     $isAdmin = auth()->user()->isAdmin();
+    $actingAsEmployee = request()->attributes->get('workshopImpersonating', false);
+    $switchLabel = __('inventory_sashes.'.($actingAsEmployee ? 'switch_employee' : 'enter_employee'));
     $home = route($isAdmin ? 'inventory-sashes.dashboard' : 'workshop.index');
 @endphp
 <body data-sash-no-results="{{ __('inventory_sashes.no_matching_results') }}">
@@ -23,6 +25,17 @@
         <div class="content-page">
             <div class="content">
                 <div class="container-fluid">
+                    @if($actingAsEmployee)
+                        <div class="employee-session d-print-none">
+                            <div>
+                                <strong>{{ __('inventory_sashes.employee_active', ['name' => auth()->user()->name]) }}</strong>
+                                <span>{{ __('inventory_sashes.employee_live') }}</span>
+                            </div>
+                            <button type="button" data-switch-employee aria-haspopup="dialog">
+                                <i class="mdi mdi-account-switch-outline" aria-hidden="true"></i> {{ $switchLabel }}
+                            </button>
+                        </div>
+                    @endif
                     @yield('content')
                 </div>
             </div>
@@ -31,6 +44,9 @@
         </div>
     </div>
 
+    @if($isAdmin || $actingAsEmployee)
+        @include('inventory_sashes.employee-switch')
+    @endif
     @include('admin.rightSideBar')
     <div class="rightbar-overlay"></div>
 

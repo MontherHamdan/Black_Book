@@ -35,8 +35,13 @@
             <input type="hidden" name="submission" value="{{ old('submission',Str::uuid()) }}">
             @include('inventory_sashes.workshop.products',['sale'=>false])
             <div class="ws-row">
+                @if(config('workshop.self_service', true))
+                    <p>تُخصم مواد القص عند إنهاء الشغل وتُحجز الكمية للطلبات الأقدم أولًا.</p>
+                    <button class="push">إنشاء أمر قص</button>
+                @else
                 <p>تُخصم المواد من المخزون عند اعتماد الكمية المنجزة في كل مرحلة.</p>
                 <button class="push">إنشاء الأمر وتوزيع العمل <i class="mdi mdi-arrow-left" aria-hidden="true"></i></button>
+                @endif
             </div>
         </form>
     @endif

@@ -2,8 +2,13 @@
 @if($tasks->isEmpty())
     <div class="job-empty">
         <i class="mdi mdi-check-circle-outline" aria-hidden="true"></i>
-        <h2>لا توجد مهام جاهزة الآن</h2>
-        <p>تظهر القطع هنا عندما تصل إلى مرحلتك وتُسند إليك.</p>
+        @if(config('workshop.self_service', true))
+            <h2>لا توجد مهام موزّعة بالطريقة السابقة</h2>
+            <a href="{{ route('workshop.bags') }}">{{ request()->attributes->get('workshopCutOnly') ? 'متابعة أوامر القص' : 'افتح الحجز والأكياس لمتابعة الطلبات الجديدة' }}</a>
+        @else
+            <h2>لا توجد مهام جاهزة الآن</h2>
+            <p>تظهر القطع هنا عندما تصل إلى مرحلتك وتُسند إليك.</p>
+        @endif
     </div>
 @elseif(!$activeGroup)
     @include('inventory_sashes.workshop.employee-categories')

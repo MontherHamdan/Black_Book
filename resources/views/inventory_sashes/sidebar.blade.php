@@ -4,6 +4,10 @@
         $menu[] = ['inventory_sashes.home', 'view-dashboard-outline', $home, request()->routeIs('inventory-sashes.dashboard')];
     }
     $menu[] = ['workshop.workshop'];
+    if ($isAdmin || request()->attributes->get('workshopBags')) {
+        $cutOnly = request()->attributes->get('workshopCutOnly');
+        $menu[] = [$cutOnly ? 'أوامر القص' : 'workshop.bags', $cutOnly ? 'content-cut' : 'qrcode-scan', route('workshop.bags'), request()->routeIs('workshop.bags*', 'workshop.season*')];
+    }
     if ($isAdmin || array_filter($access)) {
         $menu[] = ['workshop.orders', 'clipboard-list-outline', route('workshop.orders'), request()->routeIs('workshop.orders', 'workshop.order', 'workshop.order.new')];
     }
@@ -11,13 +15,16 @@
         $menu[] = ['workshop.production', 'factory', route('workshop.production'), request()->routeIs('workshop.production', 'workshop.production.new')];
         $menu[] = ['workshop.inventory', 'package-variant-closed', route('workshop.inventory'), request()->routeIs('workshop.inventory*')];
     }
+    $current = request()->routeIs('workshop.index') ? request('view', 'tasks') : null;
+    $onHelp = ($isAdmin || $access['follow']) && in_array($current, ['help', 'answered'], true);
     if ($isAdmin) {
-        $current = request()->routeIs('workshop.index') ? request('view', 'tasks') : null;
         $menu[] = ['workshop.tasks', 'account-group-outline', route('workshop.index', ['view' => 'tasks']), in_array($current, ['tasks', 'unassigned', 'assigned'], true)];
         $menu[] = ['workshop.reviews', 'clipboard-check-outline', route('workshop.index', ['view' => 'approvals']), in_array($current, ['approvals', 'reports'], true)];
-        $menu[] = ['workshop.help', 'help-circle-outline', route('workshop.index', ['view' => 'help']), in_array($current, ['help', 'answered'], true)];
     } else {
-        $menu[] = ['المهام والمتابعة', 'format-list-checks', $home, request()->routeIs('workshop.index')];
+        $menu[] = ['المهام والمتابعة', 'format-list-checks', $home, request()->routeIs('workshop.index') && !$onHelp];
+    }
+    if ($isAdmin || $access['follow']) {
+        $menu[] = ['workshop.help', 'help-circle-outline', route('workshop.index', ['view' => 'help']), $onHelp];
     }
     if ($isAdmin || $access['supervise'] || $access['follow']) {
         $menu[] = ['workshop.locations', 'layers-outline', route('workshop.locations'), request()->routeIs('workshop.locations')];
@@ -48,6 +55,12 @@
             <strong>{{ auth()->user()->name }}</strong>
             <div class="left-user-info">{{ $isAdmin ? __('inventory_sashes.admin') : 'فريق المشغل' }}</div>
         </div>
+        @if($isAdmin || $actingAsEmployee)
+            <button type="button" class="employee-toggle" data-switch-employee aria-haspopup="dialog" aria-label="{{ $switchLabel }}" title="{{ $switchLabel }}">
+                <i class="mdi mdi-account-switch-outline" aria-hidden="true"></i>
+                <span>{{ $switchLabel }}</span>
+            </button>
+        @endif
         <nav id="sidebar-menu" aria-label="{{ __('inventory_sashes.navigation') }}">
             <ul id="side-menu">
                 @foreach($menu as $entry)

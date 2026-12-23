@@ -65,92 +65,7 @@ class WorkshopOrders
         $files = [];
         try {
             return DB::transaction(function () use ($input, $user, &$files) {
-                $web = $user === null;
-                $checkout = $web || isset($input['code']) || isset($input['delivery_target']) || isset($input['expected_cents']);
-                $code = $this->pricing->code($input['code'] ?? null, true);
-                $ids = array_merge(array_column($input['lines'], 'product_id'), $input['gifts'] ?? []);
-                $products = Product::whereIn('id', $ids)
-                    ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
-                $staff = $web ? null : DB::table('workshop_staff')->where('user_id', $user->id)->where('active', true)->lockForUpdate()->first();
-                abort_unless($web || $user->isAdmin() || $staff?->sales, 403);
-                $previous = DB::table('workshop_orders')->where('submission', $input['submission'])->lockForUpdate()->first();
-                if ($previous) {
-                    abort_unless($previous->created_by === $user?->id && (! $web || $previous->phone === $input['phone']), 403);
-
-                    return $previous->id;
-                }
-                $meta = [];
-                if ($checkout) {
-                    $group = $code?->is_group ?? false;
-                    WorkshopStock::check($group || in_array($input['delivery_target'] ?? null, ['home', 'university'], true),
-                        'اختر عنوان التوصيل أو أدخل كود المجموعة.');
-                    $destination = WorkshopDelivery::destination($input, $code);
-                    $input['address'] = $destination['address'];
-                    $gifts = [];
-                    foreach ($input['gifts'] ?? [] as $gift) {
-                        $product = $products->get($gift);
-                        WorkshopStock::check($product?->is_active && $product->product_type === 'accessory', 'راجع اختيار الهدايا.');
-                        $gifts[] = ['id' => $product->id, 'name' => $product->name];
-                    }
-                    $meta = [
-                        'destination' => json_encode($destination, JSON_THROW_ON_ERROR), 'email' => $input['email'] ?? null,
-                        'student' => $input['student'] ?? null, 'gifts' => json_encode($gifts, JSON_THROW_ON_ERROR),
-                        'discount_code_id' => $code?->id, 'is_group' => $group, 'coupon' => $code?->discount_code,
-                    ];
-                }
-                $subtotal = 0;
-                $wear = [];
-                $order = DB::table('workshop_orders')->insertGetId($meta + [
-                    'customer' => $input['customer'], 'phone' => $input['phone'], 'address' => $input['address'],
-                    'submission' => $input['submission'], 'created_by' => $user?->id, 'created_at' => now(),
-                    'commission_fils' => $staff?->sales && $staff->pay_type !== 'salary' ? $staff->order_fils : 0,
-                ]);
-                $variants = [];
-                foreach ($input['lines'] as $line) {
-                    $product = $products->get($line['product_id']);
-                    WorkshopStock::check((bool) $product, 'اختر منتجًا متاحًا.');
-                    if ($web) {
-                        WorkshopStock::check(in_array($product->product_type, Product::TYPES, true), 'المنتج غير متاح في المتجر.');
-                        if ($product->product_type === 'graduation_wear') {
-                            WorkshopStock::check(! isset($wear[$product->id]) && (int) $line['quantity'] === 1, 'راجع قطع التخرج المختارة.');
-                            $wear[$product->id] = true;
-                        }
-                    }
-                    [$record, $route] = $this->prepareLine($product, $line, $web, $checkout, $files);
-                    $subtotal += $record['unit_cents'] * $record['quantity'];
-                    $id = DB::table('workshop_lines')->insertGetId($record + ['order_id' => $order]);
-                    if ($route['stock_steps'] === 0) {
-                        $this->produceDirect($id, $record, $route, $user?->id);
-                    } else {
-                        $variants[$record['variant']] = true;
-                    }
-                }
-                if ($checkout) {
-                    WorkshopStock::check(! $web || (count($wear) >= 1 && count($wear) <= 4), 'اختر من قطعة إلى أربع قطع تخرّج.');
-                    $discount = 0;
-                    if ($code?->is_group) {
-                        // The newly inserted student is already in this count.
-                        DB::table('workshop_orders')->where('id', $order)->update(['subtotal_cents' => $subtotal]);
-                        $this->pricing->reprice($code);
-                        $discount = DB::table('workshop_orders')->where('id', $order)->value('discount_cents');
-                    } else {
-                        $discount = $code ? $this->pricing->discount($subtotal, $code) : 0;
-                        DB::table('workshop_orders')->where('id', $order)
-                            ->update(['subtotal_cents' => $subtotal, 'discount_cents' => $discount]);
-                    }
-                    if (($web || isset($input['expected_cents'])) && (int) $input['expected_cents'] !== $subtotal - $discount) {
-                        throw ValidationException::withMessages([
-                            'expected_cents' => 'تغيّر السعر. راجع المجموع قبل تأكيد الطلب مجددًا.',
-                        ]);
-                    }
-                }
-                foreach ($variants as $variant => $_) {
-                    $this->stock->allocate($variant, $order);
-                }
-
-                WorkshopOrderStatus::sync([$order]);
-
-                return $order;
+                return $this->persist($input, $user, $files);
             });
         } catch (\Throwable $e) {
             Storage::disk('local')->delete($files);
@@ -158,12 +73,186 @@ class WorkshopOrders
         }
     }
 
+    /** One commit for the parent, all students, files and allocations. No phantom billable parent. */
+    public function createSet(array $parent, array $members, User $actor): int
+    {
+        $files = [];
+        try {
+            return DB::transaction(function () use ($parent, $members, $actor, &$files) {
+                $inserted = DB::table('workshop_order_sets')->insertOrIgnore([
+                    'submission' => $parent['submission'], 'name' => $parent['name'],
+                    'created_by' => $actor->id, 'confirmed_at' => now(),
+                ]);
+                $set = DB::table('workshop_order_sets')->where('submission', $parent['submission'])->lockForUpdate()->sole();
+                abort_unless($set->created_by === $actor->id, 403);
+                if (! $inserted) {
+                    return DB::table('workshop_orders')->where('order_set_id', $set->id)->min('id');
+                }
+                $code = $this->pricing->code($members[0]['code'] ?? null, true);
+                $inputs = [];
+                foreach ($members as $member) {
+                    WorkshopStock::check(($member['code'] ?? null) === ($members[0]['code'] ?? null), 'اختر كوداً واحداً للطلب الرئيسي.');
+                    $id = $this->persist($member, $actor, $files, $set->id);
+                    $inputs[$id] = $member;
+                }
+                // Apply the final tier once, after the complete set has been inserted.
+                if ($code?->is_group) {
+                    $this->pricing->reprice($code);
+                }
+                $prices = $payments = [];
+                $rows = DB::table('workshop_orders')->where('order_set_id', $set->id)->orderBy('id')->get();
+                foreach ($rows as $i => $row) {
+                    $input = $inputs[$row->id];
+                    $discount = $code && ! $code->is_group ? $this->pricing->discount($row->subtotal_cents, $code) : $row->discount_cents;
+                    $catalog = $row->subtotal_cents - $discount;
+                    WorkshopStock::check($catalog === (int) $input['expected_cents'], 'تغيّر سعر الطلب '.($i + 1).'، راجع السعر والكود.');
+                    $payment = WorkshopPayment::fields($input, $catalog);
+                    $prices[$row->id] = $payment['agreed_cents'] ?? $catalog;
+                    $payments[$row->id] = $payment + ['discount_cents' => $discount];
+                }
+                if (isset($parent['total'])) {
+                    $amount = $this->pricing->cents($parent['total']);
+                    if (! empty($parent['approve_total'])) {
+                        $shares = WorkshopPayment::allocateTotal($amount, $prices, $payments);
+                        DB::table('workshop_order_sets')->where('id', $set->id)->update([
+                            'approved_total_cents' => $amount,
+                            'confirmed_prices' => json_encode($prices, JSON_THROW_ON_ERROR),
+                        ]);
+                        foreach ($shares as $id => $share) {
+                            $payments[$id]['agreed_cents'] = $share;
+                        }
+                    } else {
+                        WorkshopStock::check($amount === array_sum($prices), 'اعتمد السعر الإجمالي من الملخّص لحفظه مع فرق السعر.');
+                    }
+                }
+                foreach ($payments as $id => $payment) {
+                    DB::table('workshop_orders')->where('id', $id)->update($payment);
+                }
+
+                return $rows->first()->id;
+            });
+        } catch (\Throwable $e) {
+            Storage::disk('local')->delete($files);
+            throw $e;
+        }
+    }
+
+    private function persist(array $input, ?User $user, array &$files, ?int $setId = null): int
+    {
+        $web = $user === null;
+        $checkout = $web || isset($input['code']) || isset($input['delivery_target']) || isset($input['expected_cents'])
+            || isset($input['agreed']) || isset($input['deposit']) || ! empty($input['deposit_paid']);
+        $code = $this->pricing->code($input['code'] ?? null, true);
+        $ids = array_merge(array_column($input['lines'], 'product_id'), $input['gifts'] ?? []);
+        $products = Product::whereIn('id', $ids)
+            ->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+        $staff = $web ? null : DB::table('workshop_staff')->where('user_id', $user->id)->where('active', true)->lockForUpdate()->first();
+        abort_unless($web || $user->isAdmin() || $staff?->sales, 403);
+        $previous = DB::table('workshop_orders')->where('submission', $input['submission'])->lockForUpdate()->first();
+        if ($previous) {
+            abort_unless($previous->created_by === $user?->id && (! $web || $previous->phone === $input['phone']), 403);
+
+            return $previous->id;
+        }
+        $meta = [];
+        if ($checkout) {
+            $group = $code?->is_group ?? false;
+            WorkshopStock::check($group || in_array($input['delivery_target'] ?? null, ['home', 'university'], true),
+                'اختر عنوان التوصيل أو أدخل كود المجموعة.');
+            $destination = WorkshopDelivery::destination($input, $code);
+            $input['address'] = $destination['address'];
+            $gifts = [];
+            foreach ($input['gifts'] ?? [] as $gift) {
+                $product = $products->get($gift);
+                WorkshopStock::check($product?->is_active && $product->product_type === 'accessory', 'راجع اختيار الهدايا.');
+                $gifts[] = ['id' => $product->id, 'name' => $product->name];
+            }
+            $meta = [
+                'destination' => json_encode($destination, JSON_THROW_ON_ERROR), 'email' => $input['email'] ?? null,
+                'student' => $input['student'] ?? null, 'gifts' => json_encode($gifts, JSON_THROW_ON_ERROR),
+                'discount_code_id' => $code?->id, 'is_group' => $group, 'coupon' => $code?->discount_code,
+            ];
+        }
+        if (! $web) {
+            $meta['second_phone'] = $input['second_phone'] ?? null;
+            if ($setId) {
+                $meta['order_set_id'] = $setId;
+                $meta['member_confirmed_at'] = now();
+            }
+        }
+        $subtotal = 0;
+        $wear = [];
+        $order = DB::table('workshop_orders')->insertGetId($meta + [
+            'customer' => $input['customer'], 'phone' => $input['phone'], 'address' => $input['address'],
+            'submission' => $input['submission'], 'created_by' => $user?->id, 'created_at' => now(),
+            'commission_fils' => $staff?->sales && $staff->pay_type !== 'salary' ? $staff->order_fils : 0,
+        ]);
+        $variants = [];
+        foreach ($input['lines'] as $line) {
+            $product = $products->get($line['product_id']);
+            WorkshopStock::check((bool) $product, 'اختر منتجًا متاحًا.');
+            if ($web) {
+                WorkshopStock::check(in_array($product->product_type, Product::TYPES, true), 'المنتج غير متاح في المتجر.');
+                if ($product->product_type === 'graduation_wear') {
+                    WorkshopStock::check(! isset($wear[$product->id]) && (int) $line['quantity'] === 1, 'راجع قطع التخرج المختارة.');
+                    $wear[$product->id] = true;
+                }
+            }
+            [$record, $route] = $this->prepareLine($product, $line, $web, $checkout, $files);
+            $subtotal += $record['unit_cents'] * $record['quantity'];
+            $id = DB::table('workshop_lines')->insertGetId($record + ['order_id' => $order]);
+            if ($route['stock_steps'] === 0) {
+                $this->produceDirect($id, $record, $route, $user?->id);
+            } else {
+                $variants[$record['variant']] = true;
+            }
+        }
+        if ($checkout) {
+            WorkshopStock::check(! $web || (count($wear) >= 1 && count($wear) <= 4), 'اختر من قطعة إلى أربع قطع تخرّج.');
+            $discount = 0;
+            if ($code?->is_group && ! $setId) {
+                // The newly inserted student is already in this count.
+                DB::table('workshop_orders')->where('id', $order)->update(['subtotal_cents' => $subtotal]);
+                $this->pricing->reprice($code);
+                $discount = DB::table('workshop_orders')->where('id', $order)->value('discount_cents');
+            } else {
+                $discount = $code && ! $setId ? $this->pricing->discount($subtotal, $code) : 0;
+                DB::table('workshop_orders')->where('id', $order)
+                    ->update(['subtotal_cents' => $subtotal, 'discount_cents' => $discount]);
+            }
+            if (! $setId && ($web || isset($input['expected_cents'])) && (int) $input['expected_cents'] !== $subtotal - $discount) {
+                throw ValidationException::withMessages([
+                    'expected_cents' => 'تغيّر السعر. راجع المجموع قبل تأكيد الطلب مجددًا.',
+                ]);
+            }
+            if (! $web && ! $setId) {
+                $fields = WorkshopPayment::fields($input, $subtotal - $discount);
+                if ($fields) {
+                    DB::table('workshop_orders')->where('id', $order)->update($fields);
+                }
+            }
+        }
+        foreach ($variants as $variant => $_) {
+            $this->stock->cover($variant, $order, $user?->id);
+        }
+
+        WorkshopOrderStatus::sync([$order]);
+
+        return $order;
+    }
+
     /** Keep instructions, uploads, stock specification and unit pricing identical for entry and editing. */
     public function prepareLine(Product $product, array $line, bool $web, bool $checkout, array &$files, ?object $previous = null): array
     {
         $unit = $checkout ? $this->pricing->unit($product, $line, $web) : null;
         $spec = $this->stock->specification($product, $line);
-        $route = $this->stock->recipe($product, $spec);
+        $route = $this->stock->recipe($product, $spec, legacy: $previous && $previous->work_route === null);
+        $workRoute = isset($route['origin'])
+            ? json_encode(array_slice(json_decode($route['recipe'], true), $route['stock_steps']), JSON_THROW_ON_ERROR)
+            : null;
+        if ($previous && $previous->variant === $spec['variant']) {
+            $workRoute = $previous->work_route;
+        }
         $sameProduct = $previous && $previous->product_id === $product->id;
         $path = $sameProduct && empty($line['remove_attachment']) ? $previous->attachment : null;
         $retained = $sameProduct ? array_combine(WorkshopLineDetails::imageKeys($previous, $product),
@@ -191,6 +280,8 @@ class WorkshopOrders
                 $details[] = $group->name.' • '.$value->name;
             }
         }
+        $simple = ! $web && $product->wear_kind === 'sash' && ! $product->detailedQuestions
+            ->contains(fn ($q) => str_contains($q->prompt, 'بالعرض') && filled($line['answers'][$q->id] ?? null));
         foreach ($product->detailedQuestions as $question) {
             if ($question->show_when_value_id && ! in_array($question->show_when_value_id, $line['options'] ?? [])) {
                 continue;
@@ -217,7 +308,7 @@ class WorkshopOrders
             if (filled($value) && $question->answer_type !== 'image') {
                 WorkshopStock::check($question->answer_type !== 'number' || (is_numeric($value) && $value > 0), 'تحقق من '.$question->prompt);
                 $answers[$question->id] = $value;
-                $details[] = $question->prompt.' • '.$value;
+                $details[] = ($simple ? WorkshopLineDetails::side($question->prompt) : $question->prompt).' • '.$value;
             }
         }
 
@@ -227,6 +318,7 @@ class WorkshopOrders
             }
         }
         $configuration = [
+            'simple_sides' => $simple,
             'base_cents' => $checkout ? $this->pricing->cents($product->price) : null,
             'options' => array_filter($line['options'] ?? []),
             'basic' => $basic, 'answers' => $answers,
@@ -234,6 +326,7 @@ class WorkshopOrders
         ];
 
         return [$spec + [
+            'work_route' => $workRoute,
             'quantity' => (int) $line['quantity'], 'unit_cents' => $unit,
             'configuration' => json_encode($configuration, JSON_THROW_ON_ERROR),
             'images' => $images ? json_encode($images, JSON_THROW_ON_ERROR) : null,
@@ -290,6 +383,10 @@ class WorkshopOrders
             $row = DB::table('workshop_orders')->where('id', $order)->lockForUpdate()->first();
             abort_unless($row && ! $row->dispatched_at, 404);
             $lines = DB::table('workshop_lines')->where('order_id', $order)->pluck('id');
+            if (DB::table('workshop_lines')->where('order_id', $order)->whereNotNull('work_route')->exists()) {
+                WorkshopStock::check((bool) WorkshopOrderStatus::totals()->where('order_id', $order)->first()?->all_ready,
+                    'يبدأ التجميع بعد اكتمال جميع منتجات الطلب.');
+            }
             $done = DB::table('workshop_units')->where('id', $unit)->whereIn('line_id', $lines)
                 ->whereNull('stage_id')->whereNull('withdrawal_id')->whereNull('picked_at')->whereNotNull('location_id')
                 ->update(['picked_by' => $actor, 'picked_at' => now()]);

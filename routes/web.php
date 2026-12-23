@@ -268,6 +268,7 @@ Route::middleware(['auth', 'strict.admin'])->group(function () {
 
     Route::prefix('inventory-sashes')->name('inventory-sashes.')->middleware(SetInventorySashesLocale::class)->group(function () {
         Route::get('/', [InventorySashesDashboardController::class, 'index'])->name('dashboard');
+        Route::put('storefront', [InventorySashesDashboardController::class, 'updateStorefront'])->name('storefront.update');
         Route::resource('stages', StageController::class)->only(['index', 'create', 'store', 'edit', 'update', 'destroy']);
         Route::resource('stock', StockController::class)->parameters(['stock' => 'item'])->except('show');
         Route::resource('categories', CategoryController::class)->except('show');

@@ -7,7 +7,7 @@
         </div>
     @endif
     @if($order->is_group && !$shipment && !$revision)
-        <div class="notice warn">سعر مبدئي بانتظار اعتماد دفعة المجموعة.
+        <div class="notice warn">{{ $order->agreed_cents === null ? 'سعر مبدئي بانتظار اعتماد دفعة المجموعة.' : 'بانتظار اعتماد شحنة المجموعة بالسعر المتفق عليه.' }}
             @if($p['admin'])<a href="{{ route('workshop.group',$order->discount_code_id) }}">مراجعة المجموعة</a>@endif
         </div>
     @elseif($members->count())
@@ -27,10 +27,10 @@
             <div class="ws-row entry">
                 <a href="{{ route('workshop.order',$member->id) }}">#{{ $member->id }} · {{ $member->customer }}</a>
                 <span>تم تجميع {{ $member->picked }} من {{ $member->quantity }}</span>
-                <b class="push">{{ number_format(($member->subtotal_cents-$member->discount_cents)/100,2) }} د.أ</b>
+                <b class="push">{{ number_format(\App\Services\InventorySashes\WorkshopPayment::due($member)/100,2) }} د.أ</b>
             </div>
         @endforeach
-        <b>إجمالي تحصيل الدفعة {{ number_format(($members->sum('subtotal_cents')-$members->sum('discount_cents'))/100,2) }} د.أ</b>
+        <b>إجمالي تحصيل الدفعة {{ number_format($members->sum(fn($member) => \App\Services\InventorySashes\WorkshopPayment::due($member))/100,2) }} د.أ</b>
         @if(!$order->dispatched_at && $members->contains(fn($m) => $m->progress !== 'dispatch'))
             <div class="notice">يمكن شحن الدفعة بعد تجميع جميع طلباتها.</div>
         @endif

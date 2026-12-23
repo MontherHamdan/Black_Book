@@ -104,7 +104,7 @@
     gap: 12px;
     color: var(--sash-muted);
 }
-.workshop .ws-order-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: center; }
+.workshop .ws-order-summary { grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: center; }
 .workshop :is(.ws-line-prices,.ws-order-summary) > div { padding: 7px 14px; border-radius: 10px; }
 .workshop .ws-line-prices > div { background: var(--sash-paper); }
 .workshop :is(.ws-line-prices,.ws-order-summary) strong {
@@ -178,6 +178,65 @@
 .workshop .ws-new-order [data-options] label { min-width: 0; }
 .workshop .ws-new-order [data-extras] { align-items: start; }
 .workshop .ws-new-order [data-extras] :is([data-attachment],[data-image]) { flex-basis: 310px; }
+.workshop .ws-intake { border-inline-start: 4px solid var(--sash-solid); }
+.workshop .ws-imported :is(input,select,textarea):enabled:invalid,
+.workshop .ws-imported select:enabled:invalid + .select2 .select2-selection { border-color: #b76c17; }
+.workshop .ws-intake [hidden], .workshop :is(#order-form,#confirm-member,#save-order)[hidden] { display: none; }
+.workshop #order-text { min-height: 108px; resize: vertical; line-height: 1.65; }
+.workshop #set-review { border-top: 1px solid var(--sash-line); padding-top: 16px; }
+.workshop #member-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.workshop #member-tabs button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    flex: 1 1 170px;
+    min-width: 0;
+    min-height: 54px;
+    padding: 8px 12px;
+    background: var(--sash-soft);
+    color: var(--sash-ink);
+    border: 1px solid var(--sash-line);
+    line-height: 1.5;
+    white-space: normal;
+}
+.workshop #member-tabs button:first-child { flex: 0 1 auto; }
+.workshop #member-tabs button[aria-selected=true] { color: white; background: var(--sash-solid); border-color: var(--sash-solid); }
+.workshop #member-tabs button.is-confirmed { background: #ddf8ed; color: #086649; border-color: #9fdac2; }
+.workshop #member-tabs button.is-confirmed[aria-selected=true] { color: white; background: #08754e; border-color: #08754e; }
+.workshop #member-tabs button:focus-visible { outline: 2px solid var(--sash-link); outline-offset: 2px; }
+.workshop #member-tabs .mdi { font-size: 20px; }
+.workshop #member-tabs bdi { display: block; font-size: 14px; }
+.workshop #set-overview { background: var(--sash-soft); border-radius: 12px; padding: 16px 20px; }
+.workshop .ws-set-name { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.workshop #set-name { margin: 0; flex: 1 1 210px; max-width: 380px; }
+.workshop .ws-set-info {
+    display: grid;
+    grid-template-columns: minmax(0,1fr) minmax(0,2fr) minmax(150px,.8fr);
+    gap: 20px;
+    margin-top: 14px;
+    border-top: 1px solid var(--sash-line);
+    padding-top: 12px;
+}
+.workshop .ws-set-info :is(small,span) { display: block; color: var(--sash-muted); font-size: 15px; font-weight: 600; }
+.workshop .ws-set-info .mdi { color: var(--sash-link); margin-inline-end: 4px; }
+.workshop .ws-set-info strong { display: block; margin-top: 5px; }
+.workshop #set-phone bdi { display: block; text-align: right; font-variant-numeric: tabular-nums; }
+.workshop #set-total { color: var(--sash-link); font-weight: 800; text-align: right; }
+.workshop #set-total:invalid { border-color: #b76c17; }
+.workshop #set-difference { margin-bottom: 0; }
+.workshop #save-set { width: 100%; min-height: 56px; font-size: 18px; }
+.workshop #save-set:disabled { opacity: 1; background: var(--sash-soft); color: var(--sash-muted); }
+.workshop :is(#save-set,#confirm-member):disabled { cursor: not-allowed; }
+@media (max-width: 700px) {
+    .workshop #member-tabs button { flex-basis: 44%; }
+    .workshop #member-tabs button:first-child { flex-basis: 100%; min-height: 42px; }
+    .workshop .ws-set-info { grid-template-columns: minmax(0,1fr); gap: 12px; }
+    .workshop #set-overview { padding: 14px; }
+}
+.workshop #parse-warnings { max-height: 230px; overflow: auto; }
+.workshop #parse-state, .workshop #set-progress { font-size: 15px; }
+.workshop #save-order:disabled { opacity: .5; cursor: not-allowed; }
 .workshop .ws-new-order textarea { min-height: 80px; }
 .workshop .ws-new-order :is(select,input,textarea):focus-visible { outline: 2px solid var(--sash-link); outline-offset: 2px; }
 .workshop .ws-new-order select:required:invalid { color: var(--sash-muted); }
@@ -372,6 +431,25 @@
 .workshop :is(th,td) { padding: 12px 10px; border-bottom: 1px solid var(--sash-line); vertical-align: middle; }
 .workshop th { color: var(--sash-muted); background: var(--sash-soft); white-space: nowrap; }
 .workshop td { min-width: 85px; }
+@media screen {
+    /* Keep the theme's clipping without trapping sticky headers in a scroll container. */
+    :is(#wrapper, .content-page):has(.workshop :is(.inv-head, .ws-needs-table)) {
+        overflow: clip;
+        display: flow-root;
+    }
+    .inv-head, :where(.ws-needs-table) thead {
+        position: sticky;
+        top: var(--ct-topbar-height, 70px);
+        z-index: 2;
+        box-shadow: 0 1px var(--sash-line);
+    }
+}
+@media screen and (min-width: 1200px) {
+    /* In the scrollable layout the admin bar leaves the viewport. */
+    html[data-leftbar-position="scrollable"]:not([data-leftbar-size="condensed"], [data-leftbar-size="compact"], [data-layout-mode="two-column"]) .workshop {
+        --ct-topbar-height: 0px;
+    }
+}
 .workshop .copy { white-space: pre-line; overflow-wrap: anywhere; }
 .workshop .select2-container { margin-top: 4px; }
 .workshop .select2-selection--single { height: 48px; border-color: var(--sash-field); }

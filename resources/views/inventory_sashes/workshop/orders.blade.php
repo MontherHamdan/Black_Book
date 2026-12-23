@@ -116,6 +116,8 @@
                 @if($p['follow'] || $p['dispatch'] || $order->created_by === auth()->id())
                     <div><bdi dir="ltr">{{ $order->phone }}</bdi> · {{ \App\Services\InventorySashes\WorkshopDelivery::placeLabel($order) }}</div>
                 @endif
+                @if($order->order_set_id)<span class="tag">الطلب الرئيسي #{{ $order->order_set_id }}</span>@endif
+                @if($order->deposit_cents !== null)<span class="tag">العربون {{ $order->deposit_paid ? 'مدفوع' : 'غير مدفوع' }}</span>@endif
                 <p>أدخله {{ $order->creator ?? 'المتجر الإلكتروني' }} · {{ $order->created_at }}</p>
             </div>
             @if($order->coupon)

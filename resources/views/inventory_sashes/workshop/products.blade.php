@@ -52,10 +52,10 @@
     </div>
 </template>
 @foreach($products as $product)
-    <template id="spec-{{ $product->id }}" @if($sale)
+    <template id="spec-{{ $product->id }}" data-kind="{{ $product->wear_kind }}" @if($sale)
         data-price="{{ $product->price === null ? '' : $pricing->cents($product->price) }}"
         data-extra="{{ $pricing->cents($product->extra_placement_price) }}" @endif>
-        @if(!empty($opening) && !$product->has_route)
+        @if(!empty($opening) && empty($season) && !$product->has_route)
             <p class="notice warn">يمكنك تسجيل الرصيد الآن. قبل إدخال طلبات لهذا المنتج، حدّد
                 <a href="{{ route('inventory-sashes.products.show', $product) }}#stages" target="_blank" rel="noopener">مراحل الإنتاج</a>.
             </p>
@@ -67,9 +67,9 @@
             </select></label>
         @endif
         @foreach($product->optionGroups as $group)
-            @continue(!$sale && $group->display==='swatch')
+            @continue(!$sale && empty($season) && $group->display==='swatch')
             <label>@if($sale && $product->wear_kind === 'sash' && $group->display === 'swatch')<span class="ws-swatch" data-swatch="thread"></span> @endif{{ $group->name }}
-                <select data-field="options" data-key="{{ $group->id }}" @required($group->is_required)>
+                <select data-label="{{ $group->name }}" data-field="options" data-key="{{ $group->id }}" @required($group->is_required)>
                     <option value="">اختر {{ $group->name }}</option>
                     @foreach($group->values as $option)
                         @php
@@ -90,8 +90,7 @@
             @endforeach
             @php
                 $writing = $product->wear_kind === 'sash' ? $product->detailedQuestions->where('is_placement', true) : collect();
-                $examples = ['يمين بالطول' => 'أحمد محمد', 'يسار بالطول' => 'هندسة البرمجيات',
-                    'يمين بالعرض' => '2026', 'يسار بالعرض' => 'SE', 'من الخلف' => 'الحمد لله'];
+                $examples = ['يمين' => 'أحمد محمود. 2026', 'شمال' => 'هندسة وعمارة. eng', 'من الخلف' => 'الحمد لله'];
             @endphp
             @if($writing->isNotEmpty())
                 <div class="ws-writing">
@@ -99,12 +98,15 @@
                     <small>الأطراف والكتابة بنفس اللون. الكتابة من الخلف متاحة للوشاح الملكي فقط.</small>
                     <div class="ws-writing-grid">
                         @foreach($writing as $q)
-                            <label data-when="{{ $q->show_when_value_id }}">
-                                @include('inventory_sashes.workshop.order-placement', ['field' => ['label' => $q->prompt]])
-                                <span>{{ $q->prompt }}
-                                    <input data-field="answers" data-placement data-key="{{ $q->id }}" maxlength="500"
-                                        dir="auto" @required($q->is_required) placeholder="{{ isset($examples[$q->prompt]) ? 'مثال · '.$examples[$q->prompt] : '' }}"
-                                        @if($q->suggestions) list="suggestions-{{ $q->id }}" @endif>
+                            @continue(str_contains($q->prompt, 'بالعرض') && !collect($initialLines ?? [])->contains(fn($line) => filled($line['answers'][$q->id] ?? null)))
+                            @php
+                                $side = \App\Services\InventorySashes\WorkshopLineDetails::side($q->prompt);
+                            @endphp
+                            <label data-when="{{ $q->show_when_value_id }}" @if(str_contains($q->prompt, 'بالعرض')) data-historical @endif>
+                                @include('inventory_sashes.workshop.order-placement', ['field' => ['label' => $side]])
+                                <span>{{ $side }}
+                                    <textarea rows="2" data-field="answers" data-label="{{ $side }}" data-placement data-key="{{ $q->id }}" maxlength="500"
+                                        dir="auto" @required($q->is_required) placeholder="{{ isset($examples[$side]) ? 'مثال · '.$examples[$side] : '' }}"></textarea>
                                 </span>
                             </label>
                         @endforeach
@@ -115,10 +117,14 @@
                 @continue($writing->contains('id', $q->id))
                 @if($q->answer_type !== 'image')
                     <label data-when="{{ $q->show_when_value_id }}">{{ $q->prompt }}
-                        <input data-field="answers" data-key="{{ $q->id }}" maxlength="500" @required($q->is_required)
+                        @if($q->is_placement)
+                            <textarea rows="2" data-field="answers" data-label="{{ $q->prompt }}" data-key="{{ $q->id }}" maxlength="500" dir="auto" data-placement @required($q->is_required)></textarea>
+                        @else
+                        <input data-field="answers" data-label="{{ $q->prompt }}" data-key="{{ $q->id }}" maxlength="500" @required($q->is_required)
                             @if($q->is_placement) data-placement @endif
                             @if($q->suggestions) list="suggestions-{{ $q->id }}" @endif
                             @if($q->answer_type === 'number') type="number" min="0.01" step="any" @endif>
+                        @endif
                     </label>
                 @endif
                 @if(in_array($q->answer_type, ['image', 'both']))
@@ -135,7 +141,7 @@
             <div class="ws-phase" data-when="{{ $conditions[$product->id][$step->stage_id]->option_id ?? '' }}">
                 <div>
                     <b>{{ $stages[$step->stage_id]->name_ar }}</b>
-                    <small>{{ $stages[$step->stage_id]->per_order ? 'بعد الحجز للزبون' : 'للمخزون' }}</small>
+                    <small>{{ !config('workshop.self_service', true) && $stages[$step->stage_id]->per_order ? 'بعد الحجز للزبون' : 'للمخزون' }}</small>
                 </div>
                 <div>
                     @foreach($materials->get($step->id,[]) as $item)
@@ -259,7 +265,8 @@
             const choices = [...spec.querySelectorAll('[data-field=options]')].map(el=>el.value);
             row.querySelectorAll('[data-when]').forEach(el=>{
                 el.hidden = !!el.dataset.when && !choices.includes(el.dataset.when);
-                el.querySelectorAll('input').forEach(input=>input.disabled=el.hidden);
+                if (el.hasAttribute('data-historical') && !el.querySelector('textarea').value) el.hidden = true;
+                el.querySelectorAll('input,textarea').forEach(input=>input.disabled=el.hidden);
             });
             if (sale) {
                 for (const swatch of spec.querySelectorAll('[data-swatch]')) {
@@ -338,6 +345,14 @@
         add().focus();
         summarize();
     });
+    if (sale) {
+        lines.addEventListener('loadorder', ({detail}) => {
+            lines.replaceChildren();
+            if (detail.rows) lines.append(...detail.rows);
+            else (detail.lines.length ? detail.lines : [{}]).forEach(add);
+            summarize();
+        });
+    }
     const initial = {{ Illuminate\Support\Js::from($initial) }};
     (initial.length ? initial : [{}]).forEach(add);
     summarize();

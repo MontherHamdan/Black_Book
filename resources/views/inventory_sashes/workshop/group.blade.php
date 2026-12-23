@@ -22,7 +22,7 @@
     <div class="table-responsive">
         <table class="table align-middle text-nowrap">
             <thead><tr>
-                <th>رقم الطلب</th><th>العميل</th><th>قبل الخصم</th><th>الخصم الفعلي</th><th>المطلوب</th><th>حالة السعر</th>
+                <th>رقم الطلب</th><th>العميل</th><th>قبل الخصم</th><th>خصم الكتالوج</th><th>المطلوب</th><th>حالة السعر</th>
             </tr></thead>
             <tbody>
                 @forelse($orders as $item)
@@ -31,8 +31,10 @@
                         <td>{{ $item->customer }}</td>
                         <td>{{ number_format($item->subtotal_cents / 100, 2) }}</td>
                         <td>{{ number_format($item->discount_cents / 100, 2) }}</td>
-                        <td>{{ number_format(($item->subtotal_cents - $item->discount_cents) / 100, 2) }} د.أ</td>
+                        <td>{{ number_format(\App\Services\InventorySashes\WorkshopPayment::due($item) / 100, 2) }} د.أ</td>
                         <td>
+                            @if($item->agreed_cents !== null) سعر متفق عليه @endif
+                            @if($item->deposit_cents) · عربون {{ $item->deposit_paid ? 'مدفوع' : 'غير مدفوع' }} @endif
                             @if($item->shipment_id || $item->dispatched_at)
                                 مثبّت
                                 @if($item->shipment_id)
@@ -49,7 +51,7 @@
             </tbody>
             <tfoot><tr>
                 <th colspan="4">المجموع المطلوب لكل الطلبات</th>
-                <th colspan="2">{{ number_format(($orders->sum('subtotal_cents') - $orders->sum('discount_cents')) / 100, 2) }} د.أ</th>
+                <th colspan="2">{{ number_format($orders->sum(fn($item) => \App\Services\InventorySashes\WorkshopPayment::due($item)) / 100, 2) }} د.أ</th>
             </tr></tfoot>
         </table>
     </div>
@@ -58,7 +60,7 @@
               data-confirm="تثبيت الأسعار والعنوان لهذه الدفعة؟ أي طلب لاحق سيدخل في دفعة جديدة.">
             @csrf
             <input type="hidden" name="revision" value="{{ $revision }}">
-            <b>التحصيل عند الاستلام للدفعة الجديدة {{ number_format(($pending->sum('subtotal_cents')-$pending->sum('discount_cents'))/100,2) }} د.أ</b>
+            <b>التحصيل عند الاستلام للدفعة الجديدة {{ number_format($pending->sum(fn($item) => \App\Services\InventorySashes\WorkshopPayment::due($item))/100,2) }} د.أ</b>
             <button @disabled(!$destination['region']) class="push">اعتماد الدفعة وتثبيت الأسعار</button>
         </form>
     @endif

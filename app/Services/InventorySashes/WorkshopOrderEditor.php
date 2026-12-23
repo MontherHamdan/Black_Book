@@ -45,6 +45,10 @@ class WorkshopOrderEditor
                 WorkshopStock::check(self::editable($order), 'لا يمكن تعديل طلب بعد اعتماد دفعة الشحن أو إرساله للتوصيل.');
                 WorkshopStock::check(hash_equals(self::revision($order, $previous), $input['revision']), 'تغيّر الطلب. افتح صفحة التعديل من جديد لمراجعة آخر نسخة.');
 
+                $started = DB::table('workshop_units as u')->join('workshop_lines as l', 'l.id', 'u.line_id')
+                    ->where('l.order_id', $id)->where('u.self_service', true)
+                    ->where(fn ($q) => $q->whereNotNull('u.worker_id')->orWhere('u.step', '>', 0)->orWhereNotNull('u.picked_at'))
+                    ->lockForUpdate()->pluck('l.product_id');
                 $originalFiles = $previous->flatMap(fn ($line) => $this->paths((array) $line));
                 $changes = [];
                 foreach ($input['lines'] as $line) {
@@ -54,6 +58,10 @@ class WorkshopOrderEditor
                     $product = $products->get($line['product_id']);
                     WorkshopStock::check((bool) $product, 'اختر منتجًا متاحًا.');
                     [$record, $route] = $this->orders->prepareLine($product, $line, false, true, $files, $before);
+                    if ($started->contains($product->id)) {
+                        WorkshopStock::check($before && $before->variant === $record['variant'] && $before->quantity === $record['quantity'],
+                            'بدأ العمل على هذا المنتج، لا يمكن تغيير كميته أو إضافة قطع لنفس المنتج.');
+                    }
                     $changes[] = [$before, $record, $route];
                 }
 
@@ -83,13 +91,16 @@ class WorkshopOrderEditor
 
                 $group = (bool) $code?->is_group;
                 WorkshopStock::check($group || in_array($input['delivery_target'], ['home', 'university'], true), 'اختر مكان التوصيل.');
+                if (! array_key_exists('second_phone', $input)) {
+                    $input['second_phone'] = $order->second_phone;
+                }
                 $destination = WorkshopDelivery::destination($input, $code);
                 if (json_decode($order->destination ?? '{}')->training ?? false) {
                     $destination['training'] = true;
                 }
                 DB::table('workshop_orders')->where('id', $id)->update([
                     'customer' => $input['customer'], 'phone' => $input['phone'], 'address' => $destination['address'],
-                    ...array_intersect_key($input, array_flip(['email', 'student'])),
+                    ...array_intersect_key($input, array_flip(['email', 'student', 'second_phone'])),
                     'destination' => json_encode($destination, JSON_THROW_ON_ERROR),
                     'coupon' => $code?->discount_code, 'discount_code_id' => $code?->id, 'is_group' => $group,
                     'subtotal_cents' => $subtotal,
@@ -103,8 +114,12 @@ class WorkshopOrderEditor
                 }
                 $discount = DB::table('workshop_orders')->where('id', $id)->value('discount_cents');
                 WorkshopStock::check($subtotal - $discount === (int) $input['expected_cents'], 'تغيّر السعر. راجع المجموع قبل حفظ التعديل.');
+                $payment = WorkshopPayment::fields($input, $subtotal - $discount, $order);
+                if ($payment) {
+                    DB::table('workshop_orders')->where('id', $id)->update($payment);
+                }
                 foreach (array_keys($variants) as $variant) {
-                    $this->stock->allocate($variant, $id);
+                    $this->stock->cover($variant, $id, $actor->id);
                 }
                 foreach ($direct as [$lineId, $record, $route]) {
                     $this->orders->produceDirect($lineId, $record, $route, $actor->id);
@@ -157,7 +172,7 @@ class WorkshopOrderEditor
         $units = DB::table('workshop_units as u')->join('workshop_batches as b', 'b.id', 'u.batch_id')
             ->where('u.line_id', $before->id)->orderByDesc('u.id')->lockForUpdate()->get(['u.*', 'b.stock_steps']);
         $undisturbed = $units->filter(fn ($u) => ! $u->worker_id && ! $u->report_id && ! $u->help_id
-            && ! $u->picked_at && $u->step === $u->stock_steps);
+            && ! $u->picked_at && ! $u->bag_id && $u->step === ($u->self_service ? 0 : $u->stock_steps));
         $changed = ! $same || $this->instructionsChanged($before, $after, $product) || $before->attachment !== $after['attachment']
             || json_decode($before->images ?? '[]', true) != json_decode($after['images'] ?? '[]', true);
         if ($changed) {
@@ -168,9 +183,17 @@ class WorkshopOrderEditor
         }
         $excess = $units->count() - ($same ? $after['quantity'] : 0);
         if ($excess > 0) {
+            $direct = $undisturbed->where('self_service', true)->whereNull('location_id')->take($excess);
+            if ($direct->isNotEmpty()) {
+                DB::table('workshop_units')->whereIn('id', $direct->pluck('id'))->delete();
+                $excess -= $direct->count();
+            }
             $release = $undisturbed->whereNotNull('location_id')->take($excess);
             WorkshopStock::check($release->count() === $excess, 'تعذّر إرجاع قطع قيد التنفيذ للمخزون. راجع الكمية أو أضف بندًا آخر.');
-            DB::table('workshop_units')->whereIn('id', $release->pluck('id'))->update(['line_id' => null, 'stage_id' => null]);
+            foreach ($release->groupBy('stock_steps') as $step => $units) {
+                DB::table('workshop_units')->whereIn('id', $units->pluck('id'))
+                    ->update(['line_id' => null, 'stage_id' => null, 'step' => $step]);
+            }
         }
     }
 }

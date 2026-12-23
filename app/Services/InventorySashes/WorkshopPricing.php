@@ -36,10 +36,10 @@ class WorkshopPricing
         return (int) round((float) $amount * 100);
     }
 
-    public function previewDiscount(DiscountCode $code, bool $alreadyCounted = false): array
+    public function previewDiscount(DiscountCode $code, bool $alreadyCounted = false, int $members = 1): array
     {
         $count = $code->is_group ? $this->count($code) : 0;
-        $discount = $code->effectiveDiscount($alreadyCounted ? $count : $count + 1);
+        $discount = $code->effectiveDiscount($alreadyCounted ? $count : $count + $members);
 
         return [
             'is_group' => $code->is_group, 'orders' => $count,
@@ -111,7 +111,7 @@ class WorkshopPricing
         $discount = max(0, $this->cents($plan?->discount_price));
         $pending = DB::table('workshop_orders')->where('discount_code_id', $code->id)->where('is_group', true)
             ->whereNull('shipment_id')->whereNull('dispatched_at')->orderBy('id')
-            ->get(['id', 'customer', 'subtotal_cents', 'discount_cents']);
+            ->get(['id', 'customer', 'subtotal_cents', 'discount_cents', 'agreed_cents', 'deposit_cents', 'deposit_paid']);
         $destination = WorkshopDelivery::destination([], $code);
         $revision = hash('sha256', json_encode([$code->id, $count, $plan?->id, $discount, $pending, $destination], JSON_THROW_ON_ERROR));
 

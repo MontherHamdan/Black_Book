@@ -1,6 +1,17 @@
 <div class="navbar-custom">
     <div class="container-fluid ps-0">
         <ul class="list-unstyled topnav-menu sash-topbar-actions mb-0">
+            @if($actingAsEmployee)
+                <li>
+                    <form class="employee-return" method="POST" action="{{ route('workshop.switch.return') }}">
+                        @csrf
+                        <button type="submit">
+                            <i class="mdi mdi-account-arrow-left-outline" aria-hidden="true"></i>
+                            {{ __('inventory_sashes.employee_return') }}
+                        </button>
+                    </form>
+                </li>
+            @endif
             @if($isAdmin)
             <li class="d-none d-sm-inline-block">
                 <a href="{{ route('workspace.select') }}" class="nav-link waves-effect waves-light"

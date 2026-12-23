@@ -80,7 +80,7 @@ class WorkshopOrdersExport extends DefaultValueBinder implements FromQuery, With
             __('workshop.progress.'.$order->progress), $order->coupon, $order->shipment_id,
             $priced ? $order->subtotal_cents / 100 : null,
             $priced ? $order->discount_cents / 100 : null,
-            $priced ? ($order->subtotal_cents - $order->discount_cents) / 100 : null,
+            $priced ? \App\Services\InventorySashes\WorkshopPayment::due($order) / 100 : null,
             $canSeeContact ? $order->address : null,
             $canSeeContact ? WorkshopDelivery::placeLabel($order) : null,
             WorkshopOrderStatus::options()[$order->status]['label'],

@@ -33,7 +33,9 @@
                                 @if($piece->picked)
                                     <span class="tag">تم تجميعها</span>
                                 @else
-                                    @if(filled($piece->stand))
+                                    @if($piece->bag_id)
+                                        <span class="tag ghost">كيس #{{ $piece->bag_id }}</span>
+                                    @elseif(filled($piece->stand))
                                         <span class="tag">
                                             <i class="mdi mdi-map-marker-outline" aria-hidden="true"></i>
                                             ستاند <bdi>{{ $piece->stand }}</bdi>
@@ -51,7 +53,7 @@
                                         @if($piece->worker) · {{ $piece->worker }} @endif
                                         @if($piece->help_id) · بانتظار رد المتابعة
                                         @elseif($piece->report_id) · بانتظار الاعتماد
-                                        @elseif($piece->stage && !$piece->worker) · بانتظار التوزيع
+                                        @elseif($piece->stage && !$piece->worker) · {{ $piece->self_service ? 'بانتظار البدء بالمرحلة' : 'بانتظار التوزيع' }}
                                         @endif
                                     </span>
                                 @endif

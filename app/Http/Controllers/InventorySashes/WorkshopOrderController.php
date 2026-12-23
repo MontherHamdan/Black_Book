@@ -15,6 +15,7 @@ use App\Services\InventorySashes\WorkshopOrderEditor;
 use App\Services\InventorySashes\WorkshopOrders;
 use App\Services\InventorySashes\WorkshopOrderStages;
 use App\Services\InventorySashes\WorkshopOrderStatus;
+use App\Services\InventorySashes\WorkshopPayment;
 use App\Services\InventorySashes\WorkshopPricing;
 use App\Services\InventorySashes\WorkshopStock;
 use App\Services\OrderDiscountDetails;
@@ -197,7 +198,9 @@ class WorkshopOrderController extends Controller
         }
         $query->where(function (Builder $q) use ($variants) {
             foreach ($variants as $value) {
-                $q->orWhereRaw("REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(o.phone, ' ', ''), '-', ''), '(', ''), ')', ''), '.', '') LIKE ?", ['%'.$value.'%']);
+                foreach (['o.phone', 'o.second_phone'] as $column) {
+                    $q->orWhereRaw("REPLACE(REPLACE(REPLACE(REPLACE(REPLACE($column, ' ', ''), '-', ''), '(', ''), ')', ''), '.', '') LIKE ?", ['%'.$value.'%']);
+                }
             }
         });
     }
@@ -213,13 +216,15 @@ class WorkshopOrderController extends Controller
 
     public function discount(Request $request, WorkshopPricing $pricing): JsonResponse
     {
-        $data = $request->validate(['code' => 'required|string|max:255', 'order' => 'nullable|integer|min:1']);
+        $data = $request->validate(['code' => 'required|string|max:255', 'order' => 'nullable|integer|min:1', 'members' => 'nullable|integer|min:1|max:100']);
         $current = isset($data['order']) ? $this->forEditing($data['order'], $request) : null;
         $code = $pricing->code($data['code']);
         $destination = $code->is_group ? WorkshopDelivery::destination([], $code) : [];
+        $access = $request->attributes->get('workshop');
 
-        return response()->json($pricing->previewDiscount($code, $current?->is_group && $current->discount_code_id === $code->id) + [
+        return response()->json($pricing->previewDiscount($code, $current?->is_group && $current->discount_code_id === $code->id, (int) ($data['members'] ?? 1)) + [
             'group_address' => $destination['address'] ?? null,
+            'group_phone' => $access['follow'] || $access['dispatch'] ? ($destination['phone'] ?? null) : null,
         ])->header('Cache-Control', 'private, no-store');
     }
 
@@ -254,14 +259,16 @@ class WorkshopOrderController extends Controller
     public function update(int $order, Request $request, WorkshopOrderEditor $editor)
     {
         $this->forEditing($order, $request);
-        $editor->save($order, $this->orderInput($request, true), $request->user());
+        $editor->save($order, $this->orderInput($request->all(), true), $request->user());
 
         return redirect()->route('workshop.order', $order)->with('success', 'تم حفظ التعديلات وتحديث سعر الطلب.');
     }
 
-    private function orderInput(Request $request, bool $editing = false): array
+    private function orderInput(array $values, bool $editing = false): array
     {
         $rules = ['submission' => 'required|uuid', 'customer' => 'required|string|max:255', 'phone' => 'required|string|max:40',
+            'second_phone' => 'nullable|string|max:40', 'agreed' => WorkshopPayment::RULE,
+            'deposit' => WorkshopPayment::RULE, 'deposit_paid' => 'sometimes|boolean',
             'address' => 'exclude_if:delivery_target,university,college,group|nullable|required_without:delivery_target|string|max:250',
             'code' => 'nullable|required_if:delivery_target,group|string|max:255',
             'delivery_target' => 'nullable|in:home,university,college,group',
@@ -290,10 +297,10 @@ class WorkshopOrderController extends Controller
         foreach (WorkshopController::SPEC as $field => $rule) {
             $rules['lines.*.'.$field] = $rule;
         }
-        $data = $request->validate($rules, [
+        $data = validator($values, $rules, [
             'institution_id.*' => 'اختر اسم الجامعة أو الكلية من القائمة.',
             'governorate_id.*' => 'اختر المحافظة.', 'city_id.*' => 'اختر المدينة.', 'area_id.*' => 'اختر الحي.',
-        ]);
+        ])->validate();
         if (isset($data['institution_id'])) {
             // The storefront stores both kinds of campus under the university target.
             $data['institution_type'] = $data['delivery_target'];
@@ -305,9 +312,38 @@ class WorkshopOrderController extends Controller
 
     public function create(Request $request)
     {
-        $id = $this->orders->create($this->orderInput($request), $request->user());
+        $id = $this->orders->create($this->orderInput($request->all()), $request->user());
 
         return redirect()->route('workshop.order', $id)->with('success', 'تم تسجيل الطلب رقم '.$id);
+    }
+
+    public function createSet(Request $request): JsonResponse
+    {
+        $parent = $request->validate([
+            'submission' => 'required|uuid', 'name' => 'required|string|max:255',
+            'confirmed' => 'accepted', 'approve_total' => 'sometimes|accepted',
+            'total' => ['required_with:approve_total', ...WorkshopPayment::RULE],
+            'member_count' => 'required|integer|min:2|max:100',
+            'members' => 'required|array|min:2|max:100', 'members.*' => 'required|array',
+            'members.*.confirmed' => 'accepted', 'members.*.expected_cents' => 'required|integer|min:0',
+            'members.*.delivery_target' => 'required|in:home,group,university,college',
+        ]);
+        WorkshopStock::check(count($parent['members']) === (int) $parent['member_count'], 'لم تصل جميع الطلبات. قسّم الكشف وأعد المحاولة.');
+        $members = [];
+        foreach (array_values($request->all()['members']) as $i => $values) {
+            // Use exactly the single-order rules, including uploaded files and delivery normalization.
+            try {
+                $values['submission'] = (string) \Illuminate\Support\Str::uuid();
+                $members[] = $this->orderInput($values);
+            } catch (\Illuminate\Validation\ValidationException $error) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'members.'.$i => 'طلب '.($i + 1).' · '.collect($error->errors())->flatten()->first(),
+                ]);
+            }
+        }
+        $id = $this->orders->createSet($parent, $members, $request->user());
+
+        return response()->json(['url' => route('workshop.order', $id)]);
     }
 
     public function updateStatus(int $order, Request $request)
@@ -363,7 +399,7 @@ class WorkshopOrderController extends Controller
         $members = collect();
         $revision = null;
         if ($order->is_group && ($access['dispatch'] || $access['follow'])) {
-            $query = DB::table('workshop_orders as o')->select('o.id', 'o.customer', 'o.subtotal_cents', 'o.discount_cents');
+            $query = DB::table('workshop_orders as o')->select('o.id', 'o.customer', 'o.subtotal_cents', 'o.discount_cents', 'o.agreed_cents', 'o.deposit_cents', 'o.deposit_paid');
             if (! $shipment && ! Plan::hasRanges()) {
                 $review = app(WorkshopPricing::class)->review(DiscountCode::findOrFail($order->discount_code_id));
                 $revision = $review['revision'];
@@ -378,6 +414,8 @@ class WorkshopOrderController extends Controller
             }
         }
         $receiver ??= null;
+        $set = $order->order_set_id ? DB::table('workshop_order_sets')->find($order->order_set_id) : null;
+        $siblings = $set ? $this->visible($request)->where('o.order_set_id', $set->id)->orderBy('o.id')->get() : collect();
 
         $discount = $this->discounts->forWorkshopOrders(collect([$order]))[$order->id] ?? null;
 
@@ -402,7 +440,7 @@ class WorkshopOrderController extends Controller
         )]);
 
         return view('inventory_sashes.workshop.order', compact('order', 'lines', 'units', 'shipment', 'assignmentStages', 'statuses',
-            'members', 'receiver', 'revision', 'discount', 'cards', 'canEdit', 'editable'));
+            'set', 'siblings', 'members', 'receiver', 'revision', 'discount', 'cards', 'canEdit', 'editable'));
     }
 
     public function taskMedia(int $line, string $type, int $image, Request $request)
@@ -411,7 +449,8 @@ class WorkshopOrderController extends Controller
             ->join('workshop_units as u', 'u.line_id', 'l.id')
             ->join('stage_users as m', fn ($join) => $join->on('m.stage_id', 'u.stage_id')->on('m.user_id', 'u.worker_id'))
             ->where('l.id', $line)->where('u.worker_id', $request->user()->id)
-            ->whereNull('u.report_id')->whereNull('u.help_id')->first(['l.*']);
+            ->whereNull('u.report_id')->where(fn ($q) => $q->whereNull('u.help_id')->orWhere('u.self_service', true))
+            ->first(['l.*']);
         abort_unless($item, 404);
 
         return $this->lineMedia($item, $type, $image);
@@ -463,12 +502,12 @@ class WorkshopOrderController extends Controller
 
         // A code can have several shipments. Use only the membership and address fixed at approval.
         $orders = DB::table('workshop_orders')->where('shipment_id', $shipment)->orderBy('id')
-            ->get(['id', 'customer', 'coupon', 'subtotal_cents', 'discount_cents']);
+            ->get(['id', 'customer', 'coupon', 'subtotal_cents', 'discount_cents', 'agreed_cents', 'deposit_cents', 'deposit_paid']);
         abort_if($orders->isEmpty(), 404);
         $members = $orders->map(fn ($order) => [
             'id' => $order->id,
             'name' => $order->customer,
-            'amount_cents' => $order->subtotal_cents - $order->discount_cents,
+            'amount_cents' => WorkshopPayment::due($order),
             'url' => route('workshop.order', $order->id),
         ]);
 
@@ -511,9 +550,10 @@ class WorkshopOrderController extends Controller
         $orders = DB::table('workshop_orders')->whereNull('dispatched_at')->orderBy('id')->pluck('id');
         $stock = DB::table('workshop_units as u')->join('workshop_batches as b', 'b.id', 'u.batch_id')
             ->leftJoin('workshop_lines as l', 'l.id', 'u.line_id')->leftJoin('production_stages as s', 's.id', 'u.stage_id')
+            ->leftJoin('workshop_sewing_runs as r', 'r.id', 'u.sewing_run_id')
             ->whereNotNull('u.location_id')->whereNull('u.picked_at')->whereNull('u.withdrawal_id')
-            ->groupBy('u.location_id', 'b.label', 'l.order_id', 's.name_ar')
-            ->selectRaw('u.location_id, b.label, l.order_id, s.name_ar, COUNT(*) as qty')->get()->groupBy('location_id');
+            ->groupBy('u.location_id', 'b.label', 'r.id', 'r.label', 'l.order_id', 's.name_ar')
+            ->selectRaw('u.location_id, r.id AS sewing_run_id, COALESCE(r.label, b.label) AS label, l.order_id, s.name_ar, COUNT(*) as qty')->get()->groupBy('location_id');
 
         return view('inventory_sashes.workshop.locations', compact('places', 'orders', 'stock'));
     }
@@ -535,9 +575,9 @@ class WorkshopOrderController extends Controller
             ->leftJoin('production_stages as s', 's.id', 'u.stage_id')
             ->leftJoin('users as worker', 'worker.id', 'u.worker_id')
             ->whereIn('u.line_id', $open->pluck('id'))->whereNull('u.withdrawal_id')
-            ->groupBy('u.line_id', 'p.stand', 'p.shelf', 's.name_ar', 'worker.name', 'u.help_id', 'u.report_id')
+            ->groupBy('u.line_id', 'p.stand', 'p.shelf', 's.name_ar', 'worker.name', 'u.help_id', 'u.report_id', 'u.self_service', 'u.bag_id')
             ->groupByRaw('u.picked_at IS NOT NULL')
-            ->select('u.line_id', 'p.stand', 'p.shelf', 's.name_ar as stage', 'worker.name as worker', 'u.help_id', 'u.report_id')
+            ->select('u.line_id', 'p.stand', 'p.shelf', 's.name_ar as stage', 'worker.name as worker', 'u.help_id', 'u.report_id', 'u.self_service', 'u.bag_id')
             ->selectRaw('COUNT(*) AS quantity, COUNT(u.picked_at) AS picked, MIN(u.id) AS first_unit')
             ->orderBy('first_unit')->get()->groupBy('line_id');
 

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\InventorySashes;
 use App\Http\Controllers\Controller;
 use App\Models\InventorySashes\Product;
 use App\Models\User;
+use App\Services\InventorySashes\WorkshopCutting;
 use App\Services\InventorySashes\WorkshopPay;
 use App\Services\InventorySashes\WorkshopStock;
 use Illuminate\Http\Request;
@@ -100,10 +101,12 @@ class WorkshopStaffController extends Controller
                 // Revoking access must not erase the current month's recorded pay.
                 DB::table('workshop_salaries')->updateOrInsert(['user_id' => $user->id, 'effective_month' => $nextMonth], ['salary_fils' => 0]);
             }
+            $previous = DB::table('stage_users')->where('user_id', $user->id)->pluck('stage_id');
             DB::table('stage_users')->where('user_id', $user->id)->whereNotIn('stage_id', $stages)->delete();
             foreach ($stages as $stage) {
                 DB::table('stage_users')->insertOrIgnore(['stage_id' => $stage, 'user_id' => $user->id, 'created_at' => now(), 'updated_at' => now()]);
             }
+            WorkshopCutting::assignWaiting($previous->merge($stages)->unique()->all());
         });
 
         return back()->with('success', 'تم حفظ الأجر والصلاحيات.');

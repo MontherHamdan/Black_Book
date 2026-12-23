@@ -6,6 +6,16 @@ use App\Models\InventorySashes\Product;
 
 class WorkshopLineDetails
 {
+    /** Keep catalog IDs and historical storefront artwork intact. */
+    public static function side(string $prompt): string
+    {
+        return match ($prompt) {
+            'يمين بالطول', 'من اليمين' => 'يمين',
+            'يسار بالطول', 'من الشمال' => 'شمال',
+            default => $prompt,
+        };
+    }
+
     public static function form(object $line, Product $product): array
     {
         $config = json_decode($line->configuration ?? 'null', true);
@@ -113,6 +123,7 @@ class WorkshopLineDetails
     public static function card(object $line, Product $product, iterable $gallery, bool $forTask = false): array
     {
         $values = self::form($line, $product);
+        $config = json_decode($line->configuration ?? 'null', true);
         $uploads = self::uploads($line, $product);
         $color = $product->colors->find($values['color']);
         $photos = [];
@@ -160,7 +171,8 @@ class WorkshopLineDetails
                 if (! filled($value) && ! $upload) {
                     continue;
                 }
-                $label = $question->prompt;
+                $label = $product->wear_kind === 'sash' && ! empty($config['simple_sides'])
+                    ? self::side($question->prompt) : $question->prompt;
                 $placement = $question->is_placement || (in_array($product->wear_kind, ['sash', 'american_sash', 'cap', 'robe'])
                     && preg_match('/يمين|يسار|شمال|بالعرض|خلف|الجنب|الأعلى|الداخل|الأمام/u', $label));
                 $illustration = $question->illustration_path ? $media('question', $question->id) : null;
@@ -175,7 +187,6 @@ class WorkshopLineDetails
         if ($forTask) {
             return $card;
         }
-        $config = json_decode($line->configuration ?? 'null', true);
         $base = $config['base_cents'] ?? null;
         if (! $config && $line->unit_cents !== null && $product->price !== null) {
             try {

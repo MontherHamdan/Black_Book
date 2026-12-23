@@ -52,6 +52,19 @@
     border-color: currentColor;
 }
 .sash-home .home-button:hover { background: #3730a3; color: white; }
+.sash-home .storefront-setting {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 16px 20px;
+}
+.storefront-setting p { margin: 4px 0 0; color: var(--sash-muted); }
+@media (max-width: 650px) {
+    .storefront-setting form, .storefront-setting .home-button { width: 100%; white-space: normal; }
+}
 .sash-home .home-button i, .sash-home .home-arrow { font-size: 21px; line-height: 1; }
 .home-arrow { margin-inline-start: auto; }
 [dir=ltr] .home-arrow { transform: rotate(180deg); }

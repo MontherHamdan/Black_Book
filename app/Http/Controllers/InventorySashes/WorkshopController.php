@@ -33,9 +33,11 @@ class WorkshopController extends Controller
         $manager = $permissions['supervise'];
         $id = $request->user()->id;
         $view = $request->query('view');
-        $view = $permissions['admin']
-            ? (in_array($view, ['unassigned', 'assigned', 'approvals', 'reports', 'help', 'answered'], true) ? $view : 'tasks')
-            : 'employee';
+        if (! $permissions['follow'] || ! in_array($view, ['help', 'answered'], true)) {
+            $view = $permissions['admin']
+                ? (in_array($view, ['unassigned', 'assigned', 'approvals', 'reports'], true) ? $view : 'tasks')
+                : 'employee';
+        }
 
         $data = compact('manager', 'view');
         if (in_array($view, ['tasks', 'unassigned', 'assigned', 'employee'], true)) {
@@ -62,7 +64,7 @@ class WorkshopController extends Controller
             ->get(['m.stage_id', 'w.name', 'w.id'])->groupBy('stage_id') : collect();
         $scope = $manager && in_array($request->query('view'), ['unassigned', 'assigned'], true)
             ? $request->query('view') : 'tasks';
-        $queue = DB::table('workshop_units as u')->join('workshop_batches as b', 'u.batch_id', 'b.id')
+        $queue = DB::table('workshop_units as u')->where('u.self_service', false)->join('workshop_batches as b', 'u.batch_id', 'b.id')
             ->join('production_stages as s', 'u.stage_id', 's.id')
             ->leftJoin('users as w', 'w.id', 'u.worker_id')
             ->whereNull('u.report_id')->whereNull('u.help_id')
@@ -108,7 +110,7 @@ class WorkshopController extends Controller
                 ->whereIn('id', $lines->pluck('product_id'))->get()->keyBy('id');
             $taskCards = $lines->map(fn ($line) => WorkshopLineDetails::card($line, $products[$line->product_id], [], forTask: true));
         }
-        $stockStages = $manager ? $stages : $stages->only(DB::table('workshop_units')->whereIn('stage_id', $stages->keys())
+        $stockStages = $manager ? $stages : $stages->only(DB::table('workshop_units')->where('self_service', false)->whereIn('stage_id', $stages->keys())
             ->whereNull('line_id')->whereNull('worker_id')->whereNull('report_id')->whereNull('help_id')->distinct()->pluck('stage_id'));
         $places = DB::table('workshop_locations')->when(! $manager, fn ($q) => $q->where(function ($q) use ($lines) {
             $q->whereNull('order_id')->orWhereIn('order_id', $lines->pluck('order_id'));
@@ -351,13 +353,14 @@ class WorkshopController extends Controller
         $products = $request->user()->isAdmin()
             ? Product::with('optionGroups.values')->where('is_active', true)->inDisplayOrder()->get()
             : collect();
-        $needs = collect($this->stock->needs())->sortByDesc('missing')->values()->map(function ($row) use ($steps, $conditions, $stages) {
+        $needs = collect($this->stock->needs())->sortByDesc('shortage')->values()->map(function ($row) use ($steps, $conditions, $stages) {
             $options = json_decode($row['line']->options, true);
             $parts = explode(' · ', $row['line']->label);
             $row['name'] = implode(' · ', array_splice($parts, 0, isset($options['color']) ? 2 : 1));
             $row['details'] = implode(' · ', $parts);
-            $row['inProduction'] = array_sum($row['working']);
-            if ($row['missing']) {
+            $row['toProduce'] = $row['missing'];
+            $row['missing'] = $row['shortage'];
+            if ($row['toProduce']) {
                 $product = $row['line']->product_id;
                 foreach ($steps->get($product, []) as $step) {
                     $condition = $conditions[$product][$step->stage_id] ?? null;
@@ -372,7 +375,7 @@ class WorkshopController extends Controller
         });
         $totals = [
             'demand' => $needs->sum('demand'), 'ready' => $needs->sum('ready'),
-            'working' => $needs->sum('inProduction'), 'missing' => $needs->sum('missing'),
+            'missing' => $needs->sum('missing'),
         ];
 
         return view('inventory_sashes.workshop.production', compact(
@@ -384,6 +387,10 @@ class WorkshopController extends Controller
     {
         [$stages, $steps, $conditions] = $this->productionSetup();
         $products = Product::with(['colors', 'optionGroups.values'])->where('is_active', true)->inDisplayOrder()->get();
+        if (config('workshop.self_service', true)) {
+            $steps = $steps->map(fn ($route) => $route->take(1)->filter(fn ($step) => WorkshopStock::isCut($stages[$step->stage_id])));
+            $products = $products->filter(fn ($product) => $steps->get($product->id)?->isNotEmpty());
+        }
         $line = $request->integer('line');
         $orderLine = $request->integer('order_line');
         $prefill = $orderLine ? $this->stock->orderLineNeed($orderLine)
@@ -396,6 +403,7 @@ class WorkshopController extends Controller
 
     public function stage(int $stage, Request $request)
     {
+        abort_if(config('workshop.self_service', true), 409);
         DB::table('production_stages')->where('id', $stage)->update(['per_order' => $request->boolean('per_order')]);
 
         return back()->with('success', 'تغيّر توقيت المرحلة لأوامر الإنتاج الجديدة.');
@@ -424,6 +432,10 @@ class WorkshopController extends Controller
         $id = $this->stock->start($request->validate(self::SPEC + [
             'submission' => 'required|uuid', 'order_line' => 'sometimes|integer|min:1',
         ]), $request->user()->id);
+
+        if (config('workshop.self_service', true)) {
+            return redirect()->route('workshop.bags')->with('success', 'تم إنشاء أمر القص رقم '.$id.'.');
+        }
 
         return redirect()->route('workshop.index')->with('success', 'أمر إنتاج رقم '.$id.' جاهز للتوزيع.');
     }

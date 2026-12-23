@@ -2,18 +2,32 @@
 
 use App\Http\Controllers\DiscountCodeController;
 use App\Http\Controllers\InventorySashes\WorkshopController as Work;
+use App\Http\Controllers\InventorySashes\WorkshopHandoffController as Bags;
 use App\Http\Controllers\InventorySashes\WorkshopGroupController as Groups;
 use App\Http\Controllers\InventorySashes\WorkshopInventoryController as Inventory;
 use App\Http\Controllers\InventorySashes\WorkshopOrderController as Orders;
+use App\Http\Controllers\InventorySashes\WorkshopSessionController;
 use App\Http\Controllers\InventorySashes\WorkshopStaffController as Staff;
 use App\Http\Controllers\PlanWebController;
 use App\Http\Middleware\WorkshopAccess;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware('auth')->prefix('inventory-sashes/workshop')->name('workshop.')->group(function () {
+    Route::middleware('strict.admin')->prefix('switch-employee')->name('switch.')->group(function () {
+        Route::get('/', [WorkshopSessionController::class, 'index'])->name('index');
+        Route::post('/', [WorkshopSessionController::class, 'store'])->name('store');
+        Route::post('return', [WorkshopSessionController::class, 'destroy'])->name('return');
+    });
+
     $access = WorkshopAccess::class;
     Route::middleware($access)->group(function () {
         Route::get('/', [Work::class, 'index'])->name('index');
+        Route::get('bags', [Bags::class, 'index'])->name('bags');
+        Route::post('bags/claim', [Bags::class, 'claim'])->name('bags.claim');
+        Route::post('bags/help', [Bags::class, 'help'])->name('bags.help');
+        Route::post('bags/finish', [Bags::class, 'finish'])->name('bags.finish');
+        Route::post('bags/receive', [Bags::class, 'receive'])->middleware('throttle:60,1')->name('bags.receive');
+        Route::get('bags/{bag}', [Bags::class, 'label'])->whereNumber('bag')->name('bags.label');
         Route::post('reports', [Work::class, 'report'])->name('report');
         Route::post('help', [Work::class, 'help'])->name('help');
         Route::get('tasks/{line}/media/{type}/{image}', [Orders::class, 'taskMedia'])
@@ -41,6 +55,8 @@ Route::middleware('auth')->prefix('inventory-sashes/workshop')->name('workshop.'
         Route::post('condition', [Work::class, 'condition'])->name('condition');
     });
     Route::middleware($access.':supervise')->group(function () {
+        Route::get('season', [Inventory::class, 'season'])->name('season');
+        Route::post('season', [Inventory::class, 'sew'])->name('season.store');
         Route::get('product-stock', [Inventory::class, 'index'])->name('inventory');
         Route::get('product-stock/{variant}', [Inventory::class, 'units'])->where('variant', '[a-f0-9]{64}')->name('inventory.units');
         Route::get('production', [Work::class, 'production'])->name('production');
@@ -66,6 +82,7 @@ Route::middleware('auth')->prefix('inventory-sashes/workshop')->name('workshop.'
     });
     Route::get('shipments/{shipment}', [Orders::class, 'shipment'])->whereNumber('shipment')
         ->middleware($access.':follow,dispatch')->name('shipment');
+    Route::post('orders/set', [Orders::class, 'createSet'])->middleware($access.':sales')->name('order.set');
     Route::post('orders', [Orders::class, 'create'])->middleware($access.':sales')->name('order.create');
     Route::patch('orders/{order}/status', [Orders::class, 'updateStatus'])->whereNumber('order')
         ->middleware($access.':sales,follow,collect')->name('order.status');

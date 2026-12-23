@@ -3,8 +3,9 @@
 namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
+use App\Http\Middleware\WorkshopAccess;
+use App\Http\Middleware\WorkshopImpersonation;
 use App\Http\Requests\Auth\LoginRequest;
-use App\Providers\RouteServiceProvider;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -27,6 +28,7 @@ class AuthenticatedSessionController extends Controller
     {
         $request->authenticate();
 
+        $request->session()->forget(WorkshopImpersonation::SESSION_KEY);
         $request->session()->regenerate();
 
         // Redirect based on the user's role
@@ -35,7 +37,8 @@ class AuthenticatedSessionController extends Controller
                 $this->destroy($request);
                 return redirect()->route('auth.login')->withErrors(['email' => 'حساب المشغل غير مفعّل. تواصل مع الإدارة.']);
             }
-            return redirect()->route('workshop.index');
+
+            return redirect()->route(WorkshopAccess::home($request->user()->id));
         }
         if ($request->user()?->isAdmin()) {
             $intended = $request->session()->get('url.intended');

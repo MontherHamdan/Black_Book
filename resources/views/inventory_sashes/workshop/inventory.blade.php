@@ -5,6 +5,7 @@
     <link rel="stylesheet" href="{{ asset('assets/css/workshop-inventory.css') }}?v={{ filemtime(public_path('assets/css/workshop-inventory.css')) }}">
 @endpush
 @section('actions')
+    <a class="ws-button ghost" href="{{ route('workshop.season') }}">أمر خياطة للمخزون</a>
     @if($p['admin'])
         <a class="ws-button" href="{{ route('workshop.inventory.new') }}"><i class="mdi mdi-plus" aria-hidden="true"></i> تسجيل رصيد افتتاحي</a>
     @endif
@@ -13,22 +14,36 @@
     <a href="#entries">سجل الجرد</a>
 @endsection
 @section('workshop_content')
+@if($sewn->isNotEmpty())
+<section class="stack">
+    <h2>خياطة الموسم</h2>
+    <div class="ws-row">
+        <b class="tag">مخيط بالمخزون {{ $sewn->whereNull('stage_id')->sum('quantity') }}</b>
+        <b class="tag ghost">قيد الخياطة {{ $sewn->whereNotNull('stage_id')->sum('quantity') }}</b>
+    </div>
+    @foreach($sewn as $row)
+        <div class="ws-row nest">
+            <b>أمر #{{ $row->id }}</b> {{ $row->label }} <b>× {{ $row->quantity }}</b>
+            <span class="push">{{ $row->stage_id ? 'قيد التجهيز' : 'مخيط بالمخزون' }} · {{ $row->stand }} {{ $row->shelf }}</span>
+        </div>
+    @endforeach
+</section>
+@endif
 <section class="ws-inventory stack">
     <h2>أرصدة المشغل بالقطع</h2>
     <div class="inv-totals">
-        <div><i class="mdi mdi-package-variant-closed" aria-hidden="true"></i> متاح للحجز<strong>{{ $rows->sum('available') }}</strong></div>
-        <div><i class="mdi mdi-lock-outline" aria-hidden="true"></i> محجوز للطلبات<strong>{{ $rows->sum('reserved') }}</strong></div>
-        <div><i class="mdi mdi-factory" aria-hidden="true"></i> قيد الإنتاج للمخزون<strong>{{ $rows->sum(fn ($row) => $row['working']->sum()) }}</strong></div>
-        <div><i class="mdi mdi-clipboard-list-outline" aria-hidden="true"></i> نقص الطلبات<strong>{{ $rows->sum('missing') }}</strong></div>
+        <div><i class="mdi mdi-package-variant-closed" aria-hidden="true"></i> متاح<strong>{{ $rows->sum('available') }}</strong></div>
+        <div><i class="mdi mdi-lock-outline" aria-hidden="true"></i> محجوز<strong>{{ $rows->sum('reserved') }}</strong></div>
+        <div><i class="mdi mdi-clipboard-list-outline" aria-hidden="true"></i> الناقص<strong>{{ $rows->sum('missing') }}</strong></div>
     </div>
-    <p>المتاح قطع سادة جاهزة للحجز. المحجوز يشمل القطع قيد التخصيص حتى يجمعها الفريق. اضغط على الصنف لمعرفة أماكن القطع وجرد الرف.</p>
+    <p>المتاح هو عدد القطع الجاهزة للعمل، والمحجوز هو عدد القطع المطلوبة قبل بدء العمل. عند حجز الخياط للطلب تُخصم قطعه من العددين.</p>
     @if($rows->isNotEmpty())
         <div class="ws-row inv-filter" hidden>
             <input type="search" placeholder="ابحث بالمنتج أو اللون أو المواصفات" aria-label="بحث في مخزون المنتجات">
             <label><input type="checkbox"> المتاح فقط</label>
         </div>
         <div class="inv-grid inv-head" aria-hidden="true">
-            <span>المنتج والمواصفات</span><span>متاح</span><span>محجوز</span><span>قيد الإنتاج</span><span>الناقص</span><span>المواقع</span>
+            <span>المنتج والمواصفات</span><span>متاح</span><span>محجوز</span><span>الناقص</span><span>المواقع</span>
         </div>
         @foreach($rows as $row)
             <details class="inv-product" data-free="{{ $row['available'] }}">
@@ -36,11 +51,6 @@
                     <span class="inv-name">{{ $row['label'] }}</span>
                     <strong data-label="متاح">{{ $row['available'] }}</strong>
                     <strong data-label="محجوز">{{ $row['reserved'] }}</strong>
-                    <div data-label="قيد الإنتاج">
-                        @forelse($row['working'] as $stage => $amount)
-                            <span class="inv-stage">{{ $stage }} <b>{{ $amount }}</b></span>
-                        @empty<strong>0</strong>@endforelse
-                    </div>
                     <strong data-label="الناقص"><span @class(['tag danger' => $row['missing']])>{{ $row['missing'] }}</span></strong>
                     <span class="inv-expand">التفاصيل <i class="mdi mdi-chevron-down" aria-hidden="true"></i></span>
                 </summary>
@@ -50,14 +60,14 @@
                         <div class="ws-row inv-location">
                             <b>@include('inventory_sashes.workshop.inventory-place')</b>
                             @foreach($items as $item)
-                                <span>{{ $item->qty }} · {{ $item->reserved ? 'محجوز' : ($item->name_ar ? 'قيد الإنتاج' : 'متاح') }} {{ $item->name_ar }}</span>
+                                <span>{{ $item->qty }} · {{ $item->stock_state === 'allocated' ? 'مخصّص للطلبات' : 'حرّ' }}</span>
                             @endforeach
                             @if($p['admin'] && $place && $place->kind === 'plain' && !$place->order_id)
                                 <a class="ws-button ghost push" href="{{ route('workshop.inventory.new', ['variant'=>$row['variant'], 'location'=>$id]) }}">جرد الرف</a>
                             @endif
                         </div>
                     @empty
-                        <p>لا توجد قطع في المشغل لهذا الصنف حاليًا.</p>
+                        <p>لا توجد قطع متاحة من هذا الصنف حاليًا.</p>
                     @endforelse
                     <div class="ws-row inv-location">
                         @if($row['batch'])
@@ -66,8 +76,10 @@
                         @if($p['admin'])
                             <a href="{{ route('workshop.inventory.new', $row['batch'] ? ['variant'=>$row['variant']] : ['line'=>$row['line']]) }}">تسجيل رصيد افتتاحي لهذا الصنف</a>
                         @endif
-                        @if($row['missing'])
-                            <a class="ws-button push" href="{{ route('workshop.production.new', ['line'=>$row['line']]) }}">إنتاج الناقص</a>
+                        @if($row['toProduce'])
+                            <a class="ws-button push" href="{{ route('workshop.production.new', ['line'=>$row['line']]) }}">إنتاج الناقص ({{ $row['toProduce'] }})</a>
+                        @elseif($row['missing'])
+                            <span class="push">أوامر الإنتاج الحالية تغطّي النقص.</span>
                         @endif
                     </div>
                 </div>
@@ -89,9 +101,9 @@
                 <span class="push">@include('inventory_sashes.workshop.inventory-place')</span>
             </div>
             <div class="ws-row">
-                <span>المتاح قبل الحركة {{ $entry->before_qty }}</span>
+                <span>الرصيد الحرّ قبل الحركة {{ $entry->before_qty }}</span>
                 @if($entry->allocated)<span>حُجز للطلبات {{ $entry->allocated }}</span>@endif
-                <b>المتاح بعدها {{ $entry->before_qty + $entry->delta - $entry->allocated }}</b>
+                <b>الرصيد الحرّ بعدها {{ $entry->before_qty + $entry->delta - $entry->allocated }}</b>
                 <small>{{ $entry->name }} · <bdi>{{ $entry->created_at }}</bdi></small>
                 @if($p['admin'] && !$place->order_id)
                     <a class="push" href="{{ route('workshop.inventory.new', ['variant'=>$entry->variant, 'location'=>$entry->location_id]) }}">جرد الرف</a>

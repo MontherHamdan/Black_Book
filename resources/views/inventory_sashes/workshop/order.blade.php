@@ -41,6 +41,32 @@
 @endsection
 @section('workshop_content')
 <div class="od">
+    @if($set)
+        <section class="stack">
+            <div class="ws-row">
+                <h2>الطلب الرئيسي #{{ $set->id }} · {{ $set->name }}</h2>
+                <span class="tag">{{ $siblings->count() }} طلبات مؤكدة</span>
+                <strong class="push">المتبقي للمجموعة {{ $money($siblings->sum(fn($s) => \App\Services\InventorySashes\WorkshopPayment::due($s))) }}</strong>
+            </div>
+            <p>تأكيد جماعي · {{ $set->confirmed_at }} · {{ $order->creator }}</p>
+            @if(isset($set->approved_total_cents))
+                @php($confirmedPrices = json_decode($set->confirmed_prices, true))
+                <div class="ws-row">
+                    <strong>السعر المعتمد للمجموعة عند الإنشاء {{ $money($set->approved_total_cents) }}</strong>
+                    @if(array_sum($confirmedPrices) !== $set->approved_total_cents)
+                        <span>مجموع الطلبات قبل الاعتماد {{ $money(array_sum($confirmedPrices)) }}</span>
+                    @endif
+                </div>
+            @endif
+            <div class="ws-row">
+                @foreach($siblings as $sibling)
+                    <a class="ws-button {{ $sibling->id === $order->id ? '' : 'ghost' }}" href="{{ route('workshop.order', $sibling->id) }}">
+                        #{{ $sibling->id }} · {{ $sibling->customer }} · {{ $money(\App\Services\InventorySashes\WorkshopPayment::due($sibling)) }}
+                    </a>
+                @endforeach
+            </div>
+        </section>
+    @endif
     @if($training)
         <div class="od-training"><i class="mdi mdi-information-outline" aria-hidden="true"></i> طلب تدريب · تأكيد التوصيل يسجّل الخروج محليًا فقط ولا يرسل شحنة إلى شركة التوصيل.</div>
     @endif
@@ -62,6 +88,7 @@
                 <strong class="od-name">{{ $order->customer }}</strong>
                 @if($contact)
                     <div><i class="mdi mdi-phone-outline" aria-hidden="true"></i> <bdi dir="ltr">{{ $order->phone }}</bdi></div>
+                    @if($order->second_phone)<div>رقم إضافي · <bdi dir="ltr">{{ $order->second_phone }}</bdi></div>@endif
                     @if($order->email)<div><bdi>{{ $order->email }}</bdi></div>@endif
                 @endif
                 @if($order->student)<div>{{ $order->student }}</div>@endif
@@ -85,7 +112,17 @@
                     <div class="od-pair od-rule"><span>قبل الخصم</span><b>{{ $money($order->subtotal_cents) }}</b></div>
                     <div class="od-pair"><span>الخصم</span><b>{{ $money($order->discount_cents) }}</b></div>
                     @include('inventory_sashes.workshop.discount-badge')
-                    <div class="od-pair od-due"><strong>المطلوب</strong><strong>{{ $money($order->subtotal_cents - $order->discount_cents) }}</strong></div>
+                    @if($order->agreed_cents !== null)
+                        <div class="od-pair"><span>حساب النظام بعد الخصم</span><b>{{ $money($order->subtotal_cents - $order->discount_cents) }}</b></div>
+                        @if(isset($confirmedPrices[$order->id]) && $confirmedPrices[$order->id] !== $order->agreed_cents)
+                            <div class="od-pair"><span>قبل اعتماد سعر المجموعة</span><b>{{ $money($confirmedPrices[$order->id]) }}</b></div>
+                        @endif
+                        <div class="od-pair"><strong>السعر المتفق عليه</strong><b>{{ $money($order->agreed_cents) }}</b></div>
+                    @endif
+                    @if($order->deposit_cents !== null)
+                        <div class="od-pair"><span>العربون · {{ $order->deposit_paid ? 'مدفوع' : 'غير مدفوع' }}</span><b>{{ $money($order->deposit_cents) }}</b></div>
+                    @endif
+                    <div class="od-pair od-due"><strong>المطلوب</strong><strong>{{ $money(\App\Services\InventorySashes\WorkshopPayment::due($order)) }}</strong></div>
                 @else
                     <p>لم يُسجّل سعر لهذا الطلب.</p>
                 @endif

@@ -16,11 +16,28 @@ class WorkshopInventoryController extends Controller
     public function index()
     {
         $rows = $this->inventory->inventory();
+        $sewn = $this->inventory->sewn();
         $places = DB::table('workshop_locations')->get()->keyBy('id');
         $entries = DB::table('workshop_stock_entries as e')->join('users as a', 'a.id', 'e.created_by')
             ->select('e.*', 'a.name')->orderByDesc('e.id')->paginate(15)->fragment('entries');
 
-        return view('inventory_sashes.workshop.inventory', compact('rows', 'places', 'entries'));
+        return view('inventory_sashes.workshop.inventory', compact('rows', 'places', 'entries', 'sewn'));
+    }
+
+    public function season()
+    {
+        $products = Product::with(['colors', 'optionGroups.values'])->where('is_active', true)
+            ->where('wear_kind', 'sash')->inDisplayOrder()->get();
+
+        return view('inventory_sashes.workshop.season', compact('products'));
+    }
+
+    public function sew(Request $request)
+    {
+        $data = $request->validate(WorkshopController::SPEC + ['submission' => 'required|uuid']);
+        $id = $this->inventory->sew($data, $request->user()->id);
+
+        return redirect()->route('workshop.inventory')->with('success', 'أمر خياطة المخزون رقم '.$id.' متاح للحجز.');
     }
 
     public function create(Request $request)
@@ -77,20 +94,22 @@ class WorkshopInventoryController extends Controller
     public function units(string $variant)
     {
         $units = DB::table('workshop_units as u')->join('workshop_batches as b', 'b.id', 'u.batch_id')
+            ->leftJoin('workshop_sewing_runs as run', 'run.id', 'u.sewing_run_id')
             ->leftJoin('workshop_lines as l', 'l.id', 'u.line_id')->leftJoin('workshop_orders as o', 'o.id', 'l.order_id')
             ->leftJoin('production_stages as s', 's.id', 'u.stage_id')
             ->leftJoin('workshop_stock_entries as e', 'e.batch_id', 'b.id')
             ->leftJoin('workshop_stock_entries as w', 'w.id', 'u.withdrawal_id')
             ->where('b.variant', $variant)
-            ->select('u.*', 'b.label', 'b.created_at', 'l.order_id', 'o.dispatched_at', 's.name_ar',
+            ->select('u.*', 'b.label', 'run.label as sewn_label', 'b.created_at', 'l.order_id', 'o.dispatched_at', 's.name_ar',
                 'e.kind', 'e.location_id as initial_location', 'w.created_at as removed_at')
             ->orderByRaw('u.withdrawal_id IS NOT NULL, u.picked_at IS NOT NULL')->orderByDesc('u.id')->paginate(25);
         abort_if($units->isEmpty(), 404);
         $places = DB::table('workshop_locations')->get()->keyBy('id');
         $reports = DB::table('workshop_reports as r')->join('production_stages as s', 's.id', 'r.stage_id')
+            ->join('users as worker', 'worker.id', 'r.worker_id')
             ->whereIn('r.batch_id', $units->pluck('batch_id'))
             ->where(fn ($q) => $q->where('r.status', 'approved')->orWhereNotNull('r.forwarded_at'))
-            ->orderBy('r.id')->get(['r.unit_ids', 'r.location_id', 'r.reviewed_at', 'r.forwarded_at', 's.name_ar']);
+            ->orderBy('r.id')->get(['r.unit_ids', 'r.location_id', 'r.reviewed_at', 'r.reviewed_by', 'r.forwarded_at', 's.name_ar', 'worker.name as worker']);
         $steps = [];
         $visible = array_flip($units->pluck('id')->all());
         foreach ($reports as $report) {

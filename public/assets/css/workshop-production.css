@@ -18,7 +18,7 @@
 .ws-needs, .ws-production-form, .ws-batch-row { font-variant-numeric: tabular-nums; }
 .ws-needs-summary {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0,1fr));
+    grid-template-columns: repeat(3, minmax(0,1fr));
     gap: 12px;
     margin: 16px 0 10px;
 }
@@ -65,8 +65,8 @@
     pointer-events: none;
 }
 .workshop .ws-needs-table { text-align: center; table-layout: fixed; }
-.ws-needs-table thead th:first-child { width: 30%; text-align: start; border-start-start-radius: 10px; }
-.ws-needs-table thead th:nth-child(2), .ws-needs-table thead th:nth-child(5) { width: 9%; }
+.ws-needs-table thead th:first-child { width: 36%; text-align: start; border-start-start-radius: 10px; }
+.ws-needs-table thead th:nth-child(2), .ws-needs-table thead th:nth-child(4) { width: 11%; }
 .ws-needs-table thead th:nth-child(3) { width: 15%; }
 .ws-needs-table thead th:last-child { width: 21%; border-start-end-radius: 10px; }
 .workshop .ws-needs-table th[scope="row"] {
@@ -77,7 +77,6 @@
     font-size: 18px;
 }
 .workshop .ws-needs-table small { display: block; font-weight: 500; line-height: 1.65; }
-.ws-needs-table .ws-working span { display: block; }
 .ws-needs-table td:not(:last-child) { font-size: 20px; font-weight: 700; }
 .ws-needs-table .ws-shortage {
     display: inline-block;
@@ -118,7 +117,7 @@
     .ws-needs-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     .ws-needs-table tbody tr:not([hidden]) {
         display: grid;
-        grid-template-columns: repeat(4,minmax(0,1fr));
+        grid-template-columns: repeat(3,minmax(0,1fr));
         align-items: start;
         gap: 10px 0;
         padding: 14px 0;
@@ -133,10 +132,7 @@
         font-size: 15px;
         font-weight: 600;
     }
-    .ws-needs-table .ws-working { display: contents; }
-    .ws-needs-table .ws-working small { grid-area: 3 / 1 / 4 / -1; }
-    .ws-needs-table td:last-child { grid-area: 4 / 1 / 5 / -1; }
-    .ws-needs-table .ws-working span { display: inline-block; margin-inline: 6px; }
+    .ws-needs-table td:last-child { grid-column: 1 / -1; }
     .ws-needs-table .ws-shortage { min-width: 36px; padding: 0 6px; }
     .ws-needs-table tbody tr:last-child { padding-bottom: 0; }
     .ws-phase { grid-template-columns: 1fr; gap: 4px; }
@@ -152,7 +148,10 @@
     .ws-history-filters i { display: none; }
 }
 @container (max-width: 690px) {
-    .ws-needs-summary { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; }
+    .ws-needs-summary { gap: 6px; }
+    .ws-needs-summary > div { padding: 10px 4px; text-align: center; }
+    .ws-needs-summary dt { justify-content: center; min-height: 3em; line-height: 1.5; }
+    .ws-needs-summary dd span { display: none; }
     .ws-needs-summary dd { font-size: 24px; }
     .workshop .ws-needs-tools label { max-width: 100%; }
     .ws-needs-tools [role="group"] { width: 100%; }
@@ -162,9 +161,6 @@
     .ws-production-form .ws-row button { width: 100%; }
 }
 @container (max-width: 455px) {
-    .ws-needs-table tbody tr:not([hidden]) { grid-template-columns: repeat(2,minmax(0,1fr)); }
-    .ws-needs-table .ws-working small { grid-row: 4; }
-    .ws-needs-table td:last-child { grid-row: 5; }
     .ws-needs-summary dt i { display: none; }
     .ws-needs-summary dt { line-height: 1.5; }
     .workshop .ws-needs-tools button { font-size: 15px; }

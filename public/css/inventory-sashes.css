@@ -161,3 +161,98 @@
 @media (max-width: 600px) {
     .inventory-sashes .content-page { padding-inline: 0; }
 }
+
+/* Workshop employee switch */
+.inventory-sashes .employee-toggle,
+.inventory-sashes .employee-session button,
+.inventory-sashes .employee-return button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    border: 1px solid var(--sash-line);
+    border-radius: 9px;
+    background: var(--sash-soft);
+    color: var(--sash-link);
+    min-height: 40px;
+    padding: 6px 12px;
+    font: 700 14px/1.5 Cairo, sans-serif;
+}
+.inventory-sashes .employee-toggle { width: calc(100% - 24px); margin: 0 12px 10px; }
+.inventory-sashes .employee-toggle i, .inventory-sashes .employee-return i { font-size: 20px; }
+.inventory-sashes[data-leftbar-size="condensed"] .employee-toggle span { display: none; }
+.inventory-sashes .employee-return { min-height: var(--ct-topbar-height, 70px); display: flex; align-items: center; }
+.inventory-sashes .employee-return button,
+.inventory-sashes .employee-toggle:hover,
+.inventory-sashes .employee-session button:hover { background: var(--sash-solid); color: #fff; border-color: transparent; }
+.inventory-sashes .employee-return button:hover { background: #3730a3; }
+.inventory-sashes .employee-session {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin: 12px 0;
+    padding: 10px 16px;
+    border-radius: 10px;
+    background: #fff4da;
+    color: #824108;
+    font: 600 15px/1.7 Cairo, sans-serif;
+    overflow-wrap: anywhere;
+}
+.inventory-sashes .employee-session strong { margin-inline-end: 10px; font-weight: 800; }
+.inventory-sashes .employee-session button { flex-shrink: 0; background: var(--sash-paper); }
+#employee-switch {
+    width: min(520px, 94vw);
+    max-height: 90dvh;
+    padding: 20px;
+    margin: auto;
+    border: 0;
+    border-radius: 16px;
+    background: var(--sash-paper);
+    color: var(--sash-ink);
+    box-shadow: 0 20px 56px #10172b40;
+    font: 600 15px/1.65 Cairo, sans-serif;
+    text-align: start;
+}
+#employee-switch::backdrop { background: #10172b75; }
+#employee-switch header, #employee-switch .employee-list button:not([hidden]) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+#employee-switch h2 { font: 800 21px/1.6 Cairo, sans-serif; color: inherit; margin: 0; }
+#employee-switch p { margin: 8px 0 12px; color: var(--sash-muted); }
+#employee-switch [role=status]:not(:empty) { padding-top: 20px; text-align: center; }
+#employee-switch input {
+    width: 100%;
+    padding: 10px 12px;
+    background: var(--sash-paper);
+    border: 1px solid var(--sash-field);
+    border-radius: 8px;
+    color: inherit;
+}
+#employee-switch :focus-visible { outline: 2px solid var(--sash-link); outline-offset: 1px; }
+#employee-switch .employee-list { max-height: 49dvh; overflow: auto; padding: 3px; margin-top: 8px; }
+#employee-switch .employee-list button {
+    width: 100%;
+    padding: 10px 12px;
+    background: transparent;
+    color: inherit;
+    border: 0;
+    border-bottom: 1px solid var(--sash-line);
+    text-align: start;
+    overflow-wrap: anywhere;
+}
+#employee-switch .employee-list button:is(:hover,:focus-visible,:disabled) { background: var(--sash-soft); border-radius: 9px; }
+#employee-switch .employee-list span { display: grid; gap: 2px; min-width: 0; }
+#employee-switch bdi { color: var(--sash-muted); justify-self: start; font-size: 13px; }
+#employee-switch :is(small,b,i) { color: var(--sash-link); font-weight: 700; }
+#employee-switch i { font-size: 22px; }
+#employee-switch b { white-space: nowrap; font-size: 13px; }
+#employee-switch button:disabled i, #employee-switch button:enabled b, #employee-switch small:empty { display: none; }
+@media (max-width: 575px) {
+    .inventory-sashes .employee-session { flex-wrap: wrap; font-size: 14px; }
+    .inventory-sashes .employee-session strong { display: block; }
+    .inventory-sashes .employee-return button { padding-inline: 8px; font-size: 13px; }
+}

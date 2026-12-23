@@ -1,14 +1,13 @@
 <section id="needs-panel" class="tab-pane active ws-needs" role="tabpanel" aria-labelledby="needs-tab" tabindex="0">
-    <h2>إجمالي القطع في الطلبات المفتوحة</h2>
+    <h2>احتياج الطلبات قبل بدء العمل</h2>
     @if($needs->isEmpty())
         <p>لا توجد طلبات مفتوحة. يمكنك إنشاء أمر إنتاج للمخزون.</p>
     @else
         @php
             $metrics = [
                 'demand' => ['المطلوب', 'clipboard-list-outline'],
-                'ready' => ['جاهز أو محجوز', 'package-variant-closed'],
-                'working' => ['قيد الإنتاج', 'progress-clock'],
-                'missing' => ['يحتاج أمر إنتاج', $totals['missing'] ? 'alert-circle-outline' : 'check-circle-outline'],
+                'ready' => ['متوفر للطلبات', 'package-variant-closed'],
+                'missing' => ['الناقص', $totals['missing'] ? 'alert-circle-outline' : 'check-circle-outline'],
             ];
             $shortCount = $needs->where('missing', '>', 0)->count();
         @endphp
@@ -20,7 +19,7 @@
                 </div>
             @endforeach
         </dl>
-        <p>افتح أمرًا للناقص فقط. نخصم من المطلوب القطع الجاهزة والمحجوزة وما هو قيد الإنتاج. قد تحتاج القطع المحجوزة إلى تطريز أو تجميع.</p>
+        <p>تخرج القطعة من المطلوب عند حجزها لبدء العمل. يظهر النقص حتى تجهز القطع، ويُقترح أمر جديد للكمية التي لا تغطّيها الأوامر الحالية فقط.</p>
 
         <div class="ws-row ws-needs-tools" hidden>
             <div role="group" aria-label="تصفية الأصناف حسب النقص">
@@ -38,8 +37,7 @@
                 <tr>
                     <th scope="col">المنتج والمواصفات</th>
                     <th scope="col">المطلوب</th>
-                    <th scope="col">جاهز أو محجوز</th>
-                    <th scope="col">قيد الإنتاج</th>
+                    <th scope="col">متوفر للطلبات</th>
                     <th scope="col">الناقص</th>
                     <th scope="col">الإجراء</th>
                 </tr>
@@ -56,26 +54,18 @@
                             @if($row['details'])<small>{{ $row['details'] }}</small>@endif
                         </th>
                         <td data-label="المطلوب">{{ $row['demand'] }}</td>
-                        <td data-label="جاهز أو محجوز">{{ $row['ready'] }}</td>
-                        <td class="ws-working">
-                            <div data-label="قيد الإنتاج">{{ $row['inProduction'] }}</div>
-                            @if($row['working'])
-                                <small>
-                                    @foreach($row['working'] as $stage => $count)
-                                        <span>@if(count($row['working']) > 1){{ $count }} في @endif{{ $stage }}</span>
-                                    @endforeach
-                                </small>
-                            @endif
-                        </td>
+                        <td data-label="متوفر للطلبات">{{ $row['ready'] }}</td>
                         <td data-label="الناقص">
                             @if($missing)<strong class="ws-shortage">{{ $missing }}</strong>@else<span class="muted">0</span>@endif
                         </td>
                         <td>
-                            @if($missing)
+                            @if($row['toProduce'])
                                 <a href="{{ route('workshop.production.new', ['line'=>$line->id]) }}" class="ws-button ghost"
-                                   aria-label="فتح أمر {{ $row['firstStage'] ?? 'إنتاج' }} لتغطية {{ $missing }} قطعة ناقصة من {{ $line->label }}">
-                                    فتح أمر {{ $row['firstStage'] ?? 'إنتاج' }}
+                                   aria-label="فتح أمر {{ $row['firstStage'] ?? 'إنتاج' }} لتغطية {{ $row['toProduce'] }} قطعة ناقصة من {{ $line->label }}">
+                                    فتح أمر {{ $row['firstStage'] ?? 'إنتاج' }} ({{ $row['toProduce'] }})
                                 </a>
+                            @elseif($missing)
+                                <span class="ws-covered">تغطّيه أوامر قائمة</span>
                             @else
                                 <span class="ws-covered"><i class="mdi mdi-check-circle-outline" aria-hidden="true"></i> لا يلزم أمر جديد</span>
                             @endif

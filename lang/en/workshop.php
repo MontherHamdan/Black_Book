@@ -10,6 +10,7 @@ return [
     'orders' => 'Orders & collection',
     'production' => 'Production & demand',
     'inventory' => 'Product inventory',
+    'bags' => 'Claim work & scan bags',
     'tasks' => 'Assign work',
     'reviews' => 'Review work',
     'help' => 'Help requests',

@@ -13,7 +13,7 @@ class WorkshopOrderStages
 
     private array $embroideredLines = [];
 
-    private static function role(object $stage): ?string
+    public static function role(object $stage): ?string
     {
         $code = strtoupper($stage->code);
 
@@ -47,9 +47,14 @@ class WorkshopOrderStages
             $this->embroideredBatches[$batch] = (bool) array_intersect($route, $embroidery);
         }
 
+        foreach ($lines->whereNotNull('work_route') as $line) {
+            $this->embroideredLines[$line->id] = (bool) array_intersect(
+                array_column(json_decode($line->work_route, true), 'stage_id'), $embroidery
+            );
+        }
         $remaining = [];
         foreach ($units as $unit) {
-            if (! $unit->stage_id || $unit->picked_at || $unit->withdrawal_id) {
+            if ($unit->self_service || ! $unit->stage_id || $unit->picked_at || $unit->withdrawal_id) {
                 continue;
             }
             $start = $unit->step + (int) ($unit->report_id || $unit->help_id);
@@ -59,7 +64,7 @@ class WorkshopOrderStages
         }
 
         $reserved = $units->countBy('line_id');
-        $waiting = $lines->filter(fn ($line) => $line->quantity > $reserved->get($line->id, 0));
+        $waiting = $lines->whereNull('work_route')->filter(fn ($line) => $line->quantity > $reserved->get($line->id, 0));
         if ($waiting->isNotEmpty()) {
             $steps = DB::table('product_stages as ps')->join('production_stages as s', 's.id', 'ps.stage_id')
                 ->leftJoin('workshop_conditions as c', fn ($join) => $join->on('c.product_id', 'ps.product_id')->on('c.stage_id', 'ps.stage_id'))
@@ -96,10 +101,11 @@ class WorkshopOrderStages
                 ! $unit->stage_id => 'ready',
                 (bool) $unit->help_id => 'help',
                 (bool) $unit->report_id => 'review',
+                (bool) $unit->self_service => $unit->worker_id ? 'started' : 'queued',
                 ! $unit->worker_id => 'unassigned',
                 default => 'assigned',
             };
-            $embroidered = $this->embroideredBatches[$unit->batch_id];
+            $embroidered = $this->embroideredLines[$line->id] ?? $this->embroideredBatches[$unit->batch_id];
             $stock = ! $embroidered && $unit->location_id !== null;
             $key = $kind.'-'.$unit->stage_id.'-'.(int) $embroidered.'-'.(int) $stock;
             $rows[$key] ??= compact('kind', 'embroidered', 'stock') + ['stage' => $unit->name_ar, 'quantity' => 0];
@@ -107,7 +113,7 @@ class WorkshopOrderStages
         }
 
         if ($coverage) {
-            $embroidered = isset($this->embroideredLines[$line->id]);
+            $embroidered = $this->embroideredLines[$line->id] ?? false;
             if ($coverage['available']) {
                 $rows[] = ['kind' => 'available', 'embroidered' => $embroidered, 'quantity' => $coverage['available']];
             }
@@ -133,6 +139,8 @@ class WorkshopOrderStages
             default => '',
         };
         [$title, $detail, $tone] = match ($kind) {
+            'queued' => ['بانتظار البدء بمرحلة '.$stage, '', 'waiting'],
+            'started' => ['قيد العمل بمرحلة '.$stage, '', 'work'],
             'dispatched' => ['خرجت للتوصيل', '', 'done'],
             'picked' => ['تم تجميعها', '', 'done'],
             'ready' => [$row['embroidered'] ? 'جاهزة للتجميع' : 'متوفرة في المخزون', $row['embroidered'] ? '' : 'جاهزة للتجميع', 'done'],

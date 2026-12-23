@@ -40,7 +40,7 @@ class WorkshopGroupController extends Controller
         $shipments = DB::table('workshop_shipments as s')->join('workshop_orders as o', 'o.shipment_id', 's.id')
             ->where('s.discount_code_id', $code)->groupBy('s.id', 's.approved_at', 's.plan')
             ->selectRaw('s.id, s.approved_at, s.plan, MIN(o.id) AS first_order, COUNT(*) AS qty,
-                SUM(o.subtotal_cents - o.discount_cents) AS total, MAX(o.logestechs_order_id) AS waybill, MAX(o.dispatched_at) AS dispatched_at')
+                SUM(COALESCE(o.agreed_cents, o.subtotal_cents - o.discount_cents) - CASE WHEN o.deposit_paid = 1 THEN o.deposit_cents ELSE 0 END) AS total, MAX(o.logestechs_order_id) AS waybill, MAX(o.dispatched_at) AS dispatched_at')
             ->orderByDesc('s.id')->get();
 
         try {
@@ -50,7 +50,7 @@ class WorkshopGroupController extends Controller
         }
         $orders = DB::table('workshop_orders')->where('discount_code_id', $code)->where('is_group', true)
             ->orderByRaw('shipment_id IS NOT NULL')->orderBy('id')
-            ->get(['id', 'customer', 'subtotal_cents', 'discount_cents', 'shipment_id', 'dispatched_at']);
+            ->get(['id', 'customer', 'subtotal_cents', 'discount_cents', 'agreed_cents', 'deposit_cents', 'deposit_paid', 'shipment_id', 'dispatched_at']);
 
         // Approvals are already archived with their original price, including pre-audit shipments.
         $events = DB::table('workshop_price_changes')->where('discount_code_id', $code)

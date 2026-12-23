@@ -5,6 +5,8 @@
     <link rel="stylesheet" href="{{ asset('assets/css/workshop-production.css') }}?v={{ filemtime(public_path('assets/css/workshop-production.css')) }}">
 @endpush
 @section('actions')
+    <a class="ws-button ghost" href="{{ route('workshop.season') }}">أمر خياطة للمخزون</a>
+    <a href="{{ route('workshop.bags') }}">الحجز والأكياس</a>
     <a class="ws-button" href="{{ route('workshop.production.new') }}"><i class="mdi mdi-plus" aria-hidden="true"></i> أمر إنتاج جديد</a>
     <a href="{{ route('workshop.inventory') }}"><i class="mdi mdi-package-variant-closed" aria-hidden="true"></i> مخزون المنتجات</a>
     @if($p['admin'])<a href="{{ route('inventory-sashes.products.index') }}">المنتجات واستهلاك المواد</a>@endif
@@ -52,6 +54,7 @@
             <div class="entry ws-row ws-batch-row">
                 <bdi class="tag ghost">#{{ $batch->id }}</bdi>
                 <b>{{ $batch->label }}</b>
+                @if($batch->origin === 'auto_cut')<span class="tag ghost">قص تلقائي</span>@endif
                 <strong>{{ $batch->quantity }} قطعة</strong>
                 <small dir="ltr">{{ $batch->created_at }}</small>
             </div>
@@ -63,6 +66,9 @@
 </div>
 @if($p['admin'])
     <details class="panel stack"><summary>توقيت المراحل وشروط التنفيذ</summary>
+        @if(config('workshop.self_service', true))
+            <p>عندما يبدأ المسار بالقص تُضاف القطع المقصوصة للمخزون. تبدأ الخياطة بعد حجز الكمية للطلب. تحتفظ الطلبات الموجودة بمراحلها وشروطها.</p>
+        @else
         <p>رتّب مراحل المخزون قبل مراحل التخصيص. توقيت كل مرحلة مشترك بين المنتجات. تحتفظ الأوامر الموجودة بمسارها عند الإنشاء.</p>
         @foreach($stages as $stage)
             <form method="post" action="{{ route('workshop.stage',$stage->id) }}" class="entry fields">@csrf
@@ -73,6 +79,7 @@
                 <button class="ghost">حفظ التوقيت</button>
             </form>
         @endforeach
+        @endif
         <h3>تنفيذ مرحلة لمواصفة محددة فقط</h3>
         @foreach($products as $product)
             @continue(!$product->optionGroups->contains('display','choice'))

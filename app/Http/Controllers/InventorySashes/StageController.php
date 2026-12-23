@@ -5,6 +5,7 @@ namespace App\Http\Controllers\InventorySashes;
 use App\Http\Controllers\Controller;
 use App\Models\InventorySashes\ProductionStage;
 use App\Models\User;
+use App\Services\InventorySashes\WorkshopCutting;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -86,6 +87,9 @@ class StageController extends Controller
             unset($data['users']);
             $stage->fill($data)->save();
             $stage->users()->sync($members);
+            if (\Illuminate\Support\Facades\Schema::hasColumn('workshop_units', 'self_service')) {
+                WorkshopCutting::assignWaiting([$stage->id]);
+            }
         });
 
         return redirect()->route('inventory-sashes.stages.index')->with('success', __('inventory_sashes.stage_saved'));

@@ -17,32 +17,64 @@ class WorkshopInventory
             ->orderBy('stand')->orderBy('shelf');
     }
 
-    /** Read actual units, including surplus that demand coverage deliberately caps. */
     public function inventory(): Collection
     {
-        $needs = collect($this->stock->needs())->keyBy(fn ($row) => $row['line']->variant);
-        $groups = DB::table('workshop_units as u')->join('workshop_batches as b', 'b.id', 'u.batch_id')
-            ->leftJoin('production_stages as s', 's.id', 'u.stage_id')
-            ->whereNull('u.withdrawal_id')->whereNull('u.picked_at')
-            ->selectRaw('b.variant, MAX(b.label) AS label, MIN(b.id) AS batch_id, u.location_id, s.name_ar,
-                u.line_id IS NOT NULL AS reserved, COUNT(*) AS qty')
-            ->groupBy('b.variant', 'u.location_id', 's.name_ar')->groupByRaw('u.line_id IS NOT NULL')
-            ->get()->groupBy('variant');
+        return $this->stock->balances()->map(fn ($row) => [
+            'variant' => $row['variant'], 'label' => $row['label'], 'batch' => $row['batch'],
+            'available' => $row['available'], 'reserved' => $row['demand'], 'missing' => $row['shortage'],
+            'toProduce' => $row['missing'], 'line' => $row['line']->id ?? null, 'locations' => $row['locations'],
+        ])->sortBy('label')->sortByDesc('missing')->values();
+    }
 
-        return $groups->keys()->merge($needs->keys())->unique()->map(function ($variant) use ($groups, $needs) {
-            $items = $groups->get($variant, collect());
-            $need = $needs->get($variant);
-            $ready = $items->where('reserved', false)->whereNull('name_ar');
-            $working = $items->where('reserved', false)->whereNotNull('name_ar');
+    public function sewn(): Collection
+    {
+        return DB::table('workshop_units as u')->join('workshop_sewing_runs as r', 'u.sewing_run_id', 'r.id')
+            ->leftJoin('workshop_locations as p', 'p.id', 'u.location_id')
+            ->whereNull('u.withdrawal_id')->groupBy('r.id', 'r.label', 'u.stage_id', 'p.stand', 'p.shelf')
+            ->selectRaw('r.id, r.label, u.stage_id, p.stand, p.shelf, COUNT(*) AS quantity')->orderByDesc('r.id')->get();
+    }
 
-            return [
-                'variant' => $variant, 'label' => $items->first()->label ?? $need['line']->label,
-                'available' => $ready->sum('qty'), 'reserved' => $items->where('reserved', true)->sum('qty'),
-                'working' => $working->groupBy('name_ar')->map->sum('qty'),
-                'locations' => $items->groupBy('location_id'), 'batch' => $items->first()->batch_id ?? null,
-                'missing' => $need['missing'] ?? 0, 'line' => $need['line']->id ?? null,
-            ];
-        })->sortBy('label')->sortByDesc('missing')->values();
+    /** Reserve only surplus blanks, keeping the trim and finished stock out of normal order allocation. */
+    public function sew(array $input, int $actor): int
+    {
+        return DB::transaction(function () use ($input, $actor) {
+            $product = Product::where('wear_kind', 'sash')->lockForUpdate()->findOrFail($input['product_id']);
+            $existing = DB::table('workshop_sewing_runs')->where('submission', $input['submission'])->lockForUpdate()->first();
+            if ($existing) {
+                abort_unless($existing->created_by === $actor, 403);
+
+                return $existing->id;
+            }
+            $spec = $this->stock->specification($product, $input);
+            $route = $this->stock->recipe($product, $spec);
+            $step = json_decode($route['recipe'], true)[$route['stock_steps']] ?? null;
+            $stage = $step ? DB::table('production_stages')->find($step['stage_id']) : null;
+            WorkshopStock::check($route['stock_steps'] === 1 && $stage
+                && (in_array(strtoupper($stage->code), ['DEMO-SEW', 'SEW', 'SEWING'], true)
+                    || preg_match('/^(?:مرحلة\s+)?(?:ال)?خياط[ةه]\b/u', trim($stage->name_ar))),
+                'يجب أن يتضمن مسار الوشاح القص ثم الخياطة.');
+            $choices = json_decode($spec['options'], true);
+            foreach ($product->optionGroups->where('display', 'swatch') as $group) {
+                $value = $group->values->find((int) ($input['options'][$group->id] ?? 0));
+                WorkshopStock::check((bool) $value, 'اختر '.$group->name);
+                $choices[$group->id] = $value->id;
+                $spec['label'] .= ' · '.$group->name.' '.$value->name;
+            }
+            $spec['options'] = json_encode($choices, JSON_THROW_ON_ERROR);
+            $this->stock->allocate($spec['variant']);
+            $ids = $this->stock->available($spec['variant'])->orderBy('u.id')->limit($input['quantity'])->lockForUpdate()->pluck('u.id');
+            WorkshopStock::check($ids->count() === (int) $input['quantity'],
+                'المتاح بعد حجز طلبات الزبائن '.$ids->count().' قطعة. أكمل القص أولاً أو خفّض الكمية.');
+            $run = DB::table('workshop_sewing_runs')->insertGetId($spec + [
+                'submission' => $input['submission'], 'quantity' => $ids->count(), 'sewing_step' => json_encode($step, JSON_THROW_ON_ERROR),
+                'created_by' => $actor, 'created_at' => now(),
+            ]);
+            DB::table('workshop_units')->whereIntegerInRaw('id', $ids)->update([
+                'self_service' => true, 'stage_id' => $stage->id, 'sewing_run_id' => $run, 'step' => 0,
+            ]);
+
+            return $run;
+        }, 3);
     }
 
     /** Opening receipts add previously unrecorded blanks. Counts replace only the free shelf balance. */

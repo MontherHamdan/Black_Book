@@ -23,7 +23,7 @@ class WorkshopProduction
     {
         $batch = DB::table('workshop_batches')->where('id', $input['batch_id'])->lockForUpdate()->first();
         abort_unless($batch, 404);
-        $query = DB::table('workshop_units')->where('batch_id', $batch->id)
+        $query = DB::table('workshop_units')->where('self_service', false)->where('batch_id', $batch->id)
             ->where('stage_id', $input['stage_id'])->whereNull('report_id')->whereNull('help_id');
         if (! empty($input['unit_id'])) {
             $unit = (clone $query)->where('id', $input['unit_id'])->lockForUpdate()->first();
@@ -62,7 +62,7 @@ class WorkshopProduction
     {
         return DB::table('workshop_units as u')->join('workshop_batches as b', 'b.id', 'u.batch_id')
             ->where('b.variant', $variant)->where('u.stage_id', $stage)
-            ->whereNull('u.worker_id')->whereNull('u.report_id')->whereNull('u.help_id')
+            ->where('u.self_service', false)->whereNull('u.worker_id')->whereNull('u.report_id')->whereNull('u.help_id')
             ->orderBy('u.line_id')->orderBy('u.id');
     }
 
@@ -254,13 +254,19 @@ class WorkshopProduction
     public function help(array $input, int $actor): void
     {
         DB::transaction(function () use ($input, $actor) {
-            [$batch, $unit, $ids] = $this->pile($input, $actor, false);
+            [, $unit, $ids] = $this->pile($input, $actor, false);
             $this->member($actor, $unit->stage_id);
-            $ticket = DB::table('workshop_help')->insertGetId(['worker_id' => $actor, 'batch_id' => $batch->id,
-                'stage_id' => $unit->stage_id, 'line_id' => $unit->line_id, 'question' => $input['question'],
-                'unit_ids' => json_encode($ids), 'created_at' => now()]);
-            DB::table('workshop_units')->whereIn('id', $ids)->update(['help_id' => $ticket]);
+            $this->openHelp($unit, $ids, $input['question']);
         });
+    }
+
+    /** The caller locks the worker's full selection. Corrections apply to the queried line only. */
+    public function openHelp(object $unit, array $ids, string $question): void
+    {
+        $ticket = DB::table('workshop_help')->insertGetId(['worker_id' => $unit->worker_id, 'batch_id' => $unit->batch_id,
+            'stage_id' => $unit->stage_id, 'line_id' => $unit->line_id, 'question' => $question,
+            'unit_ids' => json_encode($ids), 'created_at' => now()]);
+        DB::table('workshop_units')->whereIntegerInRaw('id', $ids)->update(['help_id' => $ticket]);
     }
 
     public function answer(int $id, array $input, int $actor): void

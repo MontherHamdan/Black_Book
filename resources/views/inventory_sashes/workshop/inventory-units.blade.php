@@ -13,6 +13,10 @@
             <summary>
                 قطعة <bdi>#{{ $unit->id }}</bdi> ·
                 @if($unit->withdrawal_id) مسحوبة بالجرد
+                @elseif($unit->sewing_run_id)
+                    أمر خياطة #{{ $unit->sewing_run_id }} · {{ $unit->sewn_label }} · {{ $unit->stage_id ? 'قيد التجهيز' : 'مخيط بالمخزون' }}
+                    @include('inventory_sashes.workshop.inventory-place', ['place'=>$places->get($unit->location_id)])
+                @elseif($unit->bag_id) كيس #{{ $unit->bag_id }} · بانتظار البدء بمرحلة {{ $unit->name_ar }}
                 @elseif($unit->dispatched_at) خرجت للتوصيل
                 @elseif($unit->picked_at) تم تجميعها
                 @else
@@ -30,8 +34,12 @@
                 </li>
                 @foreach($steps[$unit->id] ?? [] as $step)
                     <li><bdi>{{ $step->forwarded_at ?? $step->reviewed_at }}</bdi> ·
-                        {{ $step->forwarded_at ? 'انتقلت من التخطيط إلى التطريز' : 'اعتماد '.$step->name_ar }} ·
-                        @include('inventory_sashes.workshop.inventory-place', ['place'=>$places->get($step->location_id)])
+                        @if(!$step->reviewed_by && !$step->forwarded_at)
+                            أنهى {{ $step->worker }} مرحلة {{ $step->name_ar }}
+                        @else
+                            {{ $step->forwarded_at ? 'انتقلت من التخطيط إلى التطريز' : 'اعتماد '.$step->name_ar }} ·
+                            @include('inventory_sashes.workshop.inventory-place', ['place'=>$places->get($step->location_id)])
+                        @endif
                     </li>
                 @endforeach
                 @if($unit->removed_at)<li><bdi>{{ $unit->removed_at }}</bdi> · سُحبت بالجرد</li>@endif

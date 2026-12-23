@@ -70,7 +70,7 @@ class WorkshopOrderAssignments
             abort_unless($order, 404);
             WorkshopStock::check(! $order->dispatched_at, 'خرج الطلب للتوصيل ولا يمكن تغيير التوزيع.');
             $lines = DB::table('workshop_lines')->where('order_id', $id)->lockForUpdate()->get();
-            $pieces = DB::table('workshop_units')->whereIn('line_id', $lines->pluck('id'));
+            $pieces = DB::table('workshop_units')->where('self_service', false)->whereIn('line_id', $lines->pluck('id'));
             $units = (clone $pieces)->orderBy('id')->lockForUpdate()->get();
             $stages = (new WorkshopOrderStages($lines, $units))->remaining;
             $saved = DB::table('workshop_order_assignments')->where('order_id', $id)->lockForUpdate()->pluck('worker_id', 'stage_id');

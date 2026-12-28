@@ -845,6 +845,7 @@
             let selectedGroupName = '';
             const initialStatus = @json($initialStatus);
             const initialBookType = @json($initialBookType);
+            const initialGroupCompletion = @json($initialGroupCompletion);
             const fromDashboard = @json($fromDashboard);
 
             const table = $('#orders-table').DataTable({
@@ -861,6 +862,7 @@
                     data: function(d) {
                         d.status = $('#statusFilter').val() ?? initialStatus;
                         d.book_type_id = $('#bookTypeFilter').val() ?? initialBookType;
+                        d.group_completion = $('#groupCompletionFilter').val() ?? initialGroupCompletion;
                         if (fromDashboard) d.from = 'dashboard';
                         d.additives = $('#additivesFilter').val();
                         d.date_from = $('#dateFrom').val();
@@ -1188,6 +1190,15 @@
                                                                                                                                                                                                                                                                                                     </select>
                                                                                                                                                                                                                                                                                                 `
                         );
+                    const groupCompletionDropdown = $(`
+                        <select id="groupCompletionFilter" name="group_completion" class="form-select"
+                            aria-label="تصفية حسب اكتمال المجموعة" style="width: 185px; height: 34px;">
+                            <option value="">اكتمال المجموعة (الكل)</option>
+                            <option value="complete">مجموعات مكتملة</option>
+                            <option value="incomplete">مجموعات غير مكتملة</option>
+                        </select>
+                    `).val(initialGroupCompletion);
+
                     // --- Group Autocomplete Widget ---
                     const searchLetters = @json(\App\Support\OrderSearchText::LETTERS);
                     const ignoredMarks = new RegExp(@json(\App\Support\OrderSearchText::IGNORED), 'gu');
@@ -1214,7 +1225,8 @@
                                                                                                                 </div>
                                                                                                             `);
 
-                    $('#orders-table_filter').append(designerDropdown, statusDropdown, bookTypeDropdown, additivesDropdown, groupSearchWidget);
+                    $('#orders-table_filter').append(designerDropdown, statusDropdown, bookTypeDropdown,
+                        additivesDropdown, groupCompletionDropdown, groupSearchWidget);
 
                     // ---- Logic: Group Autocomplete ----
                     function renderGroupList(filter) {
@@ -1284,7 +1296,7 @@
                     // (already wired via d.code_name below — update the DataTable data fn)
 
                     // 5. تفعيل التحديث التلقائي عند تغيير أي فلتر
-                    $('#statusFilter, #bookTypeFilter, #additivesFilter, #designerFilter').on('change', function() {
+                    $('#statusFilter, #bookTypeFilter, #additivesFilter, #designerFilter, #groupCompletionFilter').on('change', function() {
                         if (this.name) {
                             const url = new URL(window.location.href);
                             if (this.value) {
@@ -1320,6 +1332,7 @@
                 const params = new URLSearchParams({
                     status: status,
                     book_type_id: $('#bookTypeFilter').val() || '',
+                    group_completion: $('#groupCompletionFilter').val() ?? initialGroupCompletion,
                     additives: additives,
                     search: search,
                     code_name: selectedGroupName,

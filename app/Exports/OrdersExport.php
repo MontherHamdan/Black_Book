@@ -55,7 +55,8 @@ class OrdersExport implements FromQuery, WithHeadings, WithMapping, WithCustomCs
             $q->whereDate('created_at', '<=', $this->filters['date_to']);
         }
 
-        OrderSearch::applyTableFilters($q, $this->filters['search'] ?? null, $this->filters['code_name'] ?? null);
+        OrderSearch::applyTableFilters($q, $this->filters['search'] ?? null,
+            $this->filters['code_name'] ?? null, $this->filters['group_completion'] ?? null);
 
         return $q->orderBy('id', 'desc');
     }

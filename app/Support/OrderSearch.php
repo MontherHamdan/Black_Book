@@ -2,14 +2,21 @@
 
 namespace App\Support;
 
+use App\Models\DiscountCode;
+use App\Models\Order;
+use App\Models\Plan;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Validation\ValidationException;
 
 class OrderSearch
 {
-    /** The orders table and CSV must use the same search and selected group. */
-    public static function applyTableFilters(Builder $query, ?string $search, ?string $group): void
-    {
+    /** The orders table and CSV must use the same search and group filters. */
+    public static function applyTableFilters(
+        Builder $query,
+        ?string $search,
+        ?string $group,
+        ?string $groupCompletion = null,
+    ): void {
         $search = trim($search ?? '');
         if ($search !== '') {
             self::apply($query, $search, includeDiscountCode: true, includeOrderDetails: true);
@@ -19,6 +26,22 @@ class OrderSearch
         if ($group !== null && $group !== '') {
             $query->whereHas('discountCode', fn (Builder $codes) => $codes
                 ->where('code_name', $group)->orWhere('discount_code', $group));
+        }
+
+        if ($groupCompletion === 'complete' || $groupCompletion === 'incomplete') {
+            // Count all active orders on each code, independent of filters on the displayed rows.
+            $counts = Order::notCanceled()->whereNotNull('discount_code_id')
+                ->groupBy('discount_code_id')->selectRaw('discount_code_id, COUNT(*) AS total');
+
+            // As in OrderDiscountDetails, only legacy plans without a ladder use person_number.
+            $minimum = Plan::hasRanges() ? 'plans.min_orders' : 'NULLIF(plans.person_number + 0, 0)';
+            $operator = $groupCompletion === 'complete' ? '>=' : '<';
+            $codes = DiscountCode::query()->select('discount_codes.id')
+                ->join('plans', 'plans.id', '=', 'discount_codes.plan_id')
+                ->leftJoinSub($counts, 'members', 'members.discount_code_id', '=', 'discount_codes.id')
+                ->where('discount_codes.is_group', true)
+                ->whereRaw("COALESCE(members.total, 0) {$operator} {$minimum}");
+            $query->whereIn('orders.discount_code_id', $codes);
         }
     }
 

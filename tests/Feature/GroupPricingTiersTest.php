@@ -114,7 +114,10 @@ class GroupPricingTiersTest extends TestCase
         $individualOrder = $this->order($individualCode, ['final_price_with_discount' => 17]);
         $noDiscountOrder = Order::create(['status' => 'new_order', 'final_price' => 20]);
 
-        $this->get(route('orders.index'))->assertOk()
+        $this->get(route('orders.index', ['group_completion' => 'incomplete']))->assertOk()
+            ->assertViewHas('initialGroupCompletion', 'incomplete')
+            ->assertSee('name="group_completion"', false)
+            ->assertSee('مجموعات مكتملة')->assertSee('مجموعات غير مكتملة')
             ->assertSeeInOrder(['اسم المستخدم', 'اكتمال المجموعة', 'نوع الطلب'])
             ->assertSeeInOrder(["name: 'username'", "name: 'group_completion'", "name: 'order'"], false)
             ->assertSee('كود الخصم المستخدم')
@@ -226,6 +229,68 @@ class GroupPricingTiersTest extends TestCase
         $this->assertTrue($this->discountOnOrdersPage($first)['group_plans']['linked']['complete']);
         $eleventh->update(['status' => Order::STATUS_CANCELED]);
         $this->assertFalse($this->discountOnOrdersPage($first)['group_plans']['linked']['complete']);
+    }
+
+    public function test_group_completion_filter_uses_all_active_members_before_search_and_pagination(): void
+    {
+        $this->actAsAdmin();
+        $complete = $this->code('FIVE');
+        $complete->update(['expected_order_count' => 30]);
+        $incomplete = $this->code('ELEVEN', $this->large);
+        $incomplete->update(['expected_order_count' => 3]);
+        $first = $this->order($complete, ['username_ar' => 'أحمد']);
+        $second = $this->order($incomplete, ['username_ar' => 'عمر']);
+        for ($i = 1; $i < 5; $i++) {
+            $this->order($complete, ['status' => Order::STATUS_PRINTED]);
+        }
+        for ($i = 1; $i < 10; $i++) {
+            $this->order($incomplete, ['status' => Order::STATUS_PRINTED]);
+        }
+        $this->order($incomplete, ['status' => Order::STATUS_CANCELED]);
+        $this->order($incomplete)->delete();
+        $this->order(DiscountCode::create(['discount_code' => 'INDIVIDUAL', 'is_group' => false]));
+        $this->order(DiscountCode::create(['discount_code' => 'NO-PLAN', 'is_group' => true]));
+        Order::create(['status' => Order::STATUS_NEW_ORDER]);
+
+        foreach (['complete' => $first, 'incomplete' => $second] as $completion => $order) {
+            $filters = ['group_completion' => $completion, 'status' => Order::STATUS_NEW_ORDER];
+            $this->getJson(route('orders.fetch', $filters))->assertOk()
+                ->assertJsonPath('recordsFiltered', 1)->assertJsonPath('data.0.id', $order->id)
+                ->assertJsonPath('data.0.discount_info.group_plans.linked.complete', $completion === 'complete');
+            $this->getJson(route('orders.fetch', $filters + ['search' => ['value' => '#'.$order->id]]))
+                ->assertOk()->assertJsonPath('recordsFiltered', 1);
+            $csv = $this->get(route('orders.exportExcel', $filters))->assertOk();
+            ob_start();
+            $csv->baseResponse->sendContent();
+            $contents = ob_get_clean();
+            $this->assertStringContainsString($order->username_ar, $contents);
+            $this->assertStringNotContainsString($completion === 'complete' ? 'عمر' : 'أحمد', $contents);
+        }
+
+        $this->getJson(route('orders.fetch', ['group_completion' => 'complete', 'length' => 1, 'start' => 4]))
+            ->assertOk()->assertJsonPath('recordsFiltered', 5)->assertJsonPath('data.0.id', $first->id);
+        $this->getJson(route('orders.fetch', ['group_completion' => 'incomplete', 'code_name' => 'FIVE']))
+            ->assertOk()->assertJsonPath('recordsFiltered', 0);
+        $this->order($incomplete);
+        $this->getJson(route('orders.fetch', ['group_completion' => 'complete', 'code_name' => 'ELEVEN']))
+            ->assertOk()->assertJsonPath('data.0.discount_info.group_count', 11);
+    }
+
+    public function test_group_completion_filter_supports_legacy_plans_and_rejects_unknown_filters(): void
+    {
+        $this->actAsAdmin();
+        Plan::query()->update(['min_orders' => null, 'max_orders' => null, 'person_number' => '2']);
+        $code = $this->code();
+        $this->order($code);
+        $this->getJson(route('orders.fetch', ['group_completion' => 'incomplete']))->assertOk()
+            ->assertJsonPath('recordsFiltered', 1)->assertJsonPath('data.0.discount_info.group_plans.linked.complete', false);
+        $this->order($code);
+        $this->getJson(route('orders.fetch', ['group_completion' => 'complete']))->assertOk()
+            ->assertJsonPath('recordsFiltered', 2)->assertJsonPath('data.0.discount_info.group_plans.linked.complete', true);
+        foreach (['orders.fetch', 'orders.exportExcel'] as $route) {
+            $this->getJson(route($route, ['group_completion' => 'other']))
+                ->assertUnprocessable()->assertJsonValidationErrors('group_completion');
+        }
     }
 
     public function test_orders_page_tracks_next_and_linked_plans_separately_from_a_locked_order_price(): void

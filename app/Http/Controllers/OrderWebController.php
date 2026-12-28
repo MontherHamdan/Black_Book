@@ -44,6 +44,7 @@ class OrderWebController extends Controller
         'binding_followup_note', 'delivery_followup_note',
     ];
     private const PRODUCT_FILTER_RULES = 'nullable|integer|min:1|exists:book_types,id,deleted_at,NULL';
+    private const GROUP_COMPLETION_OPTIONS = ['complete', 'incomplete'];
 
     public function __construct(private readonly OrderDiscountDetails $discountDetails) {}
 
@@ -63,11 +64,13 @@ class OrderWebController extends Controller
         $initialStatus = is_string($status) && array_key_exists($status, $statusFilters) ? $status : '';
         $bookTypeId = filter_var($request->query('book_type_id'), FILTER_VALIDATE_INT);
         $initialBookType = $bookTypeId && $bookTypes->contains('id', $bookTypeId) ? $bookTypeId : null;
+        $completion = $request->query('group_completion');
+        $initialGroupCompletion = in_array($completion, self::GROUP_COMPLETION_OPTIONS, true) ? $completion : '';
         $fromDashboard = $request->query('from') === 'dashboard';
 
         return view('admin.order.index', compact(
             'designers', 'allowedStatuses', 'discountCodes', 'statusFilters', 'initialStatus', 'fromDashboard',
-            'bookTypes', 'initialBookType',
+            'bookTypes', 'initialBookType', 'initialGroupCompletion',
         ));
     }
 
@@ -391,6 +394,7 @@ class OrderWebController extends Controller
     {
         $filters = $request->validate([
             'book_type_id' => self::PRODUCT_FILTER_RULES,
+            'group_completion' => ['nullable', Rule::in(self::GROUP_COMPLETION_OPTIONS)],
             'search.value' => 'nullable|string',
             'code_name' => 'nullable|string',
         ]);
@@ -451,7 +455,8 @@ class OrderWebController extends Controller
             }
         }
 
-        OrderSearch::applyTableFilters($query, $filters['search']['value'] ?? null, $filters['code_name'] ?? null);
+        OrderSearch::applyTableFilters($query, $filters['search']['value'] ?? null,
+            $filters['code_name'] ?? null, $filters['group_completion'] ?? null);
 
         // 🎯 فلتر الحالة
         if (! empty($statusFilter)) {
@@ -1428,6 +1433,7 @@ class OrderWebController extends Controller
     {
         $validated = $request->validate([
             'book_type_id' => self::PRODUCT_FILTER_RULES,
+            'group_completion' => ['nullable', Rule::in(self::GROUP_COMPLETION_OPTIONS)],
             'search' => 'nullable|string',
             'code_name' => 'nullable|string',
         ]);

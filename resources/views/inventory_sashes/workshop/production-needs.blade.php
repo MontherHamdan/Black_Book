@@ -1,25 +1,26 @@
-<section id="needs-panel" class="tab-pane active ws-needs" role="tabpanel" aria-labelledby="needs-tab" tabindex="0">
+<section id="needs-panel" class="tab-pane ws-needs" role="tabpanel" aria-labelledby="needs-tab" tabindex="0">
     <h2>احتياج الطلبات قبل بدء العمل</h2>
     @if($needs->isEmpty())
         <p>لا توجد طلبات مفتوحة. يمكنك إنشاء أمر إنتاج للمخزون.</p>
     @else
         @php
+            $displayTotals = ['missing' => $needs->sum('toProduce')] + $totals;
             $metrics = [
                 'demand' => ['المطلوب', 'clipboard-list-outline'],
                 'ready' => ['متوفر للطلبات', 'package-variant-closed'],
-                'missing' => ['الناقص', $totals['missing'] ? 'alert-circle-outline' : 'check-circle-outline'],
+                'missing' => ['ناقص للإنتاج', $displayTotals['missing'] ? 'alert-circle-outline' : 'check-circle-outline'],
             ];
-            $shortCount = $needs->where('missing', '>', 0)->count();
+            $shortCount = $needs->where('toProduce', '>', 0)->count();
         @endphp
         <dl class="ws-needs-summary">
             @foreach($metrics as $key => [$title, $icon])
-                <div @class(['ws-shortage' => $key === 'missing' && $totals['missing']])>
+                <div @class(['ws-shortage' => $key === 'missing' && $displayTotals['missing']])>
                     <dt><i class="mdi mdi-{{ $icon }}" aria-hidden="true"></i>{{ $title }}</dt>
-                    <dd>{{ $totals[$key] }} <span>{{ $totals[$key] >= 3 && $totals[$key] <= 10 ? 'قطع' : 'قطعة' }}</span></dd>
+                    <dd>{{ $displayTotals[$key] }} <span>{{ $displayTotals[$key] >= 3 && $displayTotals[$key] <= 10 ? 'قطع' : 'قطعة' }}</span></dd>
                 </div>
             @endforeach
         </dl>
-        <p>تخرج القطعة من المطلوب عند حجزها لبدء العمل. يظهر النقص حتى تجهز القطع، ويُقترح أمر جديد للكمية التي لا تغطّيها الأوامر الحالية فقط.</p>
+        <p>نحسب الناقص بعد خصم القطع المتوفرة وأوامر الإنتاج المطابقة. تظهر الكميات التي تغطّيها الأوامر الحالية تحت كل صنف.</p>
 
         <div class="ws-row ws-needs-tools" hidden>
             <div role="group" aria-label="تصفية الأصناف حسب النقص">
@@ -38,7 +39,7 @@
                     <th scope="col">المنتج والمواصفات</th>
                     <th scope="col">المطلوب</th>
                     <th scope="col">متوفر للطلبات</th>
-                    <th scope="col">الناقص</th>
+                    <th scope="col">ناقص للإنتاج</th>
                     <th scope="col">الإجراء</th>
                 </tr>
             </thead>
@@ -46,16 +47,19 @@
                 @foreach($needs as $row)
                     @php
                         $line = $row['line'];
-                        $missing = $row['missing'];
+                        $missing = $row['toProduce'];
                     @endphp
                     <tr data-coverage="{{ $missing ? 'missing' : 'covered' }}">
                         <th scope="row">
                             <strong>{{ $row['name'] }}</strong>
                             @if($row['details'])<small>{{ $row['details'] }}</small>@endif
+                            @foreach($row['working'] as $stage => $amount)
+                                <small>{{ $stage }} · {{ $amount }} قطعة</small>
+                            @endforeach
                         </th>
                         <td data-label="المطلوب">{{ $row['demand'] }}</td>
                         <td data-label="متوفر للطلبات">{{ $row['ready'] }}</td>
-                        <td data-label="الناقص">
+                        <td data-label="ناقص للإنتاج">
                             @if($missing)<strong class="ws-shortage">{{ $missing }}</strong>@else<span class="muted">0</span>@endif
                         </td>
                         <td>
@@ -64,7 +68,7 @@
                                    aria-label="فتح أمر {{ $row['firstStage'] ?? 'إنتاج' }} لتغطية {{ $row['toProduce'] }} قطعة ناقصة من {{ $line->label }}">
                                     فتح أمر {{ $row['firstStage'] ?? 'إنتاج' }} ({{ $row['toProduce'] }})
                                 </a>
-                            @elseif($missing)
+                            @elseif($row['missing'])
                                 <span class="ws-covered">تغطّيه أوامر قائمة</span>
                             @else
                                 <span class="ws-covered"><i class="mdi mdi-check-circle-outline" aria-hidden="true"></i> لا يلزم أمر جديد</span>

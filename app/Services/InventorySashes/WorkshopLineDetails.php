@@ -26,6 +26,7 @@ class WorkshopLineDetails
             'يمين بالطول' => 'من اليمين', 'يسار بالطول' => 'من الشمال', 'يمين بالعرض' => 'بالعرض'] : [];
         $values = [
             'id' => $line->id, 'product_id' => $line->product_id, 'quantity' => $line->quantity,
+            'plain' => (int) ($config['plain'] ?? false),
             'color' => $spec['color'] ?? null, 'options' => $config['options'] ?? array_diff_key($spec, ['color' => true]),
             'basic' => $config['basic'] ?? [], 'answers' => $config['answers'] ?? [],
         ];

@@ -39,7 +39,7 @@ class WorkshopInventoryController extends Controller
     public function sew(Request $request)
     {
         $data = $request->validate(WorkshopController::SPEC + [
-            'submission' => 'required|uuid', 'completed_stage' => 'nullable|integer|min:1', 'answers' => 'sometimes|array', 'answers.*' => 'nullable|string|max:50',
+            'from_start' => 'sometimes|boolean', 'submission' => 'required|uuid', 'completed_stage' => 'nullable|integer|min:1', 'answers' => 'sometimes|array', 'answers.*' => 'nullable|string|max:50',
         ]);
         $id = $this->inventory->prepare($data, $request->user()->id);
 

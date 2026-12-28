@@ -117,6 +117,13 @@
                                 </span>
                                 <span class="tag ghost push">{{ $job->count() }} قطعة</span>
                             </label>
+                            @if(!$unit->order_id && $unit->sewing_run_id && $job->count() > 1)
+                                <label class="ws-row">{{ $mine ? 'الكمية المنجزة' : 'الكمية للحجز' }}
+                                    <input type="number" style="width:7rem" data-run-amount form="{{ $selectionId }}"
+                                           name="amounts[{{ $unit->id }}]" min="1" max="{{ $job->count() }}"
+                                           required value="{{ $job->count() }}" disabled>
+                                </label>
+                            @endif
                             @if($picked)
                                 <div class="ws-row">
                                     <span class="tag">جاهز من المخزون {{ $picked }}</span>
@@ -153,7 +160,7 @@
                                             @include('inventory_sashes.workshop.employee-product', ['card' => $cards[$line]])
                                         @endforeach
                                     </details>
-                                    @if($planningStages->contains($stage))
+                                    @if($helpStages->contains($stage))
                                         @include('inventory_sashes.workshop.bag-help')
                                     @endif
                                 @endif

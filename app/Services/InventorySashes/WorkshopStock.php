@@ -159,11 +159,16 @@ class WorkshopStock
 
     private function waiting(array $variants): Collection
     {
+        // Sewn stock may serve both a plain and a personalised option of the same product.
+        $products = DB::table('workshop_lines')->whereIn('variant', $variants)->select('product_id');
+        $batches = DB::table('workshop_batches')->whereIn('variant', $variants)->select('product_id');
+
         return DB::table('workshop_lines as l')->join('workshop_orders as o', 'o.id', 'l.order_id')
             ->whereNull('o.dispatched_at')->leftJoin('workshop_units as u', 'u.line_id', 'l.id')
-            ->whereIn('l.variant', $variants)->groupBy('l.id', 'l.order_id', 'l.variant', 'l.quantity', 'o.created_at')
+            ->whereIn('l.product_id', $products->union($batches))
+            ->groupBy('l.id', 'l.order_id', 'l.product_id', 'l.variant', 'l.quantity', 'o.created_at')
             ->orderBy('o.created_at')->orderBy('l.order_id')->orderBy('l.id')
-            ->havingRaw('COUNT(u.id) < l.quantity')->selectRaw('l.id, l.order_id, l.variant, l.quantity - COUNT(u.id) AS needed')->get();
+            ->havingRaw('COUNT(u.id) < l.quantity')->selectRaw('l.id, l.order_id, l.product_id, l.variant, l.quantity - COUNT(u.id) AS needed')->get();
     }
 
     public function lineShortages(array $variants): array
@@ -185,10 +190,12 @@ class WorkshopStock
             ->orderByRaw('u.stage_id IS NULL DESC')->orderByDesc('u.step')->orderBy('u.stage_id')
             ->get()->groupBy('variant');
         $coverage = [];
-        foreach ($this->waiting($variants) as $line) {
+        $waiting = $this->waiting($variants);
+        $runs = WorkshopBlanks::matchSupply($waiting, reserve: false);
+        foreach ($waiting->whereIn('variant', $variants) as $line) {
             $missing = (int) $line->needed;
             $available = 0;
-            $production = [];
+            $production = $runs[$line->id] ?? [];
             foreach ($supply->get($line->variant, []) as $pool) {
                 $take = min($missing, (int) $pool->qty);
                 if (! $take) {
@@ -257,9 +264,10 @@ class WorkshopStock
             return;
         }
         $before = $waiting->pluck('needed', 'id');
-        WorkshopBlanks::reserve($waiting);
+        WorkshopBlanks::matchSupply($waiting, reserve: true);
         $orders = $waiting->filter(fn ($line) => $before[$line->id] > $line->needed)->pluck('order_id');
-        $waiting = $waiting->where('needed', '>', 0);
+        WorkshopBlanks::matchSupply($waiting, reserve: false);
+        $waiting = $waiting->where('variant', $variant)->where('needed', '>', 0);
         $units = $this->available($variant, includeTransfers: true)
             ->orderBy('u.id')->limit((int) $waiting->sum('needed'))->lockForUpdate()
             ->get(['u.id', 'u.step', 'b.recipe', 'b.id as batch_id', 'b.product_id', 'b.options']);
@@ -359,6 +367,9 @@ class WorkshopStock
             OR (u.line_id IS NOT NULL AND u.self_service = 1 AND u.location_id IS NULL) THEN 'started'" : '';
         $state = "CASE
             $prepared
+            WHEN u.stock_pick = 1 THEN 'started'
+            WHEN u.self_service = 1 AND u.line_id IS NOT NULL AND u.stage_id IS NULL AND u.blank_id IS NULL
+                AND u.step = 0 AND u.location_id IS NOT NULL AND u.picked_at IS NULL THEN 'allocated'
             WHEN b.origin = 'order_cut' AND u.stage_id IS NULL AND u.line_id IS NULL THEN 'transfer'
             WHEN u.line_id IS NULL THEN CASE WHEN u.stage_id IS NULL THEN 'free' ELSE 'pending' END
             WHEN u.stage_id IS NOT NULL AND u.worker_id IS NULL AND u.bag_id IS NULL
@@ -379,7 +390,16 @@ class WorkshopStock
             ->groupBy('l.variant', 'b.variant', 'u.location_id', 's.name_ar', 'stock_state')
             ->get()->groupBy('variant');
 
-        return $groups->keys()->merge($orders->keys())->unique()->map(function ($variant) use ($groups, $orders, $lines) {
+        $waiting = $this->waiting($orders->keys()->all());
+        $runs = WorkshopBlanks::matchSupply($waiting, reserve: false);
+        $pending = [];
+        foreach ($waiting as $need) {
+            foreach ($runs[$need->id] ?? [] as $stage => $qty) {
+                $pending[$need->variant][$stage] = ($pending[$need->variant][$stage] ?? 0) + $qty;
+            }
+        }
+
+        return $groups->keys()->merge($orders->keys())->unique()->map(function ($variant) use ($groups, $orders, $lines, $pending) {
             $items = $groups->get($variant, collect());
             $order = $orders->get($variant);
             $line = $order ? $lines->get($order->sample) : null;
@@ -390,8 +410,8 @@ class WorkshopStock
             $shortage = $demand - $ready;
 
             // Unfinished cuts are not available yet. Only request production for the uncovered balance.
-            $missing = $shortage;
-            $working = [];
+            $working = $pending[$variant] ?? [];
+            $missing = max(0, $shortage - array_sum($working));
             foreach ($items->where('stock_state', 'pending') as $group) {
                 if (! $missing) {
                     break;

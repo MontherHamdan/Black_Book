@@ -5,16 +5,20 @@
     <link rel="stylesheet" href="{{ asset('assets/css/workshop-production.css') }}?v={{ filemtime(public_path('assets/css/workshop-production.css')) }}">
 @endpush
 @section('actions')
-    <a class="ws-button ghost" href="{{ route('workshop.season') }}">أمر تجهيز للمخزون</a>
+    <a class="ws-button ghost" href="{{ route('workshop.production.new') }}">قص للمخزون فقط</a>
     <a href="{{ route('workshop.bags') }}">الحجز والأكياس</a>
-    <a class="ws-button" href="{{ route('workshop.production.new') }}"><i class="mdi mdi-plus" aria-hidden="true"></i> أمر إنتاج جديد</a>
+    <a class="ws-button" href="{{ route(config('workshop.self_service', true) ? 'workshop.season' : 'workshop.production.new') }}"><i class="mdi mdi-plus" aria-hidden="true"></i> أمر إنتاج جديد</a>
     <a href="{{ route('workshop.inventory') }}"><i class="mdi mdi-package-variant-closed" aria-hidden="true"></i> مخزون المنتجات</a>
     @if($p['admin'])<a href="{{ route('inventory-sashes.products.index') }}">المنتجات واستهلاك المواد</a>@endif
 @endsection
 @section('workshop_content')
 <nav class="ws-tabs ws-production-tabs" role="tablist" aria-label="الإنتاج والاحتياج">
-    <a id="needs-tab" href="#needs" class="active" role="tab" data-bs-toggle="tab" data-bs-target="#needs-panel"
-       aria-controls="needs-panel" aria-selected="true">
+    <a id="flow-tab" class="active" href="#flow" role="tab" data-bs-toggle="tab" data-bs-target="#flow-panel"
+       aria-controls="flow-panel" aria-selected="true">
+        <i class="mdi mdi-view-dashboard-outline" aria-hidden="true"></i> متابعة المراحل
+    </a>
+    <a id="needs-tab" href="#needs" role="tab" data-bs-toggle="tab" data-bs-target="#needs-panel"
+       aria-controls="needs-panel" aria-selected="false">
         <i class="mdi mdi-clipboard-list-outline" aria-hidden="true"></i> احتياج الطلبات
     </a>
     <a id="history-tab" href="#history" role="tab" data-bs-toggle="tab" data-bs-target="#history-panel"
@@ -23,6 +27,7 @@
     </a>
 </nav>
 <div class="tab-content">
+    @include('inventory_sashes.workshop.production-flow')
     @include('inventory_sashes.workshop.production-needs')
     <section id="history-panel" class="tab-pane stack" role="tabpanel" aria-labelledby="history-tab" tabindex="0">
         <div class="ws-row">
@@ -123,7 +128,7 @@
             return;
         }
         const showHistory = location.hash === '#history' || (!location.hash && @js((bool) $filters || $batches->currentPage() > 1));
-        const id = showHistory ? 'history-tab' : 'needs-tab';
+        const id = showHistory ? 'history-tab' : location.hash === '#needs' ? 'needs-tab' : 'flow-tab';
         bootstrap.Tab.getOrCreateInstance(document.getElementById(id)).show();
     }
     openTab();

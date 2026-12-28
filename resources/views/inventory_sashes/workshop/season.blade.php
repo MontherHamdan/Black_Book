@@ -6,8 +6,8 @@
 @endsection
 @section('workshop_content')
 <section class="ws-production-form stack">
-    <h2>تجهيز قطع سادة للموسم</h2>
-    <p>اختر المرحلة التي تدخل القطع بعدها إلى المخزون. إذا كان التخزين بعد القص مفعّلًا، تُسحب القطع من المقصوص المتاح بعد حجز طلبات الزبائن. وإلا يبدأ التجهيز من أول مرحلة.</p>
+    <h2>أمر إنتاج قطع سادة للمخزون</h2>
+    <p>حدّد المواصفات والكمية ومرحلة التخزين. تنتقل كل دفعة منجزة مباشرة للمرحلة التالية حتى تصل للمخزون.</p>
     <a href="{{ route('workshop.production.new') }}">إنشاء أمر قص للمخزون فقط</a>
     @if($products->isEmpty())
         <p>فعّل التخزين بعد الخياطة أو أي مرحلة سادة أخرى من تبويب المراحل في المنتج.</p>
@@ -16,7 +16,13 @@
         @csrf
         <input type="hidden" name="submission" value="{{ old('submission', Str::uuid()) }}">
         @include('inventory_sashes.workshop.products', ['sale'=>false, 'opening'=>true, 'season'=>true, 'prefill'=>null])
-        <div><button>إنشاء أمر التجهيز</button></div>
+        <label>بدء الإنتاج
+            <select name="from_start">
+                <option value="1" @selected(old('from_start', '1') === '1')>من أول مرحلة في المنتج</option>
+                <option value="0" @selected(old('from_start') === '0')>من المقصوص المتاح إذا كان تخزينه مفعّلًا</option>
+            </select>
+        </label>
+        <div><button>إنشاء أمر الإنتاج</button></div>
     </form>
     @endif
 </section>

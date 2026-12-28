@@ -156,12 +156,12 @@
             align-items: center;
             gap: 8px;
             width: 100%;
-            max-width: 560px;
+            max-width: 730px;
             margin-top: 18px;
         }
 
-        .nb-search input {
-            flex: 1 1 240px;
+        .nb-search input,
+        .nb-search select {
             min-width: 0;
             min-height: 40px;
             padding: 8px 12px;
@@ -171,11 +171,22 @@
             border-radius: 12px;
         }
 
+        .nb-search input {
+            flex: 1 1 240px;
+        }
+
+        .nb-search select {
+            appearance: auto;
+            cursor: pointer;
+            color-scheme: dark;
+        }
+
         .nb-search input::placeholder {
             color: #c7d2fe;
         }
 
-        .nb-search input:focus-visible {
+        .nb-search input:focus-visible,
+        .nb-search select:focus-visible {
             outline: 2px solid #e0e7ff;
             outline-offset: 2px;
         }
@@ -994,7 +1005,7 @@
                 <div class="nb-hero-stats">
                     <div class="nb-stat-card">
                         <span class="nb-stat-number">{{ $orders->total() }}</span>
-                        <span class="nb-stat-label">{{ $search === '' ? 'إجمالي الطلبات' : 'نتائج البحث' }}</span>
+                        <span class="nb-stat-label">{{ $search !== '' ? 'نتائج البحث' : ($additives ? 'نتائج التصفية' : 'إجمالي الطلبات') }}</span>
                     </div>
                     <div class="nb-stat-card">
                         <span class="nb-stat-number">{{ $orders->count() }}</span>
@@ -1007,9 +1018,14 @@
                 <input type="search" name="search" value="{{ $search }}" dir="auto"
                     aria-label="بحث برقم الطلب أو رقم الهاتف أو اسم العميل"
                     placeholder="رقم الطلب، رقم الهاتف أو اسم العميل">
+                <select name="additives" aria-label="تصفية حسب الإضافات" onchange="this.form.requestSubmit()">
+                    <option value="" @selected($additives === null)>كل الطلبات</option>
+                    <option value="with_additives" @selected($additives === 'with_additives')>مع إضافات</option>
+                    <option value="with_out_additives" @selected($additives === 'with_out_additives')>بدون إضافات</option>
+                </select>
                 <button class="nb-bulk-btn" type="submit"><i class="fas fa-search" aria-hidden="true"></i> بحث</button>
                 @if($search !== '')
-                    <a class="nb-bulk-btn" href="{{ route('notebook-binding.index') }}">مسح البحث</a>
+                    <a class="nb-bulk-btn" href="{{ route('notebook-binding.index', ['additives' => $additives]) }}">مسح البحث</a>
                 @endif
             </form>
 
@@ -1046,6 +1062,9 @@
                 </div>
                 @if($search !== '')
                     <h5>ما في طلبات مطابقة للبحث</h5>
+                @elseif($additives)
+                    <h5>ما في طلبات مطابقة للفلتر</h5>
+                    <a href="{{ route('notebook-binding.index') }}">عرض كل الطلبات</a>
                 @else
                     <h5>لا يوجد طلبات قيد التجهيز حالياً</h5>
                     <p>ستظهر الطلبات هنا عند تحويل حالتها إلى "قيد التجهيز".</p>

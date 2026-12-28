@@ -9,7 +9,7 @@
     @if($p['admin'])
         <a class="ws-button" href="{{ route('workshop.inventory.new') }}"><i class="mdi mdi-plus" aria-hidden="true"></i> تسجيل رصيد افتتاحي</a>
     @endif
-    <a href="{{ route('workshop.production') }}">الإنتاج والاحتياج</a>
+    <a href="{{ route('workshop.production') }}#flow">متابعة مراحل الإنتاج</a>
     <a href="{{ route('workshop.locations') }}">الستاندات والرفوف</a>
     <a href="#entries">سجل الجرد</a>
 @endsection
@@ -32,27 +32,42 @@
 @endif
 <section class="ws-inventory stack">
     <h2>أرصدة المشغل بالقطع</h2>
+    @php($physical = $rows->sum('available'))
+    @php($held = $rows->sum('held'))
     <div class="inv-totals">
-        <div><i class="mdi mdi-package-variant-closed" aria-hidden="true"></i> متاح<strong>{{ $rows->sum('available') }}</strong></div>
-        <div><i class="mdi mdi-lock-outline" aria-hidden="true"></i> محجوز<strong>{{ $rows->sum('reserved') }}</strong></div>
-        <div><i class="mdi mdi-clipboard-list-outline" aria-hidden="true"></i> الناقص<strong>{{ $rows->sum('missing') }}</strong></div>
+        <div><i class="mdi mdi-package-variant-closed" aria-hidden="true"></i> المتاح للبيع<strong>{{ $physical - $held }}</strong></div>
+        <div>المخزون الفعلي<strong>{{ $physical }}</strong></div>
+        <div><i class="mdi mdi-lock-outline" aria-hidden="true"></i> المحجوز<strong>{{ $held }}</strong></div>
+        <div><i class="mdi mdi-clipboard-list-outline" aria-hidden="true"></i> ناقص للإنتاج<strong>{{ $rows->sum('toProduce') }}</strong></div>
     </div>
-    <p>المتاح هو عدد القطع الجاهزة للعمل، والمحجوز هو عدد القطع المطلوبة قبل بدء العمل. عند حجز الخياط للطلب تُخصم قطعه من العددين.</p>
+    <p>تبقى السادة المحجوزة ضمن المخزون الفعلي حتى التجميع. تخرج القطعة المخصّصة من المخزون عند تخصيصها للتطريز. يُحسب النقص بعد احتساب أوامر الإنتاج المطابقة.</p>
     @if($rows->isNotEmpty())
         <div class="ws-row inv-filter" hidden>
             <input type="search" placeholder="ابحث بالمنتج أو اللون أو المواصفات" aria-label="بحث في مخزون المنتجات">
             <label><input type="checkbox"> المتاح فقط</label>
         </div>
         <div class="inv-grid inv-head" aria-hidden="true">
-            <span>المنتج والمواصفات</span><span>متاح</span><span>محجوز</span><span>الناقص</span><span>المواقع</span>
+            <span>المنتج والمواصفات</span><span>الفعلي</span><span>محجوز</span><span>متاح</span><span>ناقص للإنتاج</span><span>المواقع</span>
         </div>
         @foreach($rows as $row)
-            <details class="inv-product" data-free="{{ $row['available'] }}">
+            @php($reserved = $row['held'])
+            <details class="inv-product" data-free="{{ $row['available'] - $reserved }}">
                 <summary class="inv-grid">
-                    <span class="inv-name">{{ $row['label'] }}</span>
-                    <strong data-label="متاح">{{ $row['available'] }}</strong>
-                    <strong data-label="محجوز">{{ $row['reserved'] }}</strong>
-                    <strong data-label="الناقص"><span @class(['tag danger' => $row['missing']])>{{ $row['missing'] }}</span></strong>
+                    <span class="inv-name">
+                        {{ $row['label'] }}
+                        @if($row['missing'])
+                            <small class="d-block muted">
+                                المطلوب {{ $row['reserved'] }} · ينقص المخزون {{ $row['missing'] }}
+                                @if($row['missing'] > $row['toProduce'])
+                                    · تغطّي الأوامر الحالية {{ $row['missing'] - $row['toProduce'] }}
+                                @endif
+                            </small>
+                        @endif
+                    </span>
+                    <strong data-label="الفعلي">{{ $row['available'] }}</strong>
+                    <strong data-label="محجوز">{{ $reserved }}</strong>
+                    <strong data-label="متاح">{{ $row['available'] - $reserved }}</strong>
+                    <strong data-label="ناقص للإنتاج"><span @class(['tag danger' => $row['toProduce']])>{{ $row['toProduce'] }}</span></strong>
                     <span class="inv-expand">التفاصيل <i class="mdi mdi-chevron-down" aria-hidden="true"></i></span>
                 </summary>
                 <div class="nest">

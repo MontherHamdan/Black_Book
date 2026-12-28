@@ -109,6 +109,8 @@ class OrderDiscountDetails
         $expectedCount = $code->expected_order_count;
         $linkedPlan = $code->plan;
         $required = Plan::firstDiscountThreshold($linkedPlan, $ladder);
+        // Before plan ranges existed, the threshold was the linked plan's person_number.
+        $linkedMinimum = $ladder->isEmpty() ? $required : $linkedPlan?->min_orders;
         $currentPlan = Plan::groupPlanFor($count, $linkedPlan, $ladder);
         $nextPlan = $ladder->firstWhere('min_orders', '>', $count);
         $planDetails = static fn (Plan $plan): array => [
@@ -137,6 +139,8 @@ class OrderDiscountDetails
                 'next' => $nextPlan ? $planDetails($nextPlan) + ['remaining' => $nextPlan->min_orders - $count] : null,
                 'linked' => $linkedPlan ? $planDetails($linkedPlan) + [
                     'status' => $linkedStatus,
+                    'required_count' => $linkedMinimum,
+                    'complete' => $linkedMinimum === null ? null : $count >= $linkedMinimum,
                     'remaining' => match ($linkedStatus) {
                         'pending' => $linkedPlan->min_orders - $count,
                         'applied', 'passed' => 0,

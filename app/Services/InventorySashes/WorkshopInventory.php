@@ -32,7 +32,11 @@ class WorkshopInventory
         $prepared = DB::table('workshop_units as u')
             ->join('workshop_blank_profiles as p', 'p.id', 'u.blank_id')
             ->whereNull('u.withdrawal_id')->whereNull('u.picked_at')->whereNull('u.worker_id')
-            ->where(fn ($q) => $q->whereNull('u.stage_id')->whereNull('u.line_id')->orWhere('u.stock_pick', true))
+            ->whereNull('u.stage_id')->whereNotNull('u.location_id')
+            ->where(fn ($q) => $q->whereNull('u.line_id')->orWhere('u.step', 0)
+                ->orWhereExists(fn ($loc) => $loc->from('workshop_locations as loc')
+                    ->whereColumn('loc.id', 'u.location_id')->where('loc.kind', 'plain')
+                    ->whereColumn('u.step', 'p.depth')))
             ->selectRaw("p.variant, MAX(p.label) AS label, u.location_id, MIN(u.batch_id) AS batch_id,
                 CASE WHEN u.line_id IS NULL THEN 'free' ELSE 'allocated' END AS stock_state, COUNT(*) AS qty")
             ->groupBy('p.variant', 'u.location_id', 'stock_state')->get()->groupBy('variant')
@@ -47,7 +51,11 @@ class WorkshopInventory
             'variant' => $row['variant'], 'label' => $row['label'], 'batch' => $row['batch'],
             'available' => $row['available'], 'reserved' => $row['demand'], 'missing' => $row['shortage'],
             'toProduce' => $row['missing'], 'line' => $row['line']->id ?? null, 'locations' => $row['locations'],
-        ])->concat($prepared)->sortBy('label')->sortByDesc('missing')->values();
+        ])->concat($prepared)->map(function ($row) {
+            $held = (int) $row['locations']->flatten(1)->where('stock_state', 'allocated')->sum('qty');
+
+            return $row + ['held' => $held, 'free' => $row['available'] - $held];
+        })->sortBy('label')->sortByDesc('missing')->values();
     }
 
     public function sewn(): Collection
@@ -76,7 +84,10 @@ class WorkshopInventory
             $target = (int) ($input['completed_stage'] ?? $recipe[$base]['stage_id'] ?? 0);
             $profile = WorkshopBlanks::opening($product, $spec, $route, ['completed_stage' => $target] + $input);
             WorkshopStock::check((bool) $profile, 'لإنتاج المقصوص وحده استخدم أمر القص.');
-            $useCutStock = $base && ($recipe[0]['stock_after'] ?? true);
+            $useCutStock = $base && ($recipe[0]['stock_after'] ?? true) && empty($input['from_start']);
+            if ($useCutStock && ! isset($input['from_start']) && ! $this->stock->available($spec['variant'])->exists()) {
+                $useCutStock = false;
+            }
             $start = $useCutStock ? $base : 0;
             $steps = array_slice($recipe, $start, $base + $profile->depth - $start);
             if ($useCutStock) {

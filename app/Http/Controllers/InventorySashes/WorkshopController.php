@@ -4,6 +4,7 @@ namespace App\Http\Controllers\InventorySashes;
 
 use App\Http\Controllers\Controller;
 use App\Models\InventorySashes\Product;
+use App\Services\InventorySashes\WorkshopFlow;
 use App\Services\InventorySashes\WorkshopLineDetails;
 use App\Services\InventorySashes\WorkshopProduction;
 use App\Services\InventorySashes\WorkshopStock;
@@ -378,7 +379,9 @@ class WorkshopController extends Controller
             'missing' => $needs->sum('missing'),
         ];
 
-        return view('inventory_sashes.workshop.production', compact(
+        $flow = WorkshopFlow::rows($stages);
+
+        return view('inventory_sashes.workshop.production', compact('flow',
             'products', 'stages', 'needs', 'totals', 'steps', 'conditions', 'batches', 'historyProducts', 'filters'
         ));
     }

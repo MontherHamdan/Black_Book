@@ -20,7 +20,7 @@
     @endpush
 @endif
 @section('actions')
-    @if($manager)<a class="ws-button" href="{{ route('workshop.production.new') }}">أمر إنتاج جديد</a>@endif
+    @if($manager)<a class="ws-button" href="{{ route(config('workshop.self_service', true) ? 'workshop.season' : 'workshop.production.new') }}">أمر إنتاج جديد</a>@endif
     @if($p['sales'])<a class="ws-button ghost" href="{{ route('workshop.order.new') }}">طلب زبون جديد</a>@endif
     @if(!$p['admin'] && ($p['collect'] || $p['dispatch']))<a href="{{ route('workshop.orders') }}">فتح قائمة التجميع والتوصيل</a>@endif
 @endsection

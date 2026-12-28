@@ -207,7 +207,7 @@ class WorkshopOrderController extends Controller
 
     public function createForm(WorkshopPricing $pricing)
     {
-        $products = Product::with(['colors', 'optionGroups.values', 'questions', 'detailedQuestions'])
+        $products = Product::with(['colors', 'optionGroups.values', 'questions', 'detailedQuestions', 'productionStages'])
             ->where('is_active', true)->inDisplayOrder()->get();
         $campuses = WorkshopDelivery::campuses();
 
@@ -241,7 +241,7 @@ class WorkshopOrderController extends Controller
     {
         $order = $this->forEditing($order, $request);
         $lines = DB::table('workshop_lines')->where('order_id', $order->id)->orderBy('id')->get();
-        $products = Product::with(['colors', 'optionGroups.values', 'questions', 'detailedQuestions'])
+        $products = Product::with(['colors', 'optionGroups.values', 'questions', 'detailedQuestions', 'productionStages'])
             ->where(fn ($q) => $q->where('is_active', true)->orWhereIn('id', $lines->pluck('product_id')))
             ->inDisplayOrder()->get()->keyBy('id');
         $revision = WorkshopOrderEditor::revision($order, $lines);
@@ -278,6 +278,7 @@ class WorkshopOrderController extends Controller
             'city_id' => 'exclude_unless:delivery_target,home|required|integer',
             'area_id' => 'exclude_unless:delivery_target,home|required|integer',
             'lines' => 'required|array|min:1|max:100',
+            'lines.*.plain' => 'sometimes|boolean',
             'lines.*.basic' => 'sometimes|array', 'lines.*.basic.*' => 'nullable|string|max:500',
             'lines.*.images' => 'sometimes|array', 'lines.*.images.*' => 'nullable|image|mimes:png,jpeg,jpg,webp|max:10240',
             'lines.*.answers' => 'sometimes|array', 'lines.*.answers.*' => 'nullable|string|max:500',
@@ -604,6 +605,13 @@ class WorkshopOrderController extends Controller
         $this->orders->reserve($location, $request->integer('order_id') ?: null);
 
         return back()->with('success', 'تم تحديث تخصيص الموقع.');
+    }
+
+    public function collect(int $order, Request $request)
+    {
+        $this->orders->pick($order, null, $request->user()->id);
+
+        return back()->with('success', 'تم تجميع الطلب وخصم القطع السادة المحجوزة من المخزون.');
     }
 
     public function pick(int $order, int $unit, Request $request)

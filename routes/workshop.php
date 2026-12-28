@@ -86,6 +86,7 @@ Route::middleware('auth')->prefix('inventory-sashes/workshop')->name('workshop.'
     Route::post('orders', [Orders::class, 'create'])->middleware($access.':sales')->name('order.create');
     Route::patch('orders/{order}/status', [Orders::class, 'updateStatus'])->whereNumber('order')
         ->middleware($access.':sales,follow,collect')->name('order.status');
+    Route::post('orders/{order}/collect', [Orders::class, 'collect'])->middleware($access.':collect')->name('collect');
     Route::post('orders/{order}/pick/{unit}', [Orders::class, 'pick'])->middleware($access.':collect')->name('pick');
     Route::post('orders/{order}/waybill', [Orders::class, 'waybill'])->middleware($access.':dispatch')->name('waybill');
     Route::post('orders/{order}/dispatch', [Orders::class, 'dispatch'])->middleware($access.':dispatch')->name('dispatch');

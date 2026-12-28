@@ -18,17 +18,27 @@ class NotebookBindingController extends Controller
 
         $search = $request->query('search');
         $search = is_string($search) ? trim($search) : '';
+        $additives = $request->query('additives');
         $query = Order::with(['bookType', 'designer', 'discountCode'])
             ->where('status', Order::STATUS_PREPARING)
             ->whereNotNull('designer_design_file');
+
+        if ($additives === 'with_additives') {
+            $query->where('is_with_additives', true);
+        } elseif ($additives === 'with_out_additives') {
+            $query->where(fn ($orders) => $orders->where('is_with_additives', false)->orWhereNull('is_with_additives'));
+        } else {
+            $additives = null;
+        }
+
         if ($search !== '') {
             OrderSearch::apply($query, $search);
         }
 
         $orders = $query->orderByDesc('updated_at')->orderByDesc('id')->paginate(12)
-            ->appends(['search' => $search === '' ? null : $search]);
+            ->appends(['search' => $search === '' ? null : $search, 'additives' => $additives]);
 
-        return view('admin.binding.index', compact('orders', 'search'));
+        return view('admin.binding.index', compact('orders', 'search', 'additives'));
     }
 
     /**

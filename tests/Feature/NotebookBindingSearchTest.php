@@ -81,6 +81,30 @@ class NotebookBindingSearchTest extends TestCase
         $this->assertSame('إسْراء عبد الله', $customer->fresh()->name);
     }
 
+    public function test_additives_filter_only_shows_matching_orders_in_the_binding_queue(): void
+    {
+        $ready = ['status' => Order::STATUS_PREPARING, 'designer_design_file' => 'design.png'];
+        $plain = Order::create($ready + ['is_sponge' => true, 'gift_type' => 'default']);
+        $decorated = Order::create($ready + ['book_decorations_id' => 1]);
+        $gift = Order::create($ready + ['gift_type' => 'custom']);
+        Order::create(['status' => Order::STATUS_PRINTED, 'designer_design_file' => 'printed.png', 'gift_type' => 'custom']);
+        Order::create(['status' => Order::STATUS_PREPARING]);
+
+        $this->get(route('notebook-binding.index'))->assertOk()
+            ->assertSee('name="additives"', false)->assertSee('كل الطلبات')
+            ->assertViewHas('orders', fn ($orders) => $orders->total() === 3);
+        $with = $this->get(route('notebook-binding.index', ['additives' => 'with_additives']))->assertOk()
+            ->assertSee('value="with_additives" selected', false);
+        $this->assertEqualsCanonicalizing([$decorated->id, $gift->id], $with->viewData('orders')->modelKeys());
+        $this->get(route('notebook-binding.index', ['additives' => 'with_out_additives']))->assertOk()
+            ->assertSee('value="with_out_additives" selected', false)
+            ->assertViewHas('orders', fn ($orders) => $orders->modelKeys() === [$plain->id]);
+
+        $plain->update(['gift_type' => 'custom']);
+        $this->get(route('notebook-binding.index', ['additives' => 'with_out_additives']))->assertOk()
+            ->assertSee('ما في طلبات مطابقة للفلتر')->assertSee('عرض كل الطلبات');
+    }
+
     public function test_search_applies_before_pagination_and_is_preserved_on_the_next_page(): void
     {
         $oldest = Order::create(['status' => Order::STATUS_PREPARING, 'designer_design_file' => 'old.png', 'username_ar' => 'دفعة ليان']);
@@ -100,5 +124,18 @@ class NotebookBindingSearchTest extends TestCase
         $this->assertStringContainsString('search=', $orders->nextPageUrl());
         $this->get($orders->nextPageUrl())->assertOk()
             ->assertViewHas('orders', fn ($orders) => $orders->pluck('id')->all() === [$oldest->id]);
+
+        Order::create([
+            'status' => Order::STATUS_PREPARING, 'designer_design_file' => 'extra.png',
+            'username_ar' => 'دفعة ليان', 'gift_type' => 'custom',
+        ]);
+        $params = ['search' => 'ليان', 'additives' => 'with_out_additives'];
+        $filtered = $this->get(route('notebook-binding.index', $params))->assertOk()
+            ->assertSee('href="'.route('notebook-binding.index', ['additives' => 'with_out_additives']).'">مسح البحث', false)
+            ->viewData('orders');
+        $this->assertSame(13, $filtered->total());
+        $this->assertStringContainsString('additives=with_out_additives', $filtered->nextPageUrl());
+        $this->get($filtered->nextPageUrl())->assertOk()
+            ->assertViewHas('orders', fn ($orders) => $orders->modelKeys() === [$oldest->id]);
     }
 }

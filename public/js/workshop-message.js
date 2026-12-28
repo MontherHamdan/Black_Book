@@ -12,7 +12,7 @@ const WorkshopMessage = (() => {
     const money = /(\d{1,7}(?:[.,]\d{1,2})?)/;
     const amount = text => text.match(money)?.[1].replace(',', '.');
     const colors = /(?:^|[\s/،:])(اسود|ابيض|ذهبي|فضي|بيج|كموني|خمري|عنابي|كحلي|اخضر|احمر|ازرق|وردي|رمادي|بنفسجي|بني)(?=$|[\s/،:])/;
-    const color = s => s.replace(/خمر+ي/g, 'خمري').match(colors)?.[1];
+    const color = s => s.replace(/خمر+ي/g, 'خمري').replace(/سيلفر|سلفر|silver/g, 'فضي').match(colors)?.[1];
     const getKind = word => word.includes('امريكي') ? 'american_sash' : /وش/.test(word) ? 'sash' : word.startsWith('ط') ? 'cap' : 'robe';
     const region = /^(?:(?:المحافظه|العنوان|عنوان التوصيل|التوصيل|موقع التسليم)\s*[:：-]?\s*|(?:عمان|اربد|الزرقاء|العقبه|الكرك|المفرق|السلط|جرش|عجلون|الطفيله|معان|مادبا|البلقاء)(?=\s|،|,|$))/;
     const unique = list => [...new Set(list)];
@@ -236,6 +236,7 @@ const WorkshopMessage = (() => {
                     if (start || height || weight || color(s) || s.includes('نفس السابق')) continue;
                 }
                 if (item.kind === 'sash' || item.kind === 'american_sash') {
+                    if (/(?:^|\s|\/)(?:ساده|بدون تطريز)(?:$|\s|\/)/.test(s)) item.plain = true;
                     if (/شراشيب|شرشوب/.test(s)) addNote(raw);
                     const royal = /ملو?كي/.test(s);
                     if (start || royal || /مخمل|قماش|سا?تان|عادي|تطريز|شراشيب|شرشوب|الاطراف|الوسط|زخرف|تشكيل|رفيع/.test(s)) {
@@ -359,6 +360,11 @@ const WorkshopMessage = (() => {
         }
         const p = candidates[0];
         values.product_id = p.id;
+        if (line.plain) {
+            if (Object.keys(line.answers).length) warnings.push('ورد وصف سادة مع كتابة. راجع تخصيص القطعة.');
+            else if (p.options.some(o => norm(o.name) === 'التطريز')) line.choices['التطريز'] = 'سادة';
+            else values.plain = 1;
+        }
         function choice(options, text, label) {
             let matches = options.filter(o => norm(o.name) === norm(text));
             if (!matches.length && label === 'نوع القماش' && text === 'ستان') {

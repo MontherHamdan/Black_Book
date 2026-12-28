@@ -124,8 +124,8 @@ final class WorkshopHandoffs
             'المرحلة غير مفعلة.');
     }
 
-    /** Customer orders and seasonal sewing must still move as whole jobs. */
-    private function select(int $actor, int $stage, array $ids, bool $finish, ?int $cutQuantity = null): Collection
+    /** Customer jobs move together. A stock run can be shared by several workers. */
+    private function select(int $actor, int $stage, array $ids, bool $finish, ?int $cutQuantity = null, array $amounts = []): Collection
     {
         $this->authorizeStage($actor, $stage);
         if ($cutQuantity !== null) {
@@ -142,7 +142,16 @@ final class WorkshopHandoffs
             ->orderBy('u.id')->lockForUpdate()->get(['u.*', 'b.product_id', 'l.order_id']);
         $jobs = $this->groups($pieces)->only($ids);
         WorkshopStock::check($jobs->count() === count($ids), $message);
-        $selected = $jobs->flatten(1);
+        $selected = $jobs->map(function ($group, $id) use ($amounts) {
+            if (! isset($amounts[$id])) {
+                return $group;
+            }
+            $qty = (int) $amounts[$id];
+            WorkshopStock::check($group->first()->sewing_run_id && ! $group->first()->line_id
+                && $qty > 0 && $qty <= $group->count(), 'راجع الكمية. يمكن تقسيم أوامر المخزون فقط.');
+
+            return $group->take($qty);
+        })->flatten(1);
         foreach ($selected as $unit) {
             WorkshopStock::check(! $unit->bag_id && $unit->worker_id === ($finish ? $actor : null), $message);
         }
@@ -150,10 +159,10 @@ final class WorkshopHandoffs
         return $selected;
     }
 
-    public function claim(int $actor, int $stage, array $ids): void
+    public function claim(int $actor, int $stage, array $ids, array $amounts = []): void
     {
-        DB::transaction(function () use ($actor, $stage, $ids) {
-            $pieces = $this->select($actor, $stage, $ids, false);
+        DB::transaction(function () use ($actor, $stage, $ids, $amounts) {
+            $pieces = $this->select($actor, $stage, $ids, false, amounts: $amounts);
             DB::table('workshop_units')->whereIntegerInRaw('id', $pieces->pluck('id'))->update(['worker_id' => $actor]);
         }, 3);
     }
@@ -170,13 +179,16 @@ final class WorkshopHandoffs
     }
 
     /** One destination per bag. Incoming bags are immutable history and never constrain the next selection. */
-    public function finish(int $actor, int $stage, array $ids, ?int $shelf = null, ?int $cutQuantity = null): array
+    public function finish(int $actor, int $stage, array $ids, ?int $shelf = null, ?int $cutQuantity = null, array $amounts = []): array
     {
-        return DB::transaction(function () use ($actor, $stage, $ids, $shelf, $cutQuantity) {
-            $pieces = $this->select($actor, $stage, $ids, true, $cutQuantity);
+        return DB::transaction(function () use ($actor, $stage, $ids, $shelf, $cutQuantity, $amounts) {
+            $pieces = $this->select($actor, $stage, $ids, true, $cutQuantity, $amounts);
             $batches = DB::table('workshop_batches')->whereIn('id', $pieces->pluck('batch_id')->unique())->get()->keyBy('id');
             $lines = DB::table('workshop_lines')->whereIn('id', $pieces->pluck('line_id')->filter()->unique())
-                ->get(['id', 'work_route', 'product_id', 'options'])->keyBy('id');
+                ->get(['id', 'work_route', 'product_id', 'options', 'configuration', 'label'])->keyBy('id');
+            $personal = DB::table('production_stages')->get(['id', 'name_ar', 'code'])
+                ->filter(fn ($stage) => WorkshopOrderStages::role($stage))->pluck('id')->all();
+            $products = Product::with(['optionGroups.values', 'detailedQuestions'])->whereIn('id', $lines->pluck('product_id'))->get()->keyBy('id');
             $runs = DB::table('workshop_sewing_runs')->whereIn('id', $pieces->pluck('sewing_run_id')->filter()->unique())
                 ->pluck('sewing_step', 'id')->map(function ($json) {
                     $steps = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
@@ -202,6 +214,7 @@ final class WorkshopHandoffs
                 WorkshopStock::check(($step['stage_id'] ?? null) === $stage, 'المرحلة لا تطابق أمر الإنتاج.');
                 $next = $route[$index + 1]['stage_id'] ?? null;
                 $location = $plain;
+                $blankId = $unit->blank_id;
                 if ($line && $next) {
                     $bags[$next] ??= DB::table('workshop_bags')->insertGetId([
                         'token' => strtoupper(Str::random(20)), 'created_by' => $actor, 'created_at' => now(),
@@ -209,7 +222,11 @@ final class WorkshopHandoffs
                     ]);
                     $packages[$next][$line] = ($packages[$next][$line] ?? 0) + $pile->count();
                 } elseif ($line) {
-                    $location = $this->production->embroideryLocation($line) ?? $plain;
+                    if (array_intersect($personal, array_column($route, 'stage_id'))) {
+                        $location = $this->production->embroideryLocation($line) ?? $plain;
+                    } else {
+                        $blankId = WorkshopBlanks::finishedPlain($products[$batch->product_id], $lines[$line], $route);
+                    }
                     $locations['طلب #'.$unit->order_id] = $location;
                 } elseif ($run && ! $next) {
                     $locations['أمر تجهيز #'.$run] = $plain;
@@ -235,7 +252,7 @@ final class WorkshopHandoffs
                 $transfer = ! $line && ! $run && $batch->origin === 'order_cut' && count(json_decode($batch->recipe, true)) > 1;
                 DB::table('workshop_units')->whereIntegerInRaw('id', $pile->pluck('id'))->update([
                     'stage_id' => $next, 'worker_id' => null, 'bag_id' => $line ? ($bags[$next] ?? null) : null,
-                    'step' => $index + 1, 'stock_pick' => false, 'location_id' => $next || $transfer ? null : $location,
+                    'blank_id' => $blankId, 'step' => $index + 1, 'stock_pick' => false, 'location_id' => $next || $transfer ? null : $location,
                 ]);
             }
             foreach ($packages as $next => $contents) {

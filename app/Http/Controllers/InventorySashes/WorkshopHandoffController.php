@@ -14,16 +14,17 @@ use Illuminate\Support\Facades\DB;
 class WorkshopHandoffController extends Controller
 {
     private const SELECTION = [
+        'amounts' => 'sometimes|array|max:500', 'amounts.*' => 'integer|between:1,10000',
         'stage_id' => 'required|integer|min:1', 'jobs' => 'required|array|min:1|max:500',
         'jobs.*' => 'required|integer|min:1|distinct',
     ];
 
     public function __construct(private WorkshopHandoffs $work) {}
 
-    private function planningStages(Request $request): Collection
+    private function helpStages(Request $request): Collection
     {
         return $request->attributes->get('workshopStages')
-            ->filter(fn ($stage) => WorkshopOrderStages::role($stage) === 'التخطيط')->pluck('id');
+            ->filter(fn ($stage) => in_array(WorkshopOrderStages::role($stage), ['التخطيط', 'التطريز'], true))->pluck('id');
     }
 
     public function index(Request $request)
@@ -38,9 +39,9 @@ class WorkshopHandoffController extends Controller
         $jobs = $cutOnly ? collect() : $this->work->jobs($actor, $stages->keys()->all());
         $assigned = $jobs->filter(fn ($job) => $job->first()->worker_id);
         $lines = DB::table('workshop_lines')->whereIn('id', $assigned->flatten(1)->pluck('line_id')->filter()->unique())->get()->keyBy('id');
-        $planningStages = $this->planningStages($request);
-        $tickets = $planningStages->isEmpty() || $lines->isEmpty() ? collect() : DB::table('workshop_help')
-            ->where('worker_id', $actor)->whereIn('stage_id', $planningStages)->whereIn('line_id', $lines->keys())
+        $helpStages = $this->helpStages($request);
+        $tickets = $helpStages->isEmpty() || $lines->isEmpty() ? collect() : DB::table('workshop_help')
+            ->where('worker_id', $actor)->whereIn('stage_id', $helpStages)->whereIn('line_id', $lines->keys())
             ->orderBy('id')->get(['id', 'stage_id', 'line_id', 'question', 'answer', 'answered_at'])
             ->keyBy(fn ($ticket) => $ticket->stage_id.'-'.$ticket->line_id);
         $products = Product::with(['colors', 'optionGroups.values', 'questions', 'detailedQuestions'])
@@ -68,7 +69,7 @@ class WorkshopHandoffController extends Controller
             ->paginate(30, ['*'], 'progress')->fragment('progress') : null;
 
         return view('inventory_sashes.workshop.bags', compact('createdBags', 'jobs', 'cuts', 'cutOnly', 'stages', 'names', 'manager', 'places', 'cards',
-            'history', 'contents', 'progress', 'planningStages', 'tickets'));
+            'history', 'contents', 'progress', 'helpStages', 'tickets'));
     }
 
     private function contents(array $ids)
@@ -82,7 +83,7 @@ class WorkshopHandoffController extends Controller
     public function claim(Request $request)
     {
         $data = $request->validate(self::SELECTION, ['jobs.required' => 'حدّد طلبًا واحدًا على الأقل للحجز.']);
-        $this->work->claim($request->user()->id, $data['stage_id'], $data['jobs']);
+        $this->work->claim($request->user()->id, $data['stage_id'], $data['jobs'], $data['amounts'] ?? []);
 
         return redirect()->route('workshop.bags')->with('success', 'تم الحجز. افتح تفاصيل التنفيذ تحت «شغلي».');
     }
@@ -93,7 +94,7 @@ class WorkshopHandoffController extends Controller
             'stage_id' => 'required|integer|min:1', 'job_id' => 'required|integer|min:1',
             'line_id' => 'required|integer|min:1', 'question' => 'required|string|max:2000',
         ], ['question.required' => 'اكتب سؤالك لفريق المتابعة.', 'question.max' => 'اكتب السؤال في ٢٠٠٠ حرف أو أقل.']);
-        abort_unless($this->planningStages($request)->contains((int) $data['stage_id']), 403);
+        abort_unless($this->helpStages($request)->contains((int) $data['stage_id']), 403);
         $this->work->help($request->user()->id, $data['stage_id'], $data['job_id'], $data['line_id'], $data['question']);
 
         return redirect()->route('workshop.bags')->with('success', 'وصل سؤالك لفريق المتابعة. سيظهر الرد على الطلب في «شغلي».');
@@ -108,7 +109,7 @@ class WorkshopHandoffController extends Controller
             'quantity.*' => 'أدخل عدد القطع المنجزة كعدد صحيح أكبر من صفر.',
         ]);
         $quantity = $data['quantity'] ?? null;
-        $result = $this->work->finish($request->user()->id, $data['stage_id'], $data['jobs'], $data['shelf'] ?? null, $quantity);
+        $result = $this->work->finish($request->user()->id, $data['stage_id'], $data['jobs'], $data['shelf'] ?? null, $quantity, $data['amounts'] ?? []);
         $redirect = count($result['bags']) === 1
             ? redirect()->route('workshop.bags.label', $result['bags'][0]) : redirect()->route('workshop.bags');
 

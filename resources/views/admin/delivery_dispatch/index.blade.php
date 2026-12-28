@@ -183,6 +183,7 @@
                                     $currentStatus = $ordersGroup->first()->status;
 
                                     $statusOptions = [
+                                        \App\Models\Order::STATUS_PREPARING => 'قيد التجهيز',
                                         \App\Models\Order::STATUS_POSTPONED => 'مؤجل',
                                         'out_for_delivery' => 'خرج مع التوصيل',
                                         'Received' => 'تم التسليم',
@@ -190,8 +191,9 @@
                                         'Canceled' => 'رفض الاستلام',
                                     ];
 
+                                    $hasEnteredShipping = $ordersGroup->contains(fn ($order) => $order->hasEnteredShipping());
                                     $canReturnToPrinted = $currentStatus === \App\Models\Order::STATUS_POSTPONED
-                                        && !$ordersGroup->contains(fn ($order) => $order->hasEnteredShipping());
+                                        && !$hasEnteredShipping;
                                     if ($currentStatus === \App\Models\Order::STATUS_PRINTED || $canReturnToPrinted) {
                                         $statusOptions = ['Printed' => 'تمت الطباعة'] + $statusOptions;
                                     }
@@ -316,6 +318,8 @@
                                             <select class="form-select shadow-none fw-bold border text-dark status-dropdown"
                                                 style="width: 100%; min-width: 140px; border-radius: 8px; cursor: pointer; border-color: #cbd5e1; background-color: #f8fafc;"
                                                 data-original-value="{{ $currentStatus }}"
+                                                data-missing-design-count="{{ $ordersGroup->whereNull('designer_design_file')->count() }}"
+                                                @if($hasEnteredShipping) data-has-shipment="1" @endif
                                                 @if($isGroup)
                                                     data-shipment-preview-url="{{ route('delivery-dispatch.previewShipment', $firstOrder) }}"
                                                 @endif
@@ -442,6 +446,16 @@
                                                                                 data-order-id="{{ $order->id }}"
                                                                                 data-shipment-preview-url="{{ route('delivery-dispatch.previewShipment', $order) }}">
                                                                                 خرج للتوصيل
+                                                                            </button>
+                                                                        @endif
+                                                                        @if($isGroup)
+                                                                            <button type="button" class="btn btn-sm btn-outline-secondary me-1 text-nowrap"
+                                                                                aria-label="إرجاع الطلب رقم {{ $order->id }} وحده إلى قيد التجهيز"
+                                                                                value="{{ \App\Models\Order::STATUS_PREPARING }}"
+                                                                                data-missing-design-count="{{ $order->designer_design_file === null ? 1 : 0 }}"
+                                                                                @if($order->hasEnteredShipping()) data-has-shipment="1" @endif
+                                                                                onclick="updateGroupStatus(this, [{{ $order->id }}])">
+                                                                                <i class="fas fa-undo" aria-hidden="true"></i> إرجاع لقيد التجهيز
                                                                             </button>
                                                                         @endif
                                                                     </td>
@@ -585,23 +599,41 @@
             if (trigger) confirmGroupShipment(trigger, trigger.dataset.orderId);
         });
 
-        function updateGroupStatus(selectElement, groupIdsArray) {
-            const newStatus = selectElement.value;
-            const originalValue = selectElement.getAttribute('data-original-value');
+        function updateGroupStatus(control, groupIdsArray) {
+            const newStatus = control.value;
+            const originalValue = control.dataset.originalValue ?? newStatus;
+            const singleMember = control.tagName === 'BUTTON';
+            const wholeGroup = newStatus === 'preparing' && groupIdsArray.length > 1;
 
-            if (!newStatus) return;
-            if (newStatus === 'out_for_delivery' && selectElement.dataset.shipmentPreviewUrl) {
-                confirmGroupShipment(selectElement, groupIdsArray[0], originalValue);
+            if (!newStatus || control.disabled) return;
+            if (newStatus === 'out_for_delivery' && control.dataset.shipmentPreviewUrl) {
+                confirmGroupShipment(control, groupIdsArray[0], originalValue);
                 return;
             }
 
-            const selectedText = selectElement.options[selectElement.selectedIndex].text;
+            const selectedText = control.selectedOptions?.[0]?.text ?? shipmentStatusLabels[newStatus];
 
             // 🔴 تعديل رسالة التحذير بناءً على الحالة
             let alertHtml = `سيتم تغيير حالة <strong>${groupIdsArray.length}</strong> طلب إلى <span class="fw-bold text-primary">"${selectedText}"</span>. هل أنت متأكد؟`;
             let confirmBtnColor = '#0f172a';
 
-            if (newStatus === 'Canceled') {
+            if (newStatus === 'preparing') {
+                const target = groupIdsArray.length === 1
+                    ? `الطلب رقم ${groupIdsArray[0]}`
+                    : `الطلبات المعروضة ضمن هذه الشحنة (عددها ${groupIdsArray.length})`;
+                alertHtml = singleMember
+                    ? `هل تريد إعادة <strong>${target} فقط</strong> إلى «قيد التجهيز»؟<br>ستبقى باقي طلبات المجموعة في قائمة التوصيل دون تغيير.`
+                    : `هل تريد إعادة <strong>${target}</strong> إلى «قيد التجهيز»؟<br>ستختفي الشحنة من قائمة التوصيل.`;
+                const missingDesigns = Number(control.dataset.missingDesignCount);
+                if (missingDesigns) {
+                    alertHtml += singleMember
+                        ? '<br><strong class="text-danger">لن يظهر هذا الطلب في التجليد حتى رفع ملف التصميم النهائي.</strong>'
+                        : `<br><strong class="text-danger">لن تظهر الطلبات التي ينقصها ملف التصميم النهائي في التجليد حتى رفعه (عددها ${missingDesigns}).</strong>`;
+                }
+                if (control.dataset.hasShipment) {
+                    alertHtml += '<br><strong class="text-danger">هذا التغيير لا يلغي بوليصة الشحن لدى شركة التوصيل.</strong>';
+                }
+            } else if (newStatus === 'Canceled') {
                 alertHtml = `سيتم تغيير الحالة إلى <span class="fw-bold text-danger">"${selectedText}"</span>.<br><br><span class="text-danger fw-bold"><i class="fas fa-exclamation-triangle"></i> تنبيه: سيتم إلغاء بوليصة الشحن من نظام شركة التوصيل نهائياً!</span><br>هل أنت متأكد؟`;
                 confirmBtnColor = '#dc2626'; // أحمر للخطورة
             }
@@ -611,7 +643,8 @@
                 html: alertHtml,
                 icon: newStatus === 'Canceled' ? 'warning' : 'question',
                 showCancelButton: true,
-                confirmButtonText: 'تأكيد التحديث',
+                confirmButtonText: singleMember ? 'إرجاع هذا الطلب فقط'
+                    : wholeGroup ? 'إرجاع كل الطلبات المعروضة' : 'تأكيد التحديث',
                 cancelButtonText: 'إلغاء',
                 confirmButtonColor: confirmBtnColor,
                 cancelButtonColor: '#94a3b8',
@@ -622,19 +655,16 @@
                 }
             }).then((result) => {
                 if (result.isConfirmed) {
-                    // Disable select while fetching
-                    selectElement.disabled = true;
+                    control.disabled = true;
 
-                    // Show a small loading indicator near the select (optional, but good UX)
                     const loadingIcon = document.createElement('i');
                     loadingIcon.className = 'fas fa-spinner fa-spin ms-2 text-primary';
                     loadingIcon.id = 'status-spinner';
-                    selectElement.parentNode.appendChild(loadingIcon);
+                    control.parentNode.appendChild(loadingIcon);
 
-                    sendStatusUpdate(selectElement, groupIdsArray, newStatus, originalValue, false);
+                    sendStatusUpdate(control, groupIdsArray, newStatus, originalValue, false);
                 } else {
-                    // If user cancels, revert the dropdown to its previous value
-                    selectElement.value = originalValue;
+                    control.value = originalValue;
                 }
             });
         }
@@ -662,7 +692,9 @@
                     if (data.success) {
                         Swal.fire({
                             title: 'تم بنجاح!',
-                            text: 'تم تحديث الحالات بنجاح.',
+                            text: groupIdsArray.length === 1
+                                ? `تم تحديث حالة الطلب رقم ${groupIdsArray[0]} بنجاح.`
+                                : 'تم تحديث الحالات بنجاح.',
                             icon: 'success',
                             confirmButtonColor: '#10b981',
                             confirmButtonText: 'إغلاق'

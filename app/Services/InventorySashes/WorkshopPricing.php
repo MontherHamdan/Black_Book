@@ -66,7 +66,7 @@ class WorkshopPricing
         $placements = $product->detailedQuestions->filter(fn ($q) => $q->is_placement
             && (! $q->show_when_value_id || in_array($q->show_when_value_id, $selected)));
         $used = $placements->filter(fn ($q) => filled($line['answers'][$q->id] ?? null))->count();
-        WorkshopStock::check(! $web || $placements->isEmpty() || $used > 0, 'اختر مكان تطريز واحدًا على الأقل.');
+        WorkshopStock::check(! $web || $placements->isEmpty() || $used > 0 || WorkshopBlanks::plain($product, $line), 'اختر مكان تطريز واحدًا على الأقل.');
         $price += max(0, $used - 1) * $this->cents($product->extra_placement_price);
         WorkshopStock::check($price >= 0, 'تحقق من سعر المنتج.');
 

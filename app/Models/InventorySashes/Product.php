@@ -89,6 +89,12 @@ class Product extends Model
         return $this->hasManyThrough(ProductOptionValue::class, ProductOptionGroup::class);
     }
 
+    public function productionStages(): \Illuminate\Database\Eloquent\Relations\BelongsToMany
+    {
+        return $this->belongsToMany(ProductionStage::class, 'product_stages', 'product_id', 'stage_id')
+            ->orderByPivot('position');
+    }
+
     public function questions(): HasMany
     {
         return $this->hasMany(ProductQuestion::class)->orderBy('position')->orderBy('id');

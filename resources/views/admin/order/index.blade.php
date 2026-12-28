@@ -475,6 +475,7 @@
                                 <th>الحالة</th>
                                 <th>المصمم</th>
                                 <th>اسم المستخدم</th>
+                                <th class="text-center">اكتمال المجموعة</th>
                                 <th>نوع الطلب</th>
                                 <th>المنطقة</th>
                                 <th>الجامعة او الديبلوم</th>
@@ -973,6 +974,30 @@
                             if (type !== 'display') return data;
                             const name = $('<span>').text(data || '').html();
                             return name + (row.customer_edited_at ? '<div class=" mt-1">عدّله العميل — راجع سجل التعديلات</div>' : '');
+                        }
+                    },
+                    {
+                        data: 'discount_info',
+                        name: 'group_completion',
+                        className: 'text-center',
+                        orderable: false,
+                        searchable: false,
+                        render: function(discount, type) {
+                            if (!discount?.is_group) return '—';
+
+                            const plan = discount.group_plans?.linked;
+                            if (plan?.complete == null) return 'غير محدد';
+
+                            const label = plan.complete ? 'مكتملة' : 'غير مكتملة';
+                            if (type !== 'display') return label;
+
+                            const count = Number(discount.group_count);
+                            const target = Number(plan.required_count);
+                            const color = plan.complete ? 'status-soft-success' : 'status-soft-warning';
+                            return `<span class="status-badge-soft ${color} px-2" dir="rtl"
+                                title="الطلبات الفعّالة ${count} من ${target} حسب الخطة المرتبطة بالكود">
+                                ${label} <bdi dir="ltr">${count}/${target}</bdi>
+                            </span>`;
                         }
                     },
                     {

@@ -13,6 +13,12 @@ class WorkshopOrderStages
 
     private array $embroideredLines = [];
 
+    public static function assembly(object $stage): bool
+    {
+        return in_array(strtoupper($stage->code), ['DEMO-PACK', 'PACK', 'ASSEMBLY', 'COLLECT'], true)
+            || preg_match('/^(?:مرحلة\s+)?(?:ال)?تجميع\b/u', trim($stage->name_ar)) === 1;
+    }
+
     public static function role(object $stage): ?string
     {
         $code = strtoupper($stage->code);

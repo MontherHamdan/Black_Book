@@ -244,13 +244,36 @@ class WorkshopOrders
     /** Keep instructions, uploads, stock specification and unit pricing identical for entry and editing. */
     public function prepareLine(Product $product, array $line, bool $web, bool $checkout, array &$files, ?object $previous = null): array
     {
+        $plain = WorkshopBlanks::plain($product, $line);
+        if ($plain) {
+            foreach ($product->detailedQuestions->where('is_placement', true) as $field) {
+                WorkshopStock::check(blank($line['answers'][$field->id] ?? null), 'اختر التطريز لإضافة كتابة على المنتج.');
+            }
+        }
         $unit = $checkout ? $this->pricing->unit($product, $line, $web) : null;
         $spec = $this->stock->specification($product, $line);
         $route = $this->stock->recipe($product, $spec, legacy: $previous && $previous->work_route === null);
-        $workRoute = isset($route['origin'])
-            ? json_encode(array_slice(json_decode($route['recipe'], true), $route['stock_steps']), JSON_THROW_ON_ERROR)
-            : null;
-        if ($previous && $previous->variant === $spec['variant']) {
+        $workRoute = null;
+        if (isset($route['origin'])) {
+            $steps = json_decode($route['recipe'], true, flags: JSON_THROW_ON_ERROR);
+            $stages = DB::table('production_stages')->whereIn('id', array_column($steps, 'stage_id'))->get()->keyBy('id');
+            if ($plain) {
+                $steps = array_values(array_filter($steps, fn ($step) => ! WorkshopOrderStages::role($stages[$step['stage_id']])));
+            }
+            // Collection is performed by picking the order, not a second packing job.
+            $last = end($steps);
+            $sewn = collect($steps)->contains(fn ($step) => ($step['stock_after'] ?? true)
+                && WorkshopBlanks::sewing($stages[$step['stage_id']]));
+            if (count($steps) > 1 && WorkshopOrderStages::assembly($stages[$last['stage_id']])
+                && ($sewn || empty($last['stock_after']))) {
+                array_pop($steps);
+            }
+            WorkshopStock::check((bool) $steps, 'حدّد مراحل تجهيز المنتج السادة أولًا.');
+            $route['recipe'] = json_encode($steps, JSON_THROW_ON_ERROR);
+            $workRoute = json_encode(array_slice($steps, $route['stock_steps']), JSON_THROW_ON_ERROR);
+        }
+        if ($previous && $previous->variant === $spec['variant']
+            && (bool) (json_decode($previous->configuration ?? '{}', true)['plain'] ?? false) === $plain) {
             $workRoute = $previous->work_route;
         }
         $sameProduct = $previous && $previous->product_id === $product->id;
@@ -283,6 +306,9 @@ class WorkshopOrders
         $simple = ! $web && $product->wear_kind === 'sash' && ! $product->detailedQuestions
             ->contains(fn ($q) => str_contains($q->prompt, 'بالعرض') && filled($line['answers'][$q->id] ?? null));
         foreach ($product->detailedQuestions as $question) {
+            if ($plain && ($question->is_placement || $question->answer_type === 'image' && ! $question->is_required)) {
+                continue;
+            }
             if ($question->show_when_value_id && ! in_array($question->show_when_value_id, $line['options'] ?? [])) {
                 continue;
             }
@@ -318,7 +344,7 @@ class WorkshopOrders
             }
         }
         $configuration = [
-            'simple_sides' => $simple,
+            'plain' => $plain, 'simple_sides' => $simple,
             'base_cents' => $checkout ? $this->pricing->cents($product->price) : null,
             'options' => array_filter($line['options'] ?? []),
             'basic' => $basic, 'answers' => $answers,
@@ -338,7 +364,7 @@ class WorkshopOrders
     {
         $spec = array_intersect_key($record, array_flip(['product_id', 'variant', 'label', 'options']));
         $this->stock->allocate($spec['variant']);
-        $remaining = $record['quantity'] - DB::table('workshop_units')->where('line_id', $id)->count();
+        $remaining = $this->stock->lineShortages([$spec['variant']])[$id] ?? 0;
         if ($remaining > 0) {
             $this->stock->batch($spec, $route, $remaining, $actor, Str::uuid()->toString(), $id);
         }
@@ -377,20 +403,25 @@ class WorkshopOrders
         }, 3);
     }
 
-    public function pick(int $order, int $unit, int $actor): void
+    public function pick(int $order, ?int $unit, int $actor): void
     {
         DB::transaction(function () use ($order, $unit, $actor) {
             $row = DB::table('workshop_orders')->where('id', $order)->lockForUpdate()->first();
             abort_unless($row && ! $row->dispatched_at, 404);
             $lines = DB::table('workshop_lines')->where('order_id', $order)->pluck('id');
-            if (DB::table('workshop_lines')->where('order_id', $order)->whereNotNull('work_route')->exists()) {
+            if ($unit === null || DB::table('workshop_lines')->where('order_id', $order)->whereNotNull('work_route')->exists()) {
                 WorkshopStock::check((bool) WorkshopOrderStatus::totals()->where('order_id', $order)->first()?->all_ready,
                     'يبدأ التجميع بعد اكتمال جميع منتجات الطلب.');
             }
-            $done = DB::table('workshop_units')->where('id', $unit)->whereIn('line_id', $lines)
+            $done = DB::table('workshop_units')->when($unit !== null, fn ($query) => $query->where('id', $unit))->whereIn('line_id', $lines)
                 ->whereNull('stage_id')->whereNull('withdrawal_id')->whereNull('picked_at')->whereNotNull('location_id')
                 ->update(['picked_by' => $actor, 'picked_at' => now()]);
-            WorkshopStock::check($done === 1, 'هذه القطعة غير متاحة للتجميع.');
+            if ($unit === null) {
+                WorkshopStock::check($done > 0 && WorkshopOrderStatus::totals()->where('order_id', $order)->value('all_picked'),
+                    'تأكد من مواقع القطع ومن أن الطلب لم يُجمع مسبقًا.');
+            } else {
+                WorkshopStock::check($done === 1, 'هذه القطعة غير متاحة للتجميع.');
+            }
             WorkshopOrderStatus::sync([$order]);
         });
     }

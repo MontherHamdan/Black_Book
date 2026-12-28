@@ -67,13 +67,22 @@
             <label>{{ !empty($season) ? 'دخول المخزون' : 'آخر مرحلة مكتملة' }}
                 <select data-field="completed_stage" required>
                     @foreach($checkpoints as $stage)
-                        <option value="{{ $stage->id }}" data-prepared="{{ (int) !\App\Services\InventorySashes\WorkshopStock::isCut($stage) }}"
+                        <option value="{{ $stage->id }}" @selected(\App\Services\InventorySashes\WorkshopBlanks::sewing($stage))
+                                data-prepared="{{ (int) !\App\Services\InventorySashes\WorkshopStock::isCut($stage) }}"
                                 data-condition="{{ $stage->option_id }}" data-exclude="{{ implode(',', $stage->exclude) }}">
                             بعد {{ preg_replace('/\s*\(تجريبي\)$/u', '', $stage->name_ar) }}
                         </option>
                     @endforeach
                 </select>
                 <small data-no-stock-stage hidden>لا توجد مرحلة تخزين مفعّلة لهذه المواصفات.</small>
+            </label>
+        @endif
+        @if($sale && \App\Services\InventorySashes\WorkshopBlanks::selectable($product))
+            <label>التخصيص
+                <select data-field="plain">
+                    <option value="0">مطرّز</option>
+                    <option value="1">سادة بدون تطريز</option>
+                </select>
             </label>
         @endif
         @if($product->colors->count())
@@ -307,8 +316,12 @@
                     label.querySelector('input,select').disabled = !prepared;
                 });
             }
+            const plain = spec.querySelector('[data-field=plain]')?.value === '1';
+            const writing = spec.querySelector('.ws-writing');
+            if (writing) writing.hidden = plain;
             row.querySelectorAll('[data-when]').forEach(el=>{
                 el.hidden = !!el.dataset.when && !choices.includes(el.dataset.when);
+                if (plain && (el.querySelector('[data-placement]') || (el.hasAttribute('data-image') && !el.querySelector('input:required')))) el.hidden = true;
                 if (el.hasAttribute('data-historical') && !el.querySelector('textarea').value) el.hidden = true;
                 el.querySelectorAll('input,textarea').forEach(input=>input.disabled=el.hidden);
             });
@@ -321,7 +334,7 @@
                     else spec.style.removeProperty('--' + swatch.dataset.swatch);
                 }
                 const attachment = row.querySelector('[data-attachment]');
-                attachment.hidden = !!extras.querySelector('[data-field=images]:enabled');
+                attachment.hidden = plain || !!extras.querySelector('[data-field=images]:enabled');
                 attachment.querySelector('input').disabled = attachment.hidden;
             }
             row.querySelectorAll('[data-amount]').forEach(el=>{

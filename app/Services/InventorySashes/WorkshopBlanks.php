@@ -15,6 +15,30 @@ final class WorkshopBlanks
             || preg_match('/^(?:مرحلة\s+)?(?:ال)?خياط[ةه]\b/u', trim($stage->name_ar)) === 1;
     }
 
+    public static function embroideryOption(object $group): bool
+    {
+        return preg_match('/^(?:ال)?تطريز$/u', trim($group->name)) === 1;
+    }
+
+    public static function selectable(Product $product): bool
+    {
+        return ! $product->optionGroups->contains(self::embroideryOption(...))
+            && $product->productionStages->contains(fn ($stage) => WorkshopOrderStages::role($stage) !== null);
+    }
+
+    public static function plain(Product $product, array $input): bool
+    {
+        foreach ($product->optionGroups as $group) {
+            if (self::embroideryOption($group)) {
+                $choice = $group->values->find((int) ($input['options'][$group->id] ?? 0));
+
+                return $choice && preg_match('/^(?:ساد[ةه]|بدون تطريز)$/u', trim($choice->name));
+            }
+        }
+
+        return ! empty($input['plain']) && self::selectable($product);
+    }
+
     public static function measurements(Product $product): Collection
     {
         return $product->wear_kind === 'robe'
@@ -25,11 +49,9 @@ final class WorkshopBlanks
     public static function physicalOptions(Product $product, array $options, array $answers): array
     {
         // Embroidery on a cap changes its future route, not the sewn blank.
-        if ($product->wear_kind === 'cap') {
-            foreach ($product->optionGroups as $group) {
-                if (preg_match('/^(?:ال)?تطريز$/u', trim($group->name))) {
-                    unset($options[$group->id]);
-                }
+        foreach ($product->optionGroups as $group) {
+            if (self::embroideryOption($group)) {
+                unset($options[$group->id]);
             }
         }
         foreach (self::measurements($product) as $field) {
@@ -119,9 +141,7 @@ final class WorkshopBlanks
 
         $options = json_decode($spec['options'], true);
         $label = $spec['label'];
-        if ($product->wear_kind === 'cap') {
-            $label = preg_replace('/ · (?:ال)?تطريز [^·]+/u', '', $label);
-        }
+        $label = preg_replace('/ · (?:ال)?تطريز [^·]+/u', '', $label);
         foreach ($product->optionGroups->where('display', 'swatch') as $group) {
             $value = $group->values->find((int) ($input['options'][$group->id] ?? 0));
             WorkshopStock::check($value || ! $group->is_required, 'اختر '.$group->name);
@@ -142,59 +162,114 @@ final class WorkshopBlanks
         return self::profile($product->id, $completed, self::physicalOptions($product, $options, $answers), $label.' · بعد '.$name);
     }
 
-    public static function reserve(Collection $waiting): void
+    public static function finishedPlain(Product $product, object $line, array $steps): int
+    {
+        $options = self::lineOptions($product, $line);
+        $name = DB::table('production_stages')->where('id', end($steps)['stage_id'])->value('name_ar');
+        $label = self::label($product, $line->label, $options).' · بعد '.preg_replace('/\s*\(تجريبي\)$/u', '', $name);
+
+        return self::profile($product->id, array_column($steps, 'stage_id'), $options, $label)->id;
+    }
+
+    public static function label(Product $product, string $label, array $options): string
+    {
+        $label = preg_replace('/ · (?:ال)?تطريز [^·]+/u', '', $label);
+        foreach ($product->optionGroups->where('display', 'swatch') as $group) {
+            if ($choice = $group->values->find((int) ($options[$group->id] ?? 0))) {
+                $label .= ' · '.$group->name.' '.$choice->name;
+            }
+        }
+        foreach (self::measurements($product) as $field) {
+            if (isset($options['measure-'.$field->id])) {
+                $label .= ' · '.$field->prompt.' '.$options['measure-'.$field->id];
+            }
+        }
+
+        return $label;
+    }
+
+    public static function lineOptions(Product $product, object $line): array
+    {
+        $config = json_decode($line->configuration ?? '{}', true);
+        $choices = json_decode($line->options, true) + ($config['options'] ?? []);
+
+        return self::physicalOptions($product, $choices, $config['answers'] ?? []);
+    }
+
+    /** Match in FIFO order across all variants of a product. A pending run can cover
+     * demand but is never assigned to a line until its last stock step finishes. */
+    public static function matchSupply(Collection $waiting, bool $reserve): array
     {
         if ($waiting->isEmpty() || ! config('workshop.self_service', true)) {
-            return;
+            return [];
         }
-        $lines = DB::table('workshop_lines')->whereIn('id', $waiting->pluck('id'))->whereNotNull('work_route')
-            ->get(['id', 'product_id', 'options', 'configuration', 'work_route'])->keyBy('id');
-        $profiles = DB::table('workshop_blank_profiles')->whereIn('product_id', $lines->pluck('product_id')->unique())
-            ->whereExists(fn ($q) => $q->selectRaw('1')->from('workshop_units as u')
-                ->whereColumn('u.blank_id', 'workshop_blank_profiles.id')->whereNull('u.line_id')
-                ->whereNull('u.stage_id')->whereNull('u.withdrawal_id')->whereNull('u.picked_at'))
-            ->orderByDesc('depth')->orderBy('id')->get();
-        if ($profiles->isEmpty()) {
-            return;
+        $pools = DB::table('workshop_units as u')
+            ->join('workshop_blank_profiles as p', 'p.id', 'u.blank_id')
+            ->leftJoin('production_stages as s', 's.id', 'u.stage_id')
+            ->whereIn('p.product_id', $waiting->pluck('product_id')->unique())
+            ->whereNull('u.line_id')->whereNull('u.withdrawal_id')->whereNull('u.picked_at')
+            ->when($reserve, fn ($q) => $q->whereNull('u.stage_id')->whereNotNull('u.location_id'),
+                fn ($q) => $q->whereNotNull('u.stage_id')->whereNotNull('u.sewing_run_id'))
+            ->groupBy('p.id', 'p.depth', 'u.stage_id', 's.name_ar', 'u.step')
+            ->orderByDesc('p.depth')->orderByDesc('u.step')->orderBy('p.id')->orderBy('u.stage_id')
+            ->selectRaw('p.id, s.name_ar, COUNT(*) AS qty')->get();
+        if ($pools->isEmpty()) {
+            return [];
         }
-        // allocate() operates on a single product variant at a time.
-        $product = Product::with('optionGroups', 'detailedQuestions')->findOrFail($lines->first()->product_id);
-        $profiles = $profiles->groupBy(function ($profile) {
+        $profiles = DB::table('workshop_blank_profiles')->whereIn('id', $pools->pluck('id'))->get()->keyBy('id');
+        $products = Product::with('optionGroups', 'detailedQuestions')->whereIn('id', $profiles->pluck('product_id'))->get()->keyBy('id');
+        $pools = $pools->groupBy(function ($pool) use ($profiles) {
+            $profile = $profiles[$pool->id];
             $options = array_map('strval', json_decode($profile->options, true));
             ksort($options);
 
-            return json_encode($options, JSON_THROW_ON_ERROR);
+            return $profile->product_id.'|'.json_encode($options, JSON_THROW_ON_ERROR);
         });
+        $lines = DB::table('workshop_lines')->whereIn('id', $waiting->pluck('id'))->whereNotNull('work_route')
+            ->get(['id', 'product_id', 'options', 'configuration', 'work_route'])->keyBy('id');
+        $packing = DB::table('production_stages')->get(['id', 'name_ar', 'code'])->filter(WorkshopOrderStages::assembly(...))->pluck('id')->all();
+        $coverage = [];
         foreach ($waiting as $need) {
             $line = $lines->get($need->id);
-            if (! $line) {
+            if (! $line || ! $products->has($line->product_id)) {
                 continue;
             }
             $route = array_column(json_decode($line->work_route, true), 'stage_id');
-            $config = json_decode($line->configuration ?? '{}', true);
-            $choices = json_decode($line->options, true) + ($config['options'] ?? []);
-            $physical = self::physicalOptions($product, $choices, $config['answers'] ?? []);
-            foreach ($profiles->get(json_encode($physical, JSON_THROW_ON_ERROR), []) as $profile) {
-                if (array_slice($route, 0, $profile->depth) !== json_decode($profile->completed, true)) {
-                    continue;
-                }
-                $ids = DB::table('workshop_units')->where('blank_id', $profile->id)->whereNull('line_id')
-                    ->whereNull('stage_id')->whereNull('withdrawal_id')->whereNull('picked_at')
-                    ->orderBy('id')->limit($need->needed)->lockForUpdate()->pluck('id');
-                if ($ids->isEmpty()) {
-                    continue;
-                }
-                // The last worker collects ready stock for the same QR as the pieces still to make.
-                $pick = isset($route[$profile->depth]);
-                DB::table('workshop_units')->whereIntegerInRaw('id', $ids)->update([
-                    'line_id' => $line->id, 'step' => 0, 'stage_id' => $pick ? $route[$profile->depth - 1] : null,
-                    'stock_pick' => $pick, 'self_service' => true,
-                ]);
-                $need->needed -= $ids->count();
+            $physical = self::lineOptions($products[$line->product_id], $line);
+            $key = $line->product_id.'|'.json_encode($physical, JSON_THROW_ON_ERROR);
+            foreach ($pools->get($key, []) as $pool) {
                 if (! $need->needed) {
                     break;
                 }
+                $profile = $profiles[$pool->id];
+                $completed = json_decode($profile->completed, true);
+                // A historical packed blank also covers a plain order now collected directly.
+                if (count($completed) === count($route) + 1 && in_array(end($completed), $packing, true)) {
+                    array_pop($completed);
+                }
+                if (! $pool->qty || array_slice($route, 0, $profile->depth) !== $completed) {
+                    continue;
+                }
+                $take = min($pool->qty, $need->needed);
+                if ($reserve) {
+                    $ids = DB::table('workshop_units')->where('blank_id', $profile->id)->whereNull('line_id')
+                        ->whereNull('stage_id')->whereNotNull('location_id')->whereNull('withdrawal_id')->whereNull('picked_at')
+                        ->orderBy('id')->limit($take)->lockForUpdate()->pluck('id');
+                    $take = $ids->count();
+                    // The last worker collects ready stock for the same QR as pieces still to make.
+                    $pick = isset($route[$profile->depth]);
+                    DB::table('workshop_units')->whereIntegerInRaw('id', $ids)->update([
+                        'line_id' => $line->id, 'step' => 0, 'stage_id' => $pick ? $route[$profile->depth - 1] : null,
+                        'stock_pick' => $pick, 'self_service' => true,
+                    ]);
+                } else {
+                    $coverage[$line->id][$pool->name_ar] = ($coverage[$line->id][$pool->name_ar] ?? 0) + $take;
+                }
+                $pool->qty -= $take;
+                $need->needed -= $take;
             }
         }
+
+        return $coverage;
     }
 }

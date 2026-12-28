@@ -175,7 +175,8 @@ class WorkshopOrderEditor
 
                 return WorkshopBlanks::physicalOptions($product, $data['options'] ?? [], $data['answers'] ?? []);
             };
-            $same = $physical($before->configuration) === $physical($after['configuration']);
+            $same = $before->work_route === $after['work_route']
+                && $physical($before->configuration) === $physical($after['configuration']);
         }
         $units = DB::table('workshop_units as u')->join('workshop_batches as b', 'b.id', 'u.batch_id')
             ->where('u.line_id', $before->id)->orderByDesc('u.id')->lockForUpdate()->get(['u.*', 'b.stock_steps', 'b.origin']);

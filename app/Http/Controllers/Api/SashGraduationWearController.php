@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\InventorySashes\Product;
 use App\Models\Setting;
+use App\Services\InventorySashes\WorkshopBlanks;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -27,7 +28,7 @@ class SashGraduationWearController extends Controller
             $query->select('products.*')->selectSub(
                 \Illuminate\Support\Facades\DB::table('product_stages')->selectRaw('count(*)')
                     ->whereColumn('product_id', 'products.id'), 'stage_count'
-            )->with(['colors', 'questions', 'detailedQuestions', 'optionGroups.values']);
+            )->with(['colors', 'questions', 'detailedQuestions', 'optionGroups.values', 'productionStages']);
         }
 
         return response()->json([
@@ -49,6 +50,7 @@ class SashGraduationWearController extends Controller
         $url = fn ($type, $id) => route('api.sashes.graduation-wear.preview', [$product, $type, $id], absolute: false);
 
         return [
+            'allows_plain' => WorkshopBlanks::selectable($product),
             'ready_for_order' => $product->stage_count > 0,
             'wear_kind' => $product->wear_kind ?? 'other',
             'extra_placement_price' => $product->extra_placement_price,

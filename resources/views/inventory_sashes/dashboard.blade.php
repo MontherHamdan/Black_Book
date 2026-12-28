@@ -18,7 +18,7 @@
                 <a class="home-button" href="{{ route('workshop.order.new') }}">
                     <i class="mdi mdi-plus" aria-hidden="true"></i>{{ __('workshop.new_order') }}
                 </a>
-                <a class="home-button secondary" href="{{ route('workshop.production.new') }}">
+                <a class="home-button secondary" href="{{ route(config('workshop.self_service', true) ? 'workshop.season' : 'workshop.production.new') }}">
                     <i class="mdi mdi-plus" aria-hidden="true"></i>{{ __('workshop.new_batch') }}
                 </a>
             </div>

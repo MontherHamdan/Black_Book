@@ -24,7 +24,12 @@
             all.disabled = ready.length === 0;
             all.checked = !all.disabled && selected.length === ready.length;
             all.indeterminate = selected.length > 0 && !all.checked;
-            const quantity = selected.reduce((sum, box) => sum + Number(box.dataset.quantity), 0);
+            for (const box of boxes) {
+                const amount = box.closest('.bag-job').querySelector('[data-run-amount]');
+                if (amount) amount.disabled = !selected.includes(box);
+            }
+            const quantity = selected.reduce((sum, box) =>
+                sum + Number(box.closest('.bag-job').querySelector('[data-run-amount]')?.value ?? box.dataset.quantity), 0);
             const picks = selected.reduce((sum, box) => sum + Number(box.dataset.pick), 0);
             const submit = form.querySelector('.bag-submit');
             const button = submit.querySelector('[type="submit"]');
@@ -60,6 +65,7 @@
         });
         all.addEventListener('change', () => boxes.forEach(box => { box.checked = !box.disabled && all.checked; }));
         form.addEventListener('change', update);
+        form.addEventListener('input', update);
         window.addEventListener('pageshow', update);
         update();
     }

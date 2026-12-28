@@ -115,6 +115,8 @@ class GroupPricingTiersTest extends TestCase
         $noDiscountOrder = Order::create(['status' => 'new_order', 'final_price' => 20]);
 
         $this->get(route('orders.index'))->assertOk()
+            ->assertSeeInOrder(['اسم المستخدم', 'اكتمال المجموعة', 'نوع الطلب'])
+            ->assertSeeInOrder(["name: 'username'", "name: 'group_completion'", "name: 'order'"], false)
             ->assertSee('كود الخصم المستخدم')
             ->assertSee('id="orderDiscountModal"', false);
 
@@ -199,6 +201,33 @@ class GroupPricingTiersTest extends TestCase
         $this->assertNull(DiscountCode::where('discount_code', 'INDIVIDUAL-TARGET')->firstOrFail()->expected_order_count);
     }
 
+    public function test_group_completion_uses_the_linked_plan_and_only_active_orders_on_that_code(): void
+    {
+        $this->actAsAdmin();
+        $code = $this->code('ELEVEN', $this->large);
+        $code->update(['expected_order_count' => 7]);
+        $first = $this->order($code);
+        for ($i = 1; $i < 10; $i++) {
+            $this->order($code);
+        }
+        $this->order($this->code('OTHER', $this->large));
+        $this->order($code, ['status' => Order::STATUS_CANCELED]);
+        $this->order($code)->delete();
+
+        $info = $this->discountOnOrdersPage($first);
+        $this->assertSame(10, $info['group_count']);
+        $this->assertSame(0, $info['group_target']['remaining']);
+        $this->assertSame(5, $info['required_count']);
+        $this->assertSame(11, $info['group_plans']['linked']['required_count']);
+        $this->assertFalse($info['group_plans']['linked']['complete']);
+
+        $eleventh = $this->order($code);
+        $code->update(['expected_order_count' => 20]);
+        $this->assertTrue($this->discountOnOrdersPage($first)['group_plans']['linked']['complete']);
+        $eleventh->update(['status' => Order::STATUS_CANCELED]);
+        $this->assertFalse($this->discountOnOrdersPage($first)['group_plans']['linked']['complete']);
+    }
+
     public function test_orders_page_tracks_next_and_linked_plans_separately_from_a_locked_order_price(): void
     {
         $this->actAsAdmin();
@@ -257,6 +286,7 @@ class GroupPricingTiersTest extends TestCase
         $this->assertNull($info['group_plans']['current']);
         $this->assertSame(5, $info['group_plans']['next']['remaining']);
         $this->assertSame('passed', $info['group_plans']['linked']['status']);
+        $this->assertTrue($info['group_plans']['linked']['complete']);
 
         for ($i = 0; $i < 5; $i++) {
             $this->order($code);

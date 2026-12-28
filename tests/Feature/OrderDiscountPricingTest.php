@@ -51,6 +51,7 @@ class OrderDiscountPricingTest extends TestCase
             $table->string('logestechs_order_id')->nullable();
             $table->string('delivery_number_two')->nullable();
             $table->timestamp('dispatched_at')->nullable();
+            $table->string('designer_design_file')->nullable();
             $table->boolean('designer_done')->default(false);
             $table->timestamp('designer_done_at')->nullable();
             $table->decimal('designer_commission', 10, 2)->nullable();
@@ -734,6 +735,73 @@ class OrderDiscountPricingTest extends TestCase
         $batchKey = 'group_'.$code->id.'_'.$first->group_pricing_batch_id;
         $this->assertCount(53, $response->viewData('deliveryGroups')[$batchKey]);
         $this->assertSame(1, $response->viewData('paginatedShipments')->total());
+    }
+
+    public function test_delivery_dispatch_can_return_individual_and_group_orders_to_preparing(): void
+    {
+        $this->admin();
+        Http::fake();
+        $code = $this->groupCode();
+        $first = $this->shipmentOrder($code, ['designer_design_file' => 'one.png']);
+        $second = $this->shipmentOrder($code, ['designer_design_file' => 'two.png', 'status' => Order::STATUS_POSTPONED]);
+        $withoutDesign = $this->shipmentOrder($code);
+        $individual = $this->shipmentOrder($this->ordinaryCode(), [
+            'status' => Order::STATUS_OUT_FOR_DELIVERY, 'logestechs_order_id' => '1234',
+            'designer_design_file' => 'individual.png',
+        ]);
+        $received = $this->shipmentOrder($code, ['status' => Order::STATUS_RECEIVED]);
+
+        $page = $this->get(route('delivery-dispatch.index'))->assertOk()
+            ->assertSee('data-has-shipment="1"', false)
+            ->assertSee('data-missing-design-count="1"', false);
+        $this->assertSame(2, preg_match_all('/<option value="preparing"\s*>\s*قيد التجهيز\s*<\/option>/', $page->getContent()));
+        foreach ([[$first->id, $second->id, $withoutDesign->id], [$individual->id]] as $orderIds) {
+            $this->postJson(route('orders.bulkUpdateStatus'), [
+                'order_ids' => $orderIds, 'status' => Order::STATUS_PREPARING,
+            ])->assertOk()->assertJsonPath('success', true);
+        }
+
+        $this->get(route('delivery-dispatch.index'))->assertOk()
+            ->assertViewHas('deliveryGroups', fn ($groups) => $groups->isEmpty());
+        $binding = $this->get(route('notebook-binding.index'))->assertOk();
+        $this->assertEqualsCanonicalizing([$first->id, $second->id, $individual->id], $binding->viewData('orders')->modelKeys());
+        $this->assertSame(Order::STATUS_PREPARING, $withoutDesign->fresh()->status);
+        $this->assertSame(Order::STATUS_RECEIVED, $received->fresh()->status);
+        $this->assertSame('1234', $individual->fresh()->logestechs_order_id);
+        Http::assertNothingSent();
+    }
+
+    public function test_delivery_dispatch_can_return_only_one_order_from_a_group_to_preparing(): void
+    {
+        $code = $this->groupCode();
+        $first = $this->shipmentOrder($code, ['designer_design_file' => 'one.png']);
+        $selected = $this->shipmentOrder($code, ['designer_design_file' => 'two.png']);
+        $third = $this->shipmentOrder($code);
+        $this->dispatch('orders.bulkUpdateStatus', [$first->id])->assertOk();
+        $batch = $selected->refresh()->group_pricing_batch_id;
+
+        $page = $this->get(route('delivery-dispatch.index'))->assertOk();
+        foreach ([$first, $selected, $third] as $order) {
+            $page->assertSee('onclick="updateGroupStatus(this, ['.$order->id.'])"', false);
+        }
+
+        $this->postJson(route('orders.bulkUpdateStatus'), [
+            'order_ids' => [$selected->id], 'status' => Order::STATUS_PREPARING,
+        ])->assertOk()->assertJsonPath('success', true);
+
+        $this->assertSame(Order::STATUS_PREPARING, $selected->refresh()->status);
+        $this->assertSame($batch, $selected->group_pricing_batch_id);
+        $this->assertSame('1234', $selected->logestechs_order_id);
+        foreach ([$first, $third] as $other) {
+            $this->assertSame(Order::STATUS_OUT_FOR_DELIVERY, $other->refresh()->status);
+            $this->assertSame('1234', $other->logestechs_order_id);
+        }
+        $remaining = $this->get(route('delivery-dispatch.index'))->assertOk()
+            ->viewData('deliveryGroups')['group_'.$code->id.'_'.$batch];
+        $this->assertEqualsCanonicalizing([$first->id, $third->id], $remaining->pluck('id')->all());
+        $this->get(route('notebook-binding.index'))->assertOk()
+            ->assertViewHas('orders', fn ($orders) => $orders->modelKeys() === [$selected->id]);
+        Http::assertSentCount(1);
     }
 
     public function test_delivery_dispatch_can_postpone_shipments_and_return_unshipped_orders_to_printed(): void

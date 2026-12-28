@@ -139,6 +139,12 @@
                 <div class="od-pair od-order-state"><span>تقدّم التجهيز</span><strong class="od-status-{{ $tone }}">{{ $state }}</strong></div>
                 <div class="od-pair"><span>تم تجميع</span><b>{{ $picked }} من {{ $quantity }}</b></div>
                 <progress value="{{ $picked }}" max="{{ $quantity }}" aria-label="تقدم التجميع"></progress>
+                @if($p['collect'] && !$order->dispatched_at && $picked < $quantity && $pieces->whereNull('stage_id')->count() === $quantity)
+                    <form method="post" action="{{ route('workshop.collect', $order->id) }}" data-confirm="تأكيد تجميع كل القطع المتبقية وخصم السادة من المخزون؟">
+                        @csrf
+                        <button type="submit"><i class="mdi mdi-check-all"></i> تم تجميع الطلب</button>
+                    </form>
+                @endif
                 @if($order->dispatched_at)<p>خرج للتوصيل {{ $order->dispatched_at }}</p>@endif
             </section>
         </aside>

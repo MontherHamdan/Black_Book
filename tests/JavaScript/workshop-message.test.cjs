@@ -210,3 +210,17 @@ test('satin is a fabric and can be combined with either sash shape', () => {
     assert.deepEqual(mapLine(royal, catalog, warnings).options, {3:2,4:5});
     assert.deepEqual(warnings, []);
 });
+
+test('plain sash uses sewn silver trim and contradictory writing stays visible for review', () => {
+    const product = {kind:'sash', id:3, colors:[{name:'أسود',id:5}],
+        options:[{id:4, name:'لون الأطراف والكتابة', values:[{name:'فضي',id:7}]}], answers:[{id:6,name:'يمين'}]};
+    const text = 'سامر\nوشاح سادة مخمل أسود الأطراف سيلفر';
+    const warnings = [];
+    const first = mapLine(parse(text).members[0].lines[0], [product], warnings);
+    assert.equal(first.plain, 1);
+    assert.equal(first.options[4], 7);
+    const second = mapLine(parse(text + '\nيمين: سامر').members[0].lines[0], [product], warnings);
+    assert.equal(second.plain, undefined);
+    assert.equal(second.answers[6], 'سامر');
+    assert.ok(warnings.some(w => w.includes('سادة مع كتابة')));
+});

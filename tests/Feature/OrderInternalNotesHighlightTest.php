@@ -287,6 +287,82 @@ class OrderInternalNotesHighlightTest extends TestCase
             fn (OrdersExport $export) => $export->query()->pluck('id')->all() === [$order->id]);
     }
 
+    public function test_detail_filters_match_selected_design_and_customer_additions_in_the_table_and_csv(): void
+    {
+        $this->createOrdersListCatalog();
+        Schema::table('book_designs', function (Blueprint $table) {
+            $table->boolean('is_uploaded_by_user')->default(false);
+            $table->softDeletes();
+        });
+        Schema::table('orders', fn (Blueprint $table) => $table->longText('additional_image_id')->nullable());
+        DB::table('book_designs')->insert(['id' => 2, 'is_uploaded_by_user' => true]);
+        foreach (['decoration', 'gift'] as $purpose) {
+            DB::table('custom_design_uploads')->insert([
+                'id' => $purpose, 'purpose' => $purpose, 'token_hash' => 'test', 'path' => 'test.png',
+                'original_name' => 'test.png', 'mime_type' => 'image/png', 'size' => 1,
+            ]);
+        }
+        $this->actingAs((new User)->forceFill(['id' => 1, 'name' => 'Admin', 'role' => User::ROLE_ADMIN]));
+        $catalog = Order::create([
+            'book_design_id' => 1, 'custom_design_image_id' => [14], 'book_decorations_id' => 1,
+            'additional_image_id' => [], 'gift_type' => 'default',
+        ]);
+        $custom = Order::create([
+            'custom_design_image_id' => [15], 'custom_decoration_upload_id' => 'decoration',
+            'additional_image_id' => [21, 22], 'gift_type' => 'custom', 'gift_title' => 'إهداء خاص',
+            'status' => Order::STATUS_PENDING, 'designer_id' => 2,
+        ]);
+        $legacy = Order::create([
+            'book_design_id' => 2, 'additional_image_id' => '[33]', 'custom_gift_upload_id' => 'gift',
+        ]);
+        $plain = Order::create(['book_design_id' => 1, 'gift_type' => 'none', 'additional_image_id' => [null, '']]);
+        $empty = Order::create(['custom_design_image_id' => [], 'additional_image_id' => null]);
+
+        foreach ([
+            ['design_source', 'catalog', [$catalog, $plain]],
+            ['design_source', 'other', [$custom, $legacy]],
+            ['decoration', 'with', [$catalog, $custom]],
+            ['decoration', 'without', [$legacy, $plain, $empty]],
+            ['internal_images', 'with', [$custom, $legacy]],
+            ['internal_images', 'without', [$catalog, $plain, $empty]],
+            ['gift_type', 'custom', [$custom, $legacy]],
+            ['gift_type', 'default', [$catalog, $empty]],
+            ['gift_type', 'none', [$plain]],
+        ] as [$name, $value, $matches]) {
+            $filter = [$name => $value];
+            $expected = array_column($matches, 'id');
+            $rows = $this->getJson(route('orders.fetch', $filter))->assertOk()->json('data');
+            $this->assertEqualsCanonicalizing($expected, array_column($rows, 'id'), "$name=$value");
+            $this->assertEqualsCanonicalizing($expected, (new OrdersExport($filter))->query()->pluck('id')->all());
+        }
+
+        $filters = [
+            'design_source' => 'other', 'decoration' => 'with', 'internal_images' => 'with', 'gift_type' => 'custom',
+            'status' => Order::STATUS_PENDING, 'designer_id' => 2, 'additives' => 'with_additives',
+        ];
+        $this->get(route('orders.index', $filters))->assertOk()
+            ->assertSee('التصميم المختار')->assertSee('مع زخرفة')->assertSee('بدون صور داخلية')->assertSee('إهداء موحّد')
+            ->assertSee('value="other" selected', false)->assertSee('value="custom" selected', false);
+        $this->getJson(route('orders.fetch', $filters))->assertOk()
+            ->assertJsonPath('recordsFiltered', 1)->assertJsonPath('data.0.id', $custom->id);
+        $this->getJson(route('orders.fetch', ['gift_type' => 'none'] + $filters))->assertOk()
+            ->assertJsonPath('recordsFiltered', 0);
+        Excel::fake();
+        $this->freezeTime();
+        $this->get(route('orders.exportExcel', $filters))->assertOk();
+        Excel::assertDownloaded('orders-'.now()->format('Y-m-d_H-i-s').'.csv',
+            fn (OrdersExport $export) => $export->query()->pluck('id')->all() === [$custom->id]);
+    }
+
+    public function test_detail_filters_reject_unknown_choices_in_the_table_and_export(): void
+    {
+        $this->actingAs((new User)->forceFill(['id' => 1, 'name' => 'Admin', 'role' => User::ROLE_ADMIN]));
+        $invalid = ['design_source' => ['other'], 'decoration' => 'x', 'internal_images' => 'x', 'gift_type' => 'x'];
+        foreach (['orders.fetch', 'orders.exportExcel'] as $route) {
+            $this->getJson(route($route, $invalid))->assertUnprocessable()->assertJsonValidationErrors(array_keys($invalid));
+        }
+    }
+
     private function createDashboardOrdersCatalog(): void
     {
         $this->createOrdersListCatalog();

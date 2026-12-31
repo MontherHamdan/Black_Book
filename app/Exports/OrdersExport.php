@@ -3,6 +3,7 @@
 namespace App\Exports;
 
 use App\Models\Order;
+use App\Models\User;
 use App\Support\OrderSearch;
 use Carbon\Carbon;
 use Maatwebsite\Excel\Concerns\FromQuery;
@@ -15,48 +16,14 @@ class OrdersExport implements FromQuery, WithHeadings, WithMapping, WithCustomCs
 {
     use Exportable;
 
-    protected $filters;
-
-    public function __construct(array $filters = [])
-    {
-        $this->filters = $filters;
-    }
+    public function __construct(private readonly array $filters = [], private readonly ?User $user = null) {}
 
     public function query()
     {
         $q = Order::query()
             ->with(['bookType', 'governorate', 'city', 'area', 'university', 'diploma', 'deliveryUniversity']);
 
-        // فلتر الحالة
-        if (!empty($this->filters['status'])) {
-            $q->where('status', $this->filters['status']);
-        }
-
-        if (isset($this->filters['book_type_id'])) {
-            $q->where('book_type_id', $this->filters['book_type_id']);
-        }
-
-        // ✅ فلتر الإضافات (ملاحظات)
-        if (!empty($this->filters['additives'])) {
-            if ($this->filters['additives'] === 'with_additives') {
-                // الطلبات اللي عليها ملاحظات
-                $q->whereHas('notes');
-            } elseif ($this->filters['additives'] === 'with_out_additives') {
-                // الطلبات اللي ما عليها ولا ملاحظة
-                $q->whereDoesntHave('notes');
-            }
-        }
-
-        // فلتر التاريخ
-        if (!empty($this->filters['date_from'])) {
-            $q->whereDate('created_at', '>=', $this->filters['date_from']);
-        }
-        if (!empty($this->filters['date_to'])) {
-            $q->whereDate('created_at', '<=', $this->filters['date_to']);
-        }
-
-        OrderSearch::applyTableFilters($q, $this->filters['search'] ?? null,
-            $this->filters['code_name'] ?? null, $this->filters['group_completion'] ?? null);
+        OrderSearch::applyTableFilters($q, $this->filters, $this->user);
 
         return $q->orderBy('id', 'desc');
     }

@@ -51,6 +51,9 @@
     };
 
     a.prototype.init = function () {
+        // The shared admin layout also loads this script on pages without dashboard charts.
+        if (!document.getElementById("morris-bar-example")) return;
+
         // Clear existing chart elements
         e("#morris-bar-example").empty();
         e("#morris-line-example").empty();

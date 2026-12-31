@@ -20,6 +20,7 @@ use App\Services\OrderDiscountChange;
 use App\Services\OrderDiscountDetails;
 use App\Support\ArabicNameNormalizer;
 use App\Support\DecorationSvg;
+use App\Support\OrderDetailFilters;
 use App\Support\OrderSearch;
 use App\Support\OrderStatuses;
 use App\Traits\LogesTechsIntegration;
@@ -387,17 +388,31 @@ class OrderWebController extends Controller
         return $this->statusConfig();
     }
 
-    /**
-     * Fetch orders for DataTable (server-side).
-     */
-    public function fetchOrders(Request $request)
+    private function orderFilters(Request $request, bool $export = false): array
     {
         $filters = $request->validate([
+            ...OrderDetailFilters::rules(),
             'book_type_id' => self::PRODUCT_FILTER_RULES,
             'group_completion' => ['nullable', Rule::in(self::GROUP_COMPLETION_OPTIONS)],
-            'search.value' => 'nullable|string',
+            ($export ? 'search' : 'search.value') => 'nullable|string',
             'code_name' => 'nullable|string',
+            'status' => 'nullable|string',
+            'from' => 'nullable|string',
+            'designer_id' => ['nullable', 'regex:/^(?:unassigned|[0-9]+)$/D'],
+            'additives' => 'nullable|in:with_additives,with_out_additives',
+            'date_from' => 'nullable|date',
+            'date_to' => 'nullable|date',
         ]);
+        if (! $export) {
+            $filters['search'] = $filters['search']['value'] ?? null;
+        }
+
+        return $filters;
+    }
+
+    public function fetchOrders(Request $request)
+    {
+        $filters = $this->orderFilters($request);
         $perPage = $request->input('length', 100);
         $page = ($request->input('start', 0) / max($perPage, 1)) + 1;
 
@@ -423,12 +438,6 @@ class OrderWebController extends Controller
 
         $sortColumn = $columnMap[$columnDataKey] ?? 'id';
 
-        $statusFilter = $request->input('status');
-        $additivesFilter = $request->input('additives'); // with_additives / with_out_additives
-        $dateFrom = $request->input('date_from');
-        $dateTo = $request->input('date_to');
-        $designerFilter = $request->input('designer_id');
-
         $query = Order::with([
             'discountCode.plan',
             'bookType',
@@ -443,48 +452,8 @@ class OrderWebController extends Controller
             'city',
         ])->withExists(['notes' => fn ($notes) => $notes->where('content', '<>', '')]);
 
-        $fromDashboard = $request->query('from') === 'dashboard' && (
-            isset($filters['book_type_id']) || (is_string($statusFilter) && array_key_exists($statusFilter, $this->statusConfig()))
-        );
-        $query->visibleInOrderList($request->user(), $fromDashboard);
+        OrderSearch::applyTableFilters($query, $filters, $request->user());
 
-        if (! empty($designerFilter)) {
-            if ($designerFilter === 'unassigned') {
-                $query->whereNull('designer_id'); // للبحث عن الطلبات غير المسندة لأحد
-            } else {
-                $query->where('designer_id', $designerFilter);
-            }
-        }
-
-        OrderSearch::applyTableFilters($query, $filters['search']['value'] ?? null,
-            $filters['code_name'] ?? null, $filters['group_completion'] ?? null);
-
-        // 🎯 فلتر الحالة
-        if (! empty($statusFilter)) {
-            $query->where('status', $statusFilter);
-        }
-
-        if (isset($filters['book_type_id'])) {
-            $query->where('book_type_id', $filters['book_type_id']);
-        }
-
-        // 🟡 فلتر الإضافات
-        if ($additivesFilter === 'with_additives') {
-            $query->where('is_with_additives', true);
-        } elseif ($additivesFilter === 'with_out_additives') {
-            $query->where(function ($q) {
-                $q->where('is_with_additives', false)
-                    ->orWhereNull('is_with_additives');
-            });
-        }
-
-        // 📅 فلاتر التاريخ
-        if (! empty($dateFrom)) {
-            $query->whereDate('created_at', '>=', $dateFrom);
-        }
-        if (! empty($dateTo)) {
-            $query->whereDate('created_at', '<=', $dateTo);
-        }
         $duplicatePhones = Order::select('user_phone_number')
             ->whereNotNull('user_phone_number')
             ->where('user_phone_number', '!=', '')
@@ -1432,18 +1401,11 @@ class OrderWebController extends Controller
      */
     public function exportExcel(Request $request)
     {
-        $validated = $request->validate([
-            'book_type_id' => self::PRODUCT_FILTER_RULES,
-            'group_completion' => ['nullable', Rule::in(self::GROUP_COMPLETION_OPTIONS)],
-            'search' => 'nullable|string',
-            'code_name' => 'nullable|string',
-        ]);
-        $filters = $validated + $request->only(['status', 'additives', 'date_from', 'date_to']);
-
+        $filters = $this->orderFilters($request, export: true);
         $fileName = 'orders-' . now()->format('Y-m-d_H-i-s') . '.csv';
 
         return Excel::download(
-            new OrdersExport($filters),
+            new OrdersExport($filters, $request->user()),
             $fileName,
             ExcelFormat::CSV,
             [

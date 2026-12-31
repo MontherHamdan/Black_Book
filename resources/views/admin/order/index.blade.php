@@ -394,6 +394,41 @@
         }
 
         /* Filters input styling */
+        .order-detail-filters {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
+            gap: .75rem;
+            align-items: end;
+            padding: 1rem;
+            border-bottom: 1px solid var(--ct-border-color, #e2e8f0);
+        }
+        .order-detail-filters label {
+            display: block;
+            font-weight: 600;
+            margin-bottom: .35rem;
+        }
+        .order-detail-filters select {
+            border-radius: .75rem;
+            background-position: left .75rem center;
+            padding: .5rem .85rem .5rem 2rem;
+        }
+        .order-detail-filters select:has(option:checked:not([value=""])) {
+            color: #4338ca;
+            background-color: #eef2ff;
+            border-color: #a5b4fc;
+        }
+        @media (max-width: 1080px) {
+            .order-detail-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .order-detail-filters button { grid-column: 1 / -1; justify-self: end; }
+        }
+        @media (max-width: 575px) {
+            .order-detail-filters { padding: .75rem; gap: .5rem; }
+            .order-detail-filters select { font-size: .855rem; padding-right: .5rem; padding-left: 1.6rem; }
+        }
+        @media (max-width: 359px) {
+            .order-detail-filters { grid-template-columns: minmax(0, 1fr); }
+        }
+
         #orders-table_wrapper .dataTables_length {
             padding: 0.5rem;
         }
@@ -460,6 +495,24 @@
         <div class="col-12">
             <div class="card premium-card">
                 <div class="card-body p-0">
+                    <div id="orderDetailFilters" class="order-detail-filters" dir="rtl" role="group"
+                         aria-label="تصفية حسب تفاصيل الطلب">
+                        @foreach (\App\Support\OrderDetailFilters::FIELDS as $name => $field)
+                            <div>
+                                <label for="filter-{{ $name }}">{{ $field['label'] }}</label>
+                                <select id="filter-{{ $name }}" name="{{ $name }}" class="form-select">
+                                    <option value="">الكل</option>
+                                    @foreach ($field['options'] as $value => $label)
+                                        <option value="{{ $value }}" @selected(request()->query($name) === $value)>{{ $label }}</option>
+                                    @endforeach
+                                </select>
+                            </div>
+                        @endforeach
+                        <button type="button" id="clearDetailFilters" class="btn btn-light rounded-pill"
+                                aria-label="مسح فلاتر تفاصيل الطلب">
+                            <i class="fas fa-times mx-1" aria-hidden="true"></i> مسح
+                        </button>
+                    </div>
                     <table id="orders-table" class="table table-hover table-borderless align-middle mb-0">
                         <thead>
                             <tr>
@@ -844,6 +897,34 @@
             const initialBookType = @json($initialBookType);
             const initialGroupCompletion = @json($initialGroupCompletion);
             const fromDashboard = @json($fromDashboard);
+            const detailFilters = Array.from(document.querySelectorAll('#orderDetailFilters select'));
+            const clearDetails = document.getElementById('clearDetailFilters');
+
+            function currentFilters() {
+                return {
+                    ...Object.fromEntries(detailFilters.map(field => [field.name, field.value])),
+                    status: $('#statusFilter').val() ?? initialStatus,
+                    book_type_id: $('#bookTypeFilter').val() ?? initialBookType ?? '',
+                    group_completion: $('#groupCompletionFilter').val() ?? initialGroupCompletion,
+                    ...(fromDashboard ? { from: 'dashboard' } : {}),
+                    additives: $('#additivesFilter').val() || '',
+                    date_from: $('#dateFrom').val(),
+                    date_to: $('#dateTo').val(),
+                    designer_id: $('#designerFilter').val() || '',
+                    code_name: selectedGroupName,
+                };
+            }
+
+            function updateFilterUrl(fields) {
+                const url = new URL(window.location.href);
+                for (const field of fields) {
+                    if (!field.name) continue;
+                    if (field.value) url.searchParams.set(field.name, field.value);
+                    else url.searchParams.delete(field.name);
+                }
+                window.history.replaceState(window.history.state, '', url);
+                clearDetails.disabled = !detailFilters.some(field => field.value);
+            }
 
             const table = $('#orders-table').DataTable({
                 processing: true,
@@ -857,15 +938,7 @@
                 ajax: {
                     url: '{{ route('orders.fetch') }}',
                     data: function(d) {
-                        d.status = $('#statusFilter').val() ?? initialStatus;
-                        d.book_type_id = $('#bookTypeFilter').val() ?? initialBookType;
-                        d.group_completion = $('#groupCompletionFilter').val() ?? initialGroupCompletion;
-                        if (fromDashboard) d.from = 'dashboard';
-                        d.additives = $('#additivesFilter').val();
-                        d.date_from = $('#dateFrom').val();
-                        d.date_to = $('#dateTo').val();
-                        d.designer_id = $('#designerFilter').val();
-                        d.code_name = selectedGroupName;
+                        Object.assign(d, currentFilters());
                     },
                     error: function(xhr) {
                         console.error('DataTables AJAX error:', xhr);
@@ -1289,25 +1362,24 @@
                         }, 150);
                     });
 
-                    // Override ajax data to use selectedGroupName
-                    // (already wired via d.code_name below — update the DataTable data fn)
-
-                    // 5. تفعيل التحديث التلقائي عند تغيير أي فلتر
                     $('#statusFilter, #bookTypeFilter, #additivesFilter, #designerFilter, #groupCompletionFilter').on('change', function() {
-                        if (this.name) {
-                            const url = new URL(window.location.href);
-                            if (this.value) {
-                                url.searchParams.set(this.name, this.value);
-                            } else {
-                                url.searchParams.delete(this.name);
-                            }
-                            window.history.replaceState(window.history.state, '', url);
-                        }
+                        if (this.name) updateFilterUrl([this]);
                         table.ajax.reload();
                     });
 
                 }
             }); // ← نهاية DataTable config
+
+            clearDetails.disabled = !detailFilters.some(field => field.value);
+            $(detailFilters).on('change', function() {
+                updateFilterUrl([this]);
+                table.ajax.reload();
+            });
+            clearDetails.addEventListener('click', () => {
+                detailFilters.forEach(field => field.value = '');
+                updateFilterUrl(detailFilters);
+                table.ajax.reload();
+            });
 
             const $tableScroll = $(table.table().node()).parent().attr({
                 tabindex: 0,
@@ -1320,22 +1392,7 @@
 
             // Export CSV
             $('#exportExcelBtn').on('click', function() {
-                const status = $('#statusFilter').val() || '';
-                const additives = $('#additivesFilter').val() || '';
-                const search = $('.dataTables_filter input[type="search"]').val() || '';
-                const dateFrom = $('#dateFrom').val() || '';
-                const dateTo = $('#dateTo').val() || '';
-
-                const params = new URLSearchParams({
-                    status: status,
-                    book_type_id: $('#bookTypeFilter').val() || '',
-                    group_completion: $('#groupCompletionFilter').val() ?? initialGroupCompletion,
-                    additives: additives,
-                    search: search,
-                    code_name: selectedGroupName,
-                    date_from: dateFrom,
-                    date_to: dateTo
-                });
+                const params = new URLSearchParams({ ...currentFilters(), search: table.search() });
 
                 window.location.href = '{{ route('orders.exportExcel') }}' + '?' + params.toString();
             });

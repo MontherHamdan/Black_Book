@@ -5,23 +5,57 @@ namespace App\Support;
 use App\Models\DiscountCode;
 use App\Models\Order;
 use App\Models\Plan;
+use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Validation\ValidationException;
 
 class OrderSearch
 {
-    /** The orders table and CSV must use the same search and group filters. */
-    public static function applyTableFilters(
-        Builder $query,
-        ?string $search,
-        ?string $group,
-        ?string $groupCompletion = null,
-    ): void {
-        $search = trim($search ?? '');
+    /** Apply the same visibility and filters before pagination and CSV export. */
+    public static function applyTableFilters(Builder $query, array $filters, ?User $user = null): void
+    {
+        if ($user) {
+            $fromDashboard = ($filters['from'] ?? null) === 'dashboard' && (
+                isset($filters['book_type_id']) || isset(OrderStatuses::ALL[$filters['status'] ?? ''])
+            );
+            $query->visibleInOrderList($user, $fromDashboard);
+        }
+
+        OrderDetailFilters::apply($query, $filters);
+        foreach (['status', 'book_type_id'] as $column) {
+            if (! empty($filters[$column])) {
+                $query->where($column, $filters[$column]);
+            }
+        }
+        $designer = $filters['designer_id'] ?? null;
+        if ($designer === 'unassigned') {
+            $query->whereNull('designer_id');
+        } elseif ($designer) {
+            $query->where('designer_id', $designer);
+        }
+
+        $additives = $filters['additives'] ?? null;
+        if ($additives === 'with_additives') {
+            $query->where('is_with_additives', true);
+        } elseif ($additives === 'with_out_additives') {
+            $query->where(fn (Builder $orders) => $orders->where('is_with_additives', false)
+                ->orWhereNull('is_with_additives'));
+        }
+
+        if (! empty($filters['date_from'])) {
+            $query->whereDate('created_at', '>=', $filters['date_from']);
+        }
+        if (! empty($filters['date_to'])) {
+            $query->whereDate('created_at', '<=', $filters['date_to']);
+        }
+
+        $search = trim($filters['search'] ?? '');
         if ($search !== '') {
             self::apply($query, $search, includeDiscountCode: true, includeOrderDetails: true);
         }
 
+        $group = $filters['code_name'] ?? null;
+        $groupCompletion = $filters['group_completion'] ?? null;
         // The picker sends the original label, even when multiple labels match the typed text.
         if ($group !== null && $group !== '') {
             $query->whereHas('discountCode', fn (Builder $codes) => $codes

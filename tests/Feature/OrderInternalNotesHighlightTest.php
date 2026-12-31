@@ -526,7 +526,8 @@ class OrderInternalNotesHighlightTest extends TestCase
             ]);
 
             $this->get(route('orders.show', $order))->assertOk()
-                ->assertViewHas('internalImagesTemplateSvg', fn ($svg) => str_contains($svg, '<svg'))
+                ->assertDontSee('internalImagesTemplateSvg')
+                ->assertSee('aria-label="تنزيل SVG للصور الداخلية"', false)
                 ->assertSee('internalImageUrls: '.json_encode($expectedUrls), false)
                 ->assertSee('js/order-internal-images-svg.js')
                 ->assertSeeInOrder([

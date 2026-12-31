@@ -1,7 +1,7 @@
 (() => {
     'use strict';
 
-    const { orderId, internalImageUrls, internalImagesTemplateSvg, decorationSvgUrl } = window.orderShowConfig;
+    const { orderId, internalImageUrls, decorationSvgUrl } = window.orderShowConfig;
     const actions = document.querySelectorAll('.js-copy-internal-images-svg-btn, .js-download-internal-images-svg-btn, .js-copy-decoration-svg-btn');
     const xlink = 'http://www.w3.org/1999/xlink';
 
@@ -53,20 +53,20 @@
     }
 
     async function buildImagesSvg(progress) {
-        const doc = new DOMParser().parseFromString(internalImagesTemplateSvg, 'image/svg+xml');
-        const svg = doc.documentElement;
-        const box = svg.viewBox?.baseVal;
-        if (!box?.width || !box.height || !internalImageUrls.length) {
-            throw new Error('تعذّر تجهيز قالب الصور الداخلية.');
+        if (!internalImageUrls?.length) {
+            throw new Error('لا توجد صور داخلية للتصدير.');
         }
 
+        const doc = document.implementation.createDocument('http://www.w3.org/2000/svg', 'svg', null);
+        const svg = doc.documentElement;
         svg.setAttributeNS('http://www.w3.org/2000/xmlns/', 'xmlns:xlink', xlink);
+        const maxSide = 1100;
         const gap = 20;
         const columns = Math.ceil(Math.sqrt(internalImageUrls.length));
-        const startX = box.x + box.width + gap;
-        let x = startX;
-        let right = startX;
-        let y = box.y;
+        let x = 0;
+        let y = 0;
+        let right = 0;
+        let rowHeight = 0;
 
         // Decode one original at a time. Only the SVG display size is scaled.
         for (const [index, url] of internalImageUrls.entries()) {
@@ -78,28 +78,29 @@
                 throw new Error(`تعذّر تحميل الصورة الداخلية رقم ${index + 1}. تأكد من توفرها وحاول مرة أخرى.`);
             }
             if (index && index % columns === 0) {
-                x = startX;
-                y += box.height + gap;
+                x = 0;
+                y += rowHeight + gap;
+                rowHeight = 0;
             }
-            const scale = box.height / Math.max(photo.width, photo.height);
+            const scale = maxSide / Math.max(photo.width, photo.height);
             const width = photo.width * scale;
             const height = photo.height * scale;
             const image = doc.createElementNS(svg.namespaceURI, 'image');
             image.setAttribute('id', 'photo-' + (index + 1));
             image.setAttribute('x', x);
-            image.setAttribute('y', y + (box.height - height) / 2);
+            image.setAttribute('y', y);
             image.setAttribute('width', width);
             image.setAttribute('height', height);
             image.setAttributeNS(xlink, 'xlink:href', photo.src);
             svg.appendChild(image);
             right = Math.max(right, x + width);
+            rowHeight = Math.max(rowHeight, height);
             x += width + gap;
         }
-        const width = Math.ceil(right - box.x);
-        const height = y + box.height - box.y;
-        svg.setAttribute('width', width);
+        const height = y + rowHeight;
+        svg.setAttribute('width', right);
         svg.setAttribute('height', height);
-        svg.setAttribute('viewBox', [box.x, box.y, width, height].join(' '));
+        svg.setAttribute('viewBox', `0 0 ${right} ${height}`);
         return new XMLSerializer().serializeToString(svg);
     }
 

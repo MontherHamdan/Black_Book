@@ -1854,11 +1854,11 @@
                                                 @else
                                                     <span class="text-muted">غير مطلوب</span>
                                                 @endif
-                                                @if ($userInternalCount > 0 && !empty($internalImagesTemplateSvg))
+                                                @if ($userInternalCount > 0)
                                                     <div class="d-flex align-items-center gap-2">
                                                         @include('admin.order.partials.internal-images-svg-button')
                                                         <button type="button" class="btn btn-outline-dark btn-sm py-1 px-2 js-download-internal-images-svg-btn"
-                                                            title="تنزيل SVG للصور الداخلية مع القالب" aria-label="تنزيل SVG للصور الداخلية مع القالب">
+                                                            title="تنزيل SVG للصور الداخلية" aria-label="تنزيل SVG للصور الداخلية">
                                                             <i class="fas fa-download" aria-hidden="true"></i>
                                                         </button>
                                                     </div>
@@ -3671,7 +3671,6 @@
         window.orderShowConfig = {
             orderId: @json($order->id),
             internalImageUrls: @json($bindingInternalImages->pluck('resolved_url')->values()),
-            internalImagesTemplateSvg: @json($internalImagesTemplateSvg),
             decorationSvgUrl: @json($decorationSvgUrl),
             csrfToken: '{{ csrf_token() }}',
             updateStatusUrl: '{{ route('orders.updateStatus') }}',
@@ -3681,7 +3680,7 @@
         };
         window.finalDesignSvg = @json($finalDesignSvg ?? '');
     </script>
-    @if ($decorationSvgUrl || !empty($internalImagesTemplateSvg))
+    @if ($decorationSvgUrl || $internalImagesCountBinding > 0)
         <script src="{{ asset('js/order-internal-images-svg.js') }}?v={{ filemtime(public_path('js/order-internal-images-svg.js')) }}" defer></script>
     @endif
 

@@ -2,8 +2,10 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\BookType;
 use App\Models\Order;
 use App\Models\User;
+use App\Support\OrderStatuses;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Carbon\Carbon;
@@ -19,39 +21,27 @@ class DashboardController extends Controller
 
         $ordersQuery = Order::visibleOnDashboard($authUser);
 
-        $statusList = [
-            'new_order',
-            'needs_modification',
-            'Pending',
-            'Completed',
-            'Printed',
-            'preparing',
-            Order::STATUS_OUT_FOR_DELIVERY,
-            'Received',
-            'returned',
-            'Canceled',
-        ];
-
-        $statusCounts = [];
-        foreach ($statusList as $status) {
-            $statusCounts[$status] = (clone $ordersQuery)->where('status', $status)->count();
+        $statusCards = OrderStatuses::dashboardCards();
+        $counts = (clone $ordersQuery)->selectRaw('status, COUNT(*) as order_count')
+            ->groupBy('status')->pluck('order_count', 'status');
+        $orderStatuses = [];
+        foreach (array_keys($statusCards) as $status) {
+            $orderStatuses[$status] = (int) ($counts[$status] ?? 0);
         }
 
-        $newOrderCount = $statusCounts['new_order'];
-        $needsModificationCount = $statusCounts['needs_modification'];
-        $pendingCount = $statusCounts['Pending'];
-        $completedCount = $statusCounts['Completed'];
-        $printedCount = $statusCounts['Printed'];
-        $preparingCount = $statusCounts['preparing'];
-        $outForDeliveryCount = $statusCounts[Order::STATUS_OUT_FOR_DELIVERY];
-        $returnedCount = $statusCounts['returned'] ?? 0;
-        $receivedCount = $statusCounts['Received'];
-        $canceledCount = $statusCounts['Canceled'];
-
-        $totalOrders = (clone $ordersQuery)->count();
-
-        // Use the exact statuses from the cards for the chart, ensuring missing statuses (count = 0) are shown
-        $orderStatuses = $statusCounts;
+        $newOrderCount = $orderStatuses['new_order'];
+        $needsModificationCount = $orderStatuses['needs_modification'];
+        $pendingCount = $orderStatuses['Pending'];
+        $completedCount = $orderStatuses['Completed'];
+        $printedCount = $orderStatuses['Printed'];
+        $preparingCount = $orderStatuses['preparing'];
+        $outForDeliveryCount = $orderStatuses[Order::STATUS_OUT_FOR_DELIVERY];
+        $returnedCount = $orderStatuses['returned'];
+        $receivedCount = $orderStatuses['Received'];
+        $canceledCount = $orderStatuses['Canceled'];
+        $postponedCount = $orderStatuses[Order::STATUS_POSTPONED];
+        $canceledAfterDesignCount = $orderStatuses[Order::STATUS_CANCELED_AFTER_DESIGN];
+        $totalOrders = $counts->sum();
 
         $deliveryStatuses = ['out_for_delivery', 'Received', 'returned', 'Canceled', 'Printed'];
 
@@ -67,10 +57,11 @@ class DashboardController extends Controller
 
         $topSellingProducts = (clone $ordersQuery)
             ->select('book_type_id', DB::raw('count(*) as total_orders'))
-            ->whereNotNull('book_type_id')
+            // Only rank products available in the orders page's product filter.
+            ->whereIn('book_type_id', BookType::select('id'))
             ->groupBy('book_type_id')
             ->orderByDesc('total_orders')
-            ->with('bookType')
+            ->with('bookType:id,name_ar,name_en')
             ->take(5)
             ->get();
 
@@ -214,6 +205,9 @@ class DashboardController extends Controller
             'returnedCount',
             'receivedCount',
             'canceledCount',
+            'postponedCount',
+            'canceledAfterDesignCount',
+            'statusCards',
             'orderStatuses',
             'totalOrders',
             'ordersWithAdditives',

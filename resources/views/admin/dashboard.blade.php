@@ -915,40 +915,6 @@
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.2.1/dist/chart.umd.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.1.0"></script>
 
-    <script>
-        // 🎯 نفس تعريف الحالات المستخدمة في صفحة الطلبات
-        const statusConfig = {
-            Pending: {
-                label: 'تم التصميم',
-                color: '#ffc107' // أصفر
-            },
-            Completed: {
-                label: 'تم الاعتماد',
-                color: '#0dcaf0' // سماوي
-            },
-            preparing: {
-                label: 'قيد التجهيز',
-                color: '#6f42c1' // بنفسجي
-            },
-            Received: {
-                label: 'تم التسليم',
-                color: '#198754' // أخضر
-            },
-            'Out for Delivery': {
-                label: 'مرتجع',
-                color: '#fd7e14' // أورانج
-            },
-            Canceled: {
-                label: 'رفض الإستلام',
-                color: '#800000' // مارون
-            },
-            error: {
-                label: 'خطأ',
-                color: '#dc3545' // أحمر
-            }
-        };
-    </script>
-
     {{-- dashboard scripts --}}
     @include('admin.partials.dashboard_scripts')
     {{-- مودال التأكيد على إخفاء الملاحظات --}}

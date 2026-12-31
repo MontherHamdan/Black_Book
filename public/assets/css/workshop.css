@@ -269,7 +269,7 @@
 .workshop .ws-state-pill:is([data-state="Pending"],[data-state="postponed"],[data-state="returned"]) { background: var(--ct-warning-bg-subtle); color: var(--sash-warning); }
 .workshop .ws-state-pill:is([data-state="Completed"],[data-state="collect"]) { background: var(--ct-info-bg-subtle); color: var(--sash-info); }
 .workshop .ws-state-pill:is([data-state="Received"],[data-state="dispatch"],[data-state="out_for_delivery"]) { background: var(--ct-success-bg-subtle); color: var(--sash-success); }
-.workshop .ws-state-pill:is([data-state="needs_modification"],[data-state="Canceled"]) { background: var(--ct-danger-bg-subtle); color: var(--sash-danger); }
+.workshop .ws-state-pill:is([data-state="needs_modification"],[data-state="Canceled"],[data-state="canceled_after_design"]) { background: var(--ct-danger-bg-subtle); color: var(--sash-danger); }
 .workshop .ws-state-pill[data-state="Printed"] { background: var(--ct-secondary-bg-subtle); color: var(--sash-ink); }
 .workshop #ws-status-dialog {
     width: min(460px, calc(100% - 24px));

@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DesignerAccountingController;
+use App\Models\BookType;
 use App\Models\Order;
 use App\Models\User;
 use Illuminate\Database\Schema\Blueprint;
@@ -183,6 +184,59 @@ class SupervisorCommissionDashboardTest extends TestCase
             'preparing', 'out_for_delivery', 'Received', 'returned', 'Canceled'] as $status) {
             $dashboard->assertSee(route('orders.index', ['status' => $status, 'from' => 'dashboard']));
         }
+    }
+
+    public function test_dashboard_counts_postponed_and_canceled_after_design_separately_for_each_role(): void
+    {
+        $admin = (new User)->forceFill(['id' => 1, 'name' => 'Admin', 'role' => User::ROLE_ADMIN, 'is_admin' => true]);
+        $designer = (new User)->forceFill(['id' => 2, 'name' => 'Designer', 'role' => User::ROLE_DESIGNER]);
+        Order::create(['status' => Order::STATUS_POSTPONED, 'designer_id' => $designer->id]);
+        Order::create(['status' => Order::STATUS_POSTPONED, 'designer_id' => 3]);
+        Order::create(['status' => Order::STATUS_CANCELED_AFTER_DESIGN, 'designer_id' => 3]);
+        Order::create(['status' => Order::STATUS_CANCELED_AFTER_DESIGN, 'designer_id' => $designer->id])->delete();
+        Order::create(['status' => Order::STATUS_CANCELED]);
+
+        $dashboard = $this->actingAs($admin)->get(route('admin.dashboard'))->assertOk()
+            ->assertViewHas('totalOrders', 4)
+            ->assertViewHas('canceledCount', 1)
+            ->assertSeeInOrder([
+                e(route('orders.index', ['status' => 'postponed', 'from' => 'dashboard'])),
+                'مؤجل', '<div class="card-count">2</div>',
+                e(route('orders.index', ['status' => 'canceled_after_design', 'from' => 'dashboard'])),
+                'إلغاء بعد التصميم', '<div class="card-count">1</div>',
+            ], false);
+        $counts = $dashboard->viewData('orderStatuses');
+        $this->assertSame(array_keys($dashboard->viewData('statusCards')), array_keys($counts));
+        $this->assertSame(2, $counts[Order::STATUS_POSTPONED]);
+        $this->assertSame(1, $counts[Order::STATUS_CANCELED_AFTER_DESIGN]);
+
+        $this->actingAs($designer)->get(route('admin.dashboard'))->assertOk()
+            ->assertViewHas('postponedCount', 1)
+            ->assertViewHas('canceledAfterDesignCount', 0)
+            ->assertSeeInOrder(['إلغاء بعد التصميم', '<div class="card-count">0</div>'], false);
+    }
+
+    public function test_top_products_link_to_their_order_filters_in_sales_order(): void
+    {
+        $this->actingAs((new User)->forceFill(['id' => 1, 'name' => 'Admin', 'role' => User::ROLE_ADMIN, 'is_admin' => true]));
+        $other = BookType::create(['name_ar' => 'دفتر عادي', 'price' => 10]);
+        $top = BookType::create(['name_ar' => 'دفتر تخرج', 'price' => 12]);
+        $archived = BookType::create(['name_ar' => 'دفتر قديم', 'price' => 12]);
+        Order::create(['book_type_id' => $other->id, 'status' => Order::STATUS_PENDING]);
+        Order::create(['book_type_id' => $top->id, 'status' => Order::STATUS_NEW_ORDER]);
+        Order::create(['book_type_id' => $top->id, 'status' => Order::STATUS_RECEIVED]);
+        Order::create(['book_type_id' => $top->id])->delete();
+        Order::create(['book_type_id' => $archived->id]);
+        $archived->delete();
+
+        $link = fn (BookType $book) => route('orders.index', ['book_type_id' => $book->id, 'from' => 'dashboard']);
+        $this->get(route('admin.dashboard'))->assertOk()
+            ->assertSeeInOrder([
+                'id="topSellingChart"',
+                e($link($top)), 'data-order-count="2"', 'دفتر تخرج',
+                e($link($other)), 'data-order-count="1"', 'دفتر عادي',
+            ], false)
+            ->assertDontSee($link($archived));
     }
 
     public function test_dashboard_hides_followup_notes_after_an_order_goes_out_for_delivery(): void

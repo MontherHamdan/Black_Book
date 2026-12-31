@@ -9,81 +9,35 @@
 
         const orderStatusCanvas = document.getElementById('orderStatusChart');
         if (orderStatusCanvas) {
-            const orderStatuses = @json($orderStatuses);
-
-            // 1) نخزن المفاتيح الأصلية (الإنجليزي)
-            const statusKeys = Object.keys(orderStatuses); // مثال: ['Pending', 'Completed', ...]
-
-            // 2) القيم كما هي
-            const dataValues = Object.values(orderStatuses);
-
-            // 3) خريطة الأسماء بالعربي
-            const statusLabelMap = {
-                "new_order": "طلب جديد",
-                "needs_modification": "يوجد تعديل",
-                "Pending": "تم التصميم",
-                "Completed": "تم الاعتماد",
-                "Printed": "تمت الطباعة",
-                "preparing": "قيد التجهيز",
-                "out_for_delivery": "خرج للتوصيل",
-                "Received": "تم التسليم",
-                "returned": "مرتجع",
-                "Canceled": "رفض الاستلام"
-            };
-
-            // 4) اللابلز المستخدمة في التشارت (عربي)
-            const labels = statusKeys.map(function(key) {
-                return statusLabelMap[key] || key;
-            });
-
-            // 5) خريطة الألوان (نفس ألوان الحالات)
-            const statusColorMap = {
-                "new_order": "#0d6efd",           // أزرق (Primary)
-                "needs_modification": "#dc3545",  // أحمر (Danger)
-                "Pending": "#ffc107",             // أصفر (Warning)
-                "Completed": "#0dcaf0",           // سماوي (Info)
-                "Printed": "#6c757d",             // رمادي (Secondary)
-                "preparing": "#6f42c1",           // بنفسجي (Purple)
-                "out_for_delivery": "#0f766e",
-                "Received": "#198754",            // أخضر (Success)
-                "returned": "#fd7e14",            // برتقالي (Orange)
-                "Canceled": "#800000"             // عنابي
-            };
-
-            // 6) ألوان الهفر (ممكن نخليها نفس اللون)
-            const statusHoverColorMap = statusColorMap;
-
+            const cards = @json($statusCards);
+            const counts = @json($orderStatuses);
+            const statuses = Object.keys(cards);
+            const colors = statuses.map(key => cards[key].color);
 
             new Chart(orderStatusCanvas.getContext('2d'), {
                 type: 'doughnut',
                 data: {
-                    labels: labels,
+                    labels: statuses.map(key => cards[key].label),
                     datasets: [{
-                        data: dataValues,
-                        // نستخدم statusKeys عشان الألوان تعتمد على المفتاح الإنجليزي
-                        backgroundColor: statusKeys.map(function(key) {
-                            return statusColorMap[key] || "rgba(153,153,153,0.8)";
-                        }),
+                        data: statuses.map(key => counts[key]),
+                        backgroundColor: colors,
                         borderWidth: 0,
-                        hoverBackgroundColor: statusKeys.map(function(key) {
-                            return statusHoverColorMap[key] || "rgba(153,153,153,1)";
-                        }),
-                        hoverBorderColor: statusKeys.map(function(key) {
-                            return statusHoverColorMap[key] || "rgba(153,153,153,1)";
-                        }),
+                        hoverBackgroundColor: colors,
+                        hoverBorderColor: colors,
                         hoverBorderWidth: 0
                     }]
 
                 },
                 options: {
                     responsive: true,
+                    maintainAspectRatio: false,
                     cutout: '55%',
                     plugins: {
                         legend: {
                             position: 'bottom',
                             labels: {
                                 usePointStyle: true,
-                                padding: 10,
+                                padding: 8,
                                 color: '#000',
                                 font: {
                                     size: 14,
@@ -231,13 +185,14 @@
         // --- Top Selling Products Chart (Vertical Bar Chart) ---
         const topSellingCanvas = document.getElementById('topSellingChart');
         if (topSellingCanvas) {
-            new Chart(topSellingCanvas.getContext('2d'), {
+            const links = Array.from(topSellingCanvas.parentElement.querySelectorAll('a[data-order-count]'));
+            const chart = new Chart(topSellingCanvas.getContext('2d'), {
                 type: 'bar',
                 data: {
-                    labels: {!!json_encode($topSellingProducts -> pluck('bookType.name_ar')) !!},
+                    labels: links.map(link => link.textContent.trim()),
                     datasets: [{
                         label: 'Orders',
-                        data: {!!json_encode($topSellingProducts -> pluck('total_orders')) !!},
+                        data: links.map(link => Number(link.dataset.orderCount)),
                         backgroundColor: 'rgba(75, 192, 192, 0.6)',
                         borderColor: 'rgba(75, 192, 192, 1)',
                         borderWidth: 1,
@@ -298,6 +253,24 @@
                     }
                 }
             });
+
+            // Include the count and product name so even very short bars are easy to tap.
+            function productLinkAt({ offsetX: x, offsetY: y }) {
+                const axis = chart.scales.x;
+                if (x < axis.left || x >= axis.right) return null;
+                const index = axis.getValueForPixel(x);
+                const bar = chart.getDatasetMeta(0).data[index];
+                if (!bar) return null;
+
+                const onLabel = y >= axis.top && y <= axis.bottom;
+                const onBarOrCount = bar.inXRange(x) && y >= bar.y - 24 && y <= bar.base;
+                return onLabel || onBarOrCount ? links[index] : null;
+            }
+
+            topSellingCanvas.addEventListener('mousemove', event => {
+                topSellingCanvas.style.cursor = productLinkAt(event) ? 'pointer' : '';
+            });
+            topSellingCanvas.addEventListener('click', event => productLinkAt(event)?.click());
         }
 
         // --- Orders by School Chart ---

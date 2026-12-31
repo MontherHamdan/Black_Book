@@ -860,6 +860,25 @@ class GroupPricingTiersTest extends TestCase
         $this->assertTrue(Order::withTrashed()->find($last->id)->trashed());
     }
 
+    public function test_bulk_cancellation_after_design_excludes_the_order_from_group_pricing_and_dispatch(): void
+    {
+        $code = $this->code();
+        for ($i = 0; $i < 5; $i++) {
+            $last = $this->order($code);
+        }
+        $this->assertEquals([18], $this->prices($code));
+        $this->actAsAdmin();
+        $this->postJson(route('orders.bulkUpdateStatus'), [
+            'order_ids' => [$last->id], 'status' => Order::STATUS_CANCELED_AFTER_DESIGN,
+        ])->assertOk();
+        $this->assertSame(4, $code->activeOrderCount());
+        $this->assertEquals([20], $this->prices($code));
+        $this->postJson(route('orders.updateStatus'), [
+            'id' => $last->id, 'status' => Order::STATUS_OUT_FOR_DELIVERY,
+        ])->assertUnprocessable();
+        $this->assertSame(Order::STATUS_CANCELED_AFTER_DESIGN, $last->fresh()->status);
+    }
+
     public function test_adoption_reprices_old_unshipped_orders_and_preserves_existing_shipments(): void
     {
         $code = $this->code('OLD');

@@ -58,6 +58,8 @@
             font-weight: 700;
         }
         .ao-st-new_order { background: rgba(59,130,246,0.1); color: #2563eb; }
+        .ao-st-postponed { background: #f1f5f9; color: #475569; }
+        .ao-st-canceled_after_design { background: #fdf2f8; color: #9d174d; }
         .ao-st-needs_modification { background: rgba(239,68,68,0.1); color: #dc2626; }
         .ao-st-Pending { background: rgba(245,158,11,0.1); color: #d97706; }
         .ao-st-Completed { background: rgba(16,185,129,0.1); color: #059669; }
@@ -70,21 +72,6 @@
         .ao-empty { text-align: center; padding: 4rem 2rem; color: #94a3b8; }
         .ao-empty i { font-size: 3rem; margin-bottom: 1rem; opacity: 0.3; }
     </style>
-
-    @php
-        $statusLabels = [
-            'new_order' => 'طلب جديد',
-            'needs_modification' => 'يوجد تعديل',
-            'Pending' => 'تم التصميم',
-            'Completed' => 'تم الاعتماد',
-            'preparing' => 'قيد التجهيز',
-            'Printed' => 'تم الطباعة',
-            'Received' => 'تم التسليم',
-            'out_for_delivery' => 'خرج مع التوصيل',
-            'returned' => 'مرتجع',
-            'Canceled' => 'رفض الإستلام',
-        ];
-    @endphp
 
     <div class="ao-header">
         <div class="ao-header-icon">
@@ -148,7 +135,7 @@
                         @foreach($orders as $order)
                             @php
                                 $stClass = 'ao-st-' . str_replace(' ', '_', $order->status);
-                                $stLabel = $statusLabels[$order->status] ?? $order->status;
+                                $stLabel = \App\Support\OrderStatuses::ALL[$order->status]['label'] ?? $order->status;
                                 $discount = $discountsByOrder[$order->id] ?? null;
                             @endphp
                             <tr>

@@ -6,6 +6,7 @@ use App\Models\Area;
 use App\Models\City;
 use App\Models\DiscountCode;
 use App\Models\Governorate;
+use App\Models\Order;
 use App\Models\Plan;
 use App\Models\University;
 use Illuminate\Http\Request;
@@ -26,7 +27,7 @@ class DiscountCodeController extends DiscountManagementController
         $discountCodes = DiscountCode::with(['plan', 'university', 'governorate', 'city', 'area'])
             ->withCount([
                 'orders' => fn ($query) => $query->notCanceled(),
-                'orders as canceled_orders_count' => fn ($query) => $query->whereIn('status', ['Canceled', 'canceled', 'Cancelled', 'cancelled']),
+                'orders as canceled_orders_count' => fn ($query) => $query->whereIn('status', Order::CANCELED_STATUSES),
                 'orders as pending_group_orders_count' => fn ($query) => $query->notCanceled()->notDispatched()->whereNull('group_pricing_batch_id'),
             ])
             ->orderByDesc('id')

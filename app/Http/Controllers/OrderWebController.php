@@ -443,8 +443,9 @@ class OrderWebController extends Controller
             'city',
         ])->withExists(['notes' => fn ($notes) => $notes->where('content', '<>', '')]);
 
-        $fromDashboard = $request->query('from') === 'dashboard' && is_string($statusFilter)
-            && array_key_exists($statusFilter, $this->statusConfig());
+        $fromDashboard = $request->query('from') === 'dashboard' && (
+            isset($filters['book_type_id']) || (is_string($statusFilter) && array_key_exists($statusFilter, $this->statusConfig()))
+        );
         $query->visibleInOrderList($request->user(), $fromDashboard);
 
         if (! empty($designerFilter)) {

@@ -51,7 +51,35 @@ final class OrderStatuses
             'class' => 'status-canceled',
             'label' => 'رفض الإستلام',
         ],
+        Order::STATUS_CANCELED_AFTER_DESIGN => [
+            'class' => 'status-canceled-after-design',
+            'label' => 'إلغاء بعد التصميم',
+        ],
     ];
+
+    /** Display order, icons and chart colors for the notebook dashboard. */
+    public static function dashboardCards(): array
+    {
+        $cards = [
+            Order::STATUS_NEW_ORDER => ['icon' => 'mdi-new-box', 'color' => '#0d6efd'],
+            Order::STATUS_POSTPONED => ['icon' => 'mdi-calendar-clock', 'color' => '#64748b'],
+            Order::STATUS_PENDING => ['icon' => 'mdi-clock-outline', 'color' => '#ffc107'],
+            Order::STATUS_NEEDS_MODIFICATION => ['icon' => 'mdi-alert-decagram', 'color' => '#dc3545'],
+            Order::STATUS_COMPLETED => ['icon' => 'mdi-check-circle-outline', 'color' => '#0dcaf0'],
+            Order::STATUS_PRINTED => ['icon' => 'mdi-printer', 'color' => '#6c757d', 'label' => 'تمت الطباعة'],
+            Order::STATUS_PREPARING => ['icon' => 'mdi-cog-outline', 'color' => '#6f42c1'],
+            Order::STATUS_OUT_FOR_DELIVERY => ['icon' => 'mdi-truck-delivery-outline', 'color' => '#0f766e', 'label' => 'خرج للتوصيل'],
+            Order::STATUS_RECEIVED => ['icon' => 'mdi-package-variant-closed', 'color' => '#198754'],
+            Order::STATUS_RETURNED => ['icon' => 'mdi-keyboard-return', 'color' => '#fd7e14'],
+            Order::STATUS_CANCELED => ['icon' => 'mdi-cancel', 'color' => '#800000', 'label' => 'رفض الاستلام'],
+            Order::STATUS_CANCELED_AFTER_DESIGN => ['icon' => 'mdi-file-cancel-outline', 'color' => '#be185d'],
+        ];
+        foreach (array_keys($cards) as $status) {
+            $cards[$status]['label'] ??= self::ALL[$status]['label'];
+        }
+
+        return $cards;
+    }
 
     /** Notebook orders can only be marked out for delivery by the dispatch flow. */
     public static function manual(): array

@@ -655,6 +655,13 @@ textarea.form-control:focus {
   border-color: #cbd5e1;
 }
 
+.badge-status.status-canceled-after-design,
+.status-badge-soft.status-canceled-after-design {
+  color: #9d174d;
+  background-color: #fdf2f8;
+  border-color: #fbcfe8;
+}
+
 .badge-status.status-pending {
   color: #92400e;
   background: #fffbeb;

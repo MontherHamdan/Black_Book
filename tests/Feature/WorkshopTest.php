@@ -1830,6 +1830,7 @@ class WorkshopTest extends TestCase
         $place(['discount_code_id' => $demo], [80]);
         $place(['status' => 'returned']);
         $place(['status' => 'Canceled']);
+        $place(['status' => 'canceled_after_design']);
         $place(['created_at' => now()->subHours(48)]);
         $place(['created_at' => now()->subDays(4), 'status' => 'postponed']);
 
@@ -1989,7 +1990,7 @@ class WorkshopTest extends TestCase
         $save = route('workshop.order.status', 1);
         $page = $this->get($details)->assertOk()->assertSee('data-state="new_order"', false)
             ->assertSee('حالة القطعة')->assertSee('غير متوفرة في المخزون')->assertSee('حفظ الحالة');
-        $options = ['new_order', 'postponed', 'needs_modification', 'Pending', 'Completed', 'preparing', 'Printed', 'Received', 'returned', 'Canceled'];
+        $options = ['new_order', 'postponed', 'needs_modification', 'Pending', 'Completed', 'preparing', 'Printed', 'Received', 'returned', 'Canceled', 'canceled_after_design'];
         $this->assertSame($options, array_keys(\App\Support\OrderStatuses::manual()));
         foreach ($options as $status) {
             $page->assertSee('name="status" value="'.$status.'"', false);

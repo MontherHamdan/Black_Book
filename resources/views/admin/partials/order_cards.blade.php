@@ -1,7 +1,12 @@
 <style>
+  .status-overview,
+  .status-card {
+    container-type: inline-size;
+  }
   .status-cards {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr));
+    grid-auto-rows: 1fr;
     gap: 10px;
   }
   .status-card .card {
@@ -13,60 +18,54 @@
     outline: 2px solid var(--bs-primary);
     outline-offset: 3px;
   }
+  .status-card .card-body {
+    padding: 10px;
+    gap: 8px;
+  }
   .status-card .icon-circle {
     flex-shrink: 0;
+    width: clamp(36px, 28cqi, 50px);
+    height: auto;
+    aspect-ratio: 1;
   }
   .status-card .card-title {
     line-height: 1.25;
+    direction: rtl;
+    text-align: end;
+    text-wrap: balance;
+  }
+  .status-card .card-count {
+    font-size: clamp(19px, 15cqi, 24px);
   }
 
-  .status-icon-delivery { background-color: #0f766e; }
-  .status-icon-returned { background-color: #fd7e14; }
-  .status-icon-canceled { background-color: #800000; }
-
-  @media (max-width: 992px) {
-    .status-cards {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
+  @container (min-width: 550px) {
+    .status-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   }
-
-  @media (max-width: 576px) {
-    .status-cards {
-      grid-template-columns: minmax(0, 1fr);
-    }
+  @container (min-width: 920px) {
+    .status-cards { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  }
+  @container (min-width: 1574px) {
+    .status-cards { grid-template-columns: repeat(12, minmax(0, 1fr)); }
   }
 </style>
 
-@php
-    $statusCards = [
-        'new_order' => ['طلب جديد', 'mdi-new-box', 'bg-primary'],
-        'Pending' => ['تم التصميم', 'mdi-clock-outline', 'bg-warning'],
-        'needs_modification' => ['يوجد تعديل', 'mdi-alert-decagram', 'bg-danger'],
-        'Completed' => ['تم الاعتماد', 'mdi-check-circle-outline', 'bg-info'],
-        'Printed' => ['تمت الطباعة', 'mdi-printer', 'bg-secondary'],
-        'preparing' => ['قيد التجهيز', 'mdi-cog-outline', 'bg-purple'],
-        'out_for_delivery' => ['خرج للتوصيل', 'mdi-truck-delivery-outline', 'status-icon-delivery'],
-        'Received' => ['تم التسليم', 'mdi-package-variant-closed', 'bg-success'],
-        'returned' => ['مرتجع', 'mdi-keyboard-return', 'status-icon-returned'],
-        'Canceled' => ['رفض الاستلام', 'mdi-cancel', 'status-icon-canceled'],
-    ];
-@endphp
-
-<div class="status-cards mt-2 mb-3">
-    @foreach ($statusCards as $status => [$label, $icon, $color])
+<div class="status-overview mt-2 mb-3">
+  <div class="status-cards">
+    @foreach ($statusCards as $status => $card)
         <a class="status-card text-reset text-decoration-none"
             href="{{ route('orders.index', ['status' => $status, 'from' => 'dashboard']) }}">
             <div class="card card-enhanced">
-                <div class="card-body d-flex align-items-center p-2">
-                    <div class="icon-circle {{ $color }} text-white me-2">
-                        <i class="mdi {{ $icon }}" style="font-size:18px;" aria-hidden="true"></i>
+                <div class="card-body d-flex align-items-center">
+                    <div class="icon-circle text-white" style="background-color: {{ $card['color'] }}">
+                        <i class="mdi {{ $card['icon'] }}" style="font-size:18px;" aria-hidden="true"></i>
                     </div>
                     <div>
-                        <div class="card-title mb-0">{{ $label }}</div>
+                        <div class="card-title mb-0">{{ $card['label'] }}</div>
                         <div class="card-count">{{ $orderStatuses[$status] ?? 0 }}</div>
                     </div>
                 </div>
             </div>
         </a>
     @endforeach
+  </div>
 </div>

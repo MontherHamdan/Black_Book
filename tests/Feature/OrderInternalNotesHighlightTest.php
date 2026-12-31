@@ -287,13 +287,41 @@ class OrderInternalNotesHighlightTest extends TestCase
             fn (OrdersExport $export) => $export->query()->pluck('id')->all() === [$order->id]);
     }
 
-    public function test_dashboard_status_link_selects_the_filter_and_lists_matching_orders(): void
+    private function createDashboardOrdersCatalog(): void
     {
         $this->createOrdersListCatalog();
         Schema::create('settings', function (Blueprint $table) {
             $table->string('key');
             $table->string('value')->nullable();
         });
+    }
+
+    public function test_dashboard_product_link_selects_one_product_across_all_visible_statuses(): void
+    {
+        $this->createDashboardOrdersCatalog();
+        $other = BookType::create(['name_ar' => 'دفتر عادي', 'price' => 10]);
+        $book = BookType::create(['name_ar' => 'دفتر تخرج', 'price' => 12]);
+        $own = Order::create(['book_type_id' => $book->id, 'designer_id' => 1, 'status' => Order::STATUS_PREPARING]);
+        $another = Order::create(['book_type_id' => $book->id, 'designer_id' => 2, 'status' => Order::STATUS_RECEIVED]);
+        Order::create(['book_type_id' => $other->id, 'status' => Order::STATUS_NEW_ORDER]);
+
+        $filter = ['book_type_id' => $book->id, 'from' => 'dashboard'];
+        $admin = (new User)->forceFill(['id' => 3, 'name' => 'Admin', 'role' => User::ROLE_ADMIN, 'is_admin' => true]);
+        $this->actingAs($admin)->get(route('orders.index', $filter))->assertOk()
+            ->assertViewHas('initialBookType', $book->id)
+            ->assertViewHas('initialStatus', '')
+            ->assertViewHas('fromDashboard', true);
+        $rows = $this->getJson(route('orders.fetch', $filter))->assertOk()->assertJsonPath('recordsFiltered', 2)->json('data');
+        $this->assertEqualsCanonicalizing([$own->id, $another->id], array_column($rows, 'id'));
+
+        $designer = (new User)->forceFill(['id' => 1, 'name' => 'Designer', 'role' => User::ROLE_DESIGNER]);
+        $this->actingAs($designer)->getJson(route('orders.fetch', $filter))->assertOk()
+            ->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $own->id);
+    }
+
+    public function test_dashboard_status_link_selects_the_filter_and_lists_matching_orders(): void
+    {
+        $this->createDashboardOrdersCatalog();
         $assigned = Order::create(['designer_id' => 1, 'status' => Order::STATUS_OUT_FOR_DELIVERY]);
         $other = Order::create(['designer_id' => 2, 'status' => Order::STATUS_OUT_FOR_DELIVERY]);
         Order::create(['designer_id' => 1, 'status' => Order::STATUS_RECEIVED]);
@@ -382,6 +410,33 @@ class OrderInternalNotesHighlightTest extends TestCase
 
         $this->postJson(route('orders.updateStatus'), ['id' => $order->id, 'status' => Order::STATUS_NEW_ORDER])->assertOk();
         $this->assertSame(Order::STATUS_NEW_ORDER, $order->fresh()->status);
+    }
+
+    public function test_supervisor_can_cancel_after_design_and_filter_it_from_the_dashboard(): void
+    {
+        $order = $this->signInSupervisorWithOrderAssignedToAnotherDesigner();
+        $this->createOrderDetailsCatalog();
+        $order->update(['status' => Order::STATUS_PENDING]);
+        Order::create(['status' => Order::STATUS_CANCELED]);
+        $filter = ['status' => Order::STATUS_CANCELED_AFTER_DESIGN, 'from' => 'dashboard'];
+
+        $this->get(route('orders.index', $filter))->assertOk()
+            ->assertViewHas('initialStatus', Order::STATUS_CANCELED_AFTER_DESIGN)
+            ->assertViewHas('fromDashboard', true)
+            ->assertSee('data-new-status="canceled_after_design"', false)
+            ->assertSee('<option value="canceled_after_design">إلغاء بعد التصميم</option>', false);
+        $this->postJson(route('orders.updateStatus'), ['id' => $order->id, 'status' => Order::STATUS_CANCELED_AFTER_DESIGN])
+            ->assertOk()
+            ->assertJsonPath('status', Order::STATUS_CANCELED_AFTER_DESIGN)
+            ->assertJsonPath('label', 'إلغاء بعد التصميم')
+            ->assertJsonPath('class', 'status-canceled-after-design');
+        $this->assertTrue($order->fresh()->isCanceled());
+        $this->get(route('orders.show', $order))->assertOk()
+            ->assertSee('<span class="badge-status-text">إلغاء بعد التصميم</span>', false);
+        $this->getJson(route('orders.fetch', $filter))->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $order->id)
+            ->assertJsonPath('data.0.status', Order::STATUS_CANCELED_AFTER_DESIGN);
     }
 
     public function test_supervisor_can_write_and_read_an_internal_order_note_from_the_list(): void

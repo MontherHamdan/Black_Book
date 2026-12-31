@@ -33,7 +33,7 @@ final class DashboardScope
             ->orWhereIntegerInRaw('excluded.created_by', $this->trainingStaff)
             ->orWhereIntegerInRaw('excluded.discount_code_id', $this->trainingCodes)
             ->when($closed, fn ($q) => $q->orWhereIn('excluded.status', [
-                Order::STATUS_CANCELED, Order::STATUS_RETURNED, Order::STATUS_RECEIVED,
+                Order::STATUS_CANCELED, Order::STATUS_CANCELED_AFTER_DESIGN, Order::STATUS_RETURNED, Order::STATUS_RECEIVED,
             ]));
     }
 

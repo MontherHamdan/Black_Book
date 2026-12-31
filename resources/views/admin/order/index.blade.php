@@ -786,6 +786,7 @@
                 out_for_delivery: 'status-soft-warning',
                 returned: 'status-soft-orange',
                 Canceled: 'status-soft-maroon',
+                canceled_after_design: 'status-canceled-after-design',
             };
 
             function renderOrderComment(note) {

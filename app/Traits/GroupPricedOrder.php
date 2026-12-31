@@ -35,7 +35,7 @@ trait GroupPricedOrder
                     $this->forceFill(['group_pricing_batch_id' => $batchId])->syncOriginalAttribute('group_pricing_batch_id');
                     if ($this->isDirty(['final_price', 'final_price_with_discount']) || ($this->isDirty('customer_edit_enabled') && $this->customer_edit_enabled)
                         || ($this->isDirty('deleted_at') && $this->deleted_at === null)
-                        || (in_array(strtolower((string) $this->getRawOriginal('status')), ['canceled', 'cancelled']) && ! $this->isCanceled())) {
+                        || (self::isCanceledStatus($this->getRawOriginal('status')) && ! $this->isCanceled())) {
                         throw ValidationException::withMessages(['group' => 'أسعار المجموعة مثبتة. لا يمكن تعديل السعر أو إعادة فتح الطلب.']);
                     }
                 }

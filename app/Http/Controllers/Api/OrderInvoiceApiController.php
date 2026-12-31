@@ -4,59 +4,11 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Order;
+use App\Support\OrderStatuses;
 use Illuminate\Http\Request;
 
 class OrderInvoiceApiController extends Controller
 {
-    /**
-     * Map of status styles & labels for invoice display.
-     */
-    private function getStatusConfig(): array
-    {
-        return [
-            'new_order' => [
-                'class' => 'status-new-order bg-primary text-white p-1 rounded',
-                'label' => 'طلب جديد',
-            ],
-            'needs_modification' => [
-                'class' => 'status-needs-modification bg-danger text-white p-1 rounded',
-                'label' => 'يوجد تعديل',
-            ],
-            'Pending' => [
-                'class' => 'status-pending',
-                'label' => 'تم التصميم',
-            ],
-            'Completed' => [
-                'class' => 'status-completed',
-                'label' => 'تم الاعتماد',
-            ],
-            'preparing' => [
-                'class' => 'status-preparing',
-                'label' => 'قيد التجهيز',
-            ],
-            'Printed' => [
-                'class' => 'status-printed bg-primary text-white p-1 rounded',
-                'label' => 'تم الطباعة',
-            ],
-            'Received' => [
-                'class' => 'status-received',
-                'label' => 'تم التسليم',
-            ],
-            'out_for_delivery' => [
-                'class' => 'status-soft-warning',
-                'label' => 'خرج مع التوصيل',
-            ],
-            'returned' => [
-                'class' => 'status-soft-orange',
-                'label' => 'مرتجع',
-            ],
-            'Canceled' => [
-                'class' => 'status-canceled',
-                'label' => 'رفض الإستلام',
-            ],
-        ];
-    }
-
     /**
      * Resolve Order by ID from route parameter, query param, or request body.
      */
@@ -110,7 +62,7 @@ class OrderInvoiceApiController extends Controller
             abort(404, 'الطلب غير موجود، يرجى التأكد من رقم الطلب (order_id)');
         }
 
-        $statusConfig = $this->getStatusConfig();
+        $statusConfig = OrderStatuses::ALL;
         $statusLabel = $statusConfig[$order->status]['label'] ?? $order->status;
         $statusClass = $statusConfig[$order->status]['class'] ?? 'badge-secondary';
 
@@ -166,7 +118,7 @@ class OrderInvoiceApiController extends Controller
             abort(404, 'الطلب غير موجود، يرجى التأكد من رقم الطلب (order_id)');
         }
 
-        $statusConfig = $this->getStatusConfig();
+        $statusConfig = OrderStatuses::ALL;
         $statusLabel = $statusConfig[$order->status]['label'] ?? $order->status;
         $statusClass = $statusConfig[$order->status]['class'] ?? 'badge-secondary';
 

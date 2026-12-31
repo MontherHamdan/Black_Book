@@ -28,6 +28,11 @@ class Order extends Model
     public const STATUS_RETURNED = 'returned';
     public const STATUS_RECEIVED = 'Received';
     public const STATUS_CANCELED = 'Canceled';
+    public const STATUS_CANCELED_AFTER_DESIGN = 'canceled_after_design';
+
+    public const CANCELED_STATUSES = [
+        self::STATUS_CANCELED, 'canceled', 'Cancelled', 'cancelled', self::STATUS_CANCELED_AFTER_DESIGN,
+    ];
 
     public const DISPATCHED_STATUSES = ['shipping', 'out_for_delivery', 'received', 'returned'];
 
@@ -179,14 +184,19 @@ class Order extends Model
 
     public function isCanceled(): bool
     {
-        return in_array(strtolower((string) $this->status), ['canceled', 'cancelled'], true);
+        return self::isCanceledStatus($this->status);
+    }
+
+    public static function isCanceledStatus(?string $status): bool
+    {
+        return in_array(strtolower((string) $status), self::CANCELED_STATUSES, true);
     }
 
     public function scopeNotCanceled(Builder $query): Builder
     {
         return $query->where(function (Builder $query) {
             $query->whereNull('status')
-                ->orWhereNotIn('status', ['Canceled', 'canceled', 'Cancelled', 'cancelled']);
+                ->orWhereNotIn('status', self::CANCELED_STATUSES);
         });
     }
 

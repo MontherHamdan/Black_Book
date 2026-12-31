@@ -16,7 +16,7 @@ final class DashboardSales
     public function orders(CarbonImmutable $start, CarbonImmutable $end): Builder
     {
         return $this->scope->orders()->where('o.created_at', '>=', $start)->where('o.created_at', '<', $end)
-            ->whereNotIn('o.status', [Order::STATUS_CANCELED, Order::STATUS_RETURNED]);
+            ->whereNotIn('o.status', [Order::STATUS_CANCELED, Order::STATUS_CANCELED_AFTER_DESIGN, Order::STATUS_RETURNED]);
     }
 
     public function summary(DashboardPeriod $period): array

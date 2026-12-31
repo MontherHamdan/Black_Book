@@ -53,7 +53,7 @@
 .bag-paper { text-align: center; }
 .bag-ticket { max-width: 450px; margin-inline: auto; padding: 16px; background: white; color: #111; border: 1px dashed #888; border-radius: 14px; }
 .bag-ticket #bag-qr svg { width: min(100%, 240px); height: auto; }
-.bag-ticket bdi { font-family: monospace; font-weight: 700; }
+.bag-ticket bdi { font-variant-numeric: tabular-nums; font-weight: 700; }
 @media print {
     @page { margin: 6mm; }
     body:has(.bag-ticket) *:not(:has(.bag-ticket), .bag-ticket, .bag-ticket *) { display: none !important; }

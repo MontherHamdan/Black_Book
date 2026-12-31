@@ -1,7 +1,7 @@
 .ws-inventory { container-type: inline-size; font-variant-numeric: tabular-nums; }
 .inv-totals { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; }
 .inv-totals > div { padding: 14px 18px; border-radius: 12px; background: var(--sash-soft); font-weight: 700; }
-.inv-totals > :first-child { color: #076246; background: #e0f7eb; }
+.inv-totals > :first-child { color: var(--sash-success); background: var(--ct-success-bg-subtle); }
 .inv-totals i { font-size: 20px; margin-inline-end: 4px; }
 .inv-totals strong { display: block; font-size: 28px; line-height: 1.5; }
 .workshop .inv-filter input[type=search] { max-width: 420px; margin: 0; }

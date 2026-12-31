@@ -3,10 +3,7 @@
 @section('content')
     <meta name="csrf-token" content="{{ csrf_token() }}">
 
-    {{-- Google Font for Premium Arabic Typography --}}
-    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
-
-    <div class="delivery-dashboard" dir="rtl" style="font-family: 'Cairo', sans-serif;">
+    <div class="delivery-dashboard" dir="rtl">
         <div class="row">
             <div class="col-12">
                 {{-- 🌟 Premium Hero Header 🌟 --}}

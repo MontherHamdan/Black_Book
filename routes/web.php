@@ -77,6 +77,7 @@ Route::middleware(['auth', \App\Http\Middleware\EnsureNotebookUser::class])->gro
     Route::get('/orders/{id}/invoice', [OrderWebController::class, 'invoice'])->name('orders.invoice')->where('id', '[0-9]+');
     Route::delete('/orders/{order}/delete-image', [OrderWebController::class, 'deleteImage'])->name('orders.deleteImage');
     Route::get('/orders/{order}/back-images/download', [OrderWebController::class, 'downloadAllBackImages'])->name('orders.backImages.download');
+    Route::get('/orders/{order}/decoration-svg', [OrderWebController::class, 'decorationSvg'])->name('orders.decorationSvg');
     Route::get('/orders-export/excel', [OrderWebController::class, 'exportExcel'])->name('orders.exportExcel');
     Route::get('/admin/orders/{order}/additional-images/download', [OrderWebController::class, 'downloadAllAdditionalImages'])
         ->name('orders.additionalImages.download');

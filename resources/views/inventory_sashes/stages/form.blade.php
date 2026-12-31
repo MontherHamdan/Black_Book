@@ -1,7 +1,7 @@
 @extends('inventory_sashes.layout')
 @section('page_title', $stage->exists ? __('inventory_sashes.edit_stage') : __('inventory_sashes.add_stage'))
 @push('styles')
-    <link rel="stylesheet" href="{{ asset('css/sash-stage-form.css') }}">
+    <link rel="stylesheet" href="{{ asset('css/sash-stage-form.css') }}?v={{ filemtime(public_path('css/sash-stage-form.css')) }}">
 @endpush
 @section('content')
 @php($members = session()->hasOldInput() ? (array) old('users', []) : ($stage->exists ? $stage->users->modelKeys() : []))
@@ -50,7 +50,7 @@
             </section>
         </div>
         <footer class="stage-editor-footer">
-            <button class="btn stage-save" type="submit"><i class="mdi mdi-check" aria-hidden="true"></i> {{ __('inventory_sashes.save_stage') }}</button>
+            <button class="btn btn-success px-4" type="submit"><i class="mdi mdi-check" aria-hidden="true"></i> {{ __('inventory_sashes.save_stage') }}</button>
             <a class="btn btn-light" href="{{ route('inventory-sashes.stages.index') }}">{{ __('inventory_sashes.back') }}</a>
         </footer>
     </form>

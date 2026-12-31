@@ -2,7 +2,7 @@
 @php($p = request()->attributes->get('workshop'))
 @section('title', $cutOnly ? 'أوامر القص' : 'حجز الطلبات والأكياس')
 @push('styles')
-    <link rel="stylesheet" href="{{ asset('assets/css/workshop-employee.css') }}">
+    <link rel="stylesheet" href="{{ asset('assets/css/workshop-employee.css') }}?v={{ filemtime(public_path('assets/css/workshop-employee.css')) }}">
     <link rel="stylesheet" href="{{ asset('assets/css/workshop-bags.css') }}?v={{ filemtime(public_path('assets/css/workshop-bags.css')) }}">
 @endpush
 @section('actions')

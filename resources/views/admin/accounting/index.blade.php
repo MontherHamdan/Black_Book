@@ -1,7 +1,7 @@
 @extends('admin.layout')
 
 @section('content')
-    <div class="container-fluid mt-4" style="direction: rtl; text-align: right; font-family: 'Cairo', sans-serif;">
+    <div class="container-fluid mt-4" style="direction: rtl; text-align: right;">
 
         <div class="row border-bottom pb-3 mb-4 align-items-center">
             <div class="col-md-8">

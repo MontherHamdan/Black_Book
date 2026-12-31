@@ -442,6 +442,101 @@ class OrderInternalNotesHighlightTest extends TestCase
         $this->assertSame(2, $order->fresh()->designer_id);
     }
 
+    public function test_decoration_copy_and_download_use_the_same_artwork_without_the_order_strip(): void
+    {
+        Storage::fake('public');
+        $order = $this->signInSupervisorWithOrderAssignedToAnotherDesigner();
+        $this->createOrderDetailsCatalog();
+        $path = 'designer_uploads/art.SVG';
+        $art = '<svg xmlns="http://www.w3.org/2000/svg" width="210mm" height="297mm" viewBox="0 0 595.276 841.89">'
+            .'<defs><linearGradient id="shade"/></defs><g id="Frame-02"><path fill="url(#shade)" d="M0 0L1 1"/></g>'
+            .'<g id="Name"><path d="M1 1L2 2"/></g><text transform="rotate(-90)">اسم</text>';
+        $source = $art.'<g id="Site-SVG-1009"><path id="site-1009-0" d="M0 1L2 1"/></g>'
+            .'<path id="site-1009-4" d="M0 2L2 2"/></svg>';
+        Storage::disk('public')->put($path, $source);
+        $order->update([
+            'designer_decoration_file' => $path, 'book_decorations_id' => 1,
+            'designer_design_file' => 'designer_uploads/cover.png', 'status' => Order::STATUS_PREPARING,
+        ]);
+        $url = route('orders.decorationSvg', $order);
+        $this->get(route('orders.show', $order))->assertOk()
+            ->assertSee('js-copy-decoration-svg-btn')->assertSee('js/order-internal-images-svg.js')
+            ->assertSee('decorationSvgUrl: '.json_encode($url), false)
+            ->assertSee('href="'.$url.'" download', false)->assertDontSee($path);
+        $this->get(route('notebook-binding.index'))->assertOk()
+            ->assertSee('href="'.$url.'" download', false)->assertDontSee($path);
+        $this->get($url)->assertOk()->assertDownload('Decoration_Order_'.$order->id.'.svg')
+            ->assertHeader('Content-Type', 'image/svg+xml; charset=utf-8')
+            ->assertContent($art.'</svg>');
+        $this->get($url.'?preview=1')->assertOk()
+            ->assertHeader('Content-Disposition', 'inline; filename="Decoration_Order_'.$order->id.'.svg"')
+            ->assertContent($art.'</svg>');
+        $this->assertSame($source, Storage::disk('public')->get($path));
+
+        $this->actingAs((new User)->forceFill(['id' => 3, 'role' => User::ROLE_WORKSHOP]));
+        $this->get($url)->assertForbidden();
+    }
+
+    public function test_decoration_export_never_substitutes_order_labels_for_a_missing_or_invalid_drawing(): void
+    {
+        Storage::fake('public');
+        $order = $this->signInSupervisorWithOrderAssignedToAnotherDesigner();
+        $this->createOrderDetailsCatalog();
+        $order->update(['book_decorations_id' => 1, 'designer_decoration_file' => 'designer_uploads/art.pdf']);
+        $this->get(route('orders.show', $order))->assertOk()
+            ->assertSee('storage/designer_uploads/art.pdf')->assertDontSee('js-copy-decoration-svg-btn');
+        $url = route('orders.decorationSvg', $order);
+        $this->get($url)->assertNotFound();
+        $order->update(['designer_decoration_file' => 'designer_uploads/art.svg']);
+        $this->get($url)->assertNotFound();
+        $template = file_get_contents(public_path('svg-templates/book-final-design-temp2.svg'));
+        foreach (['<html/>', '<svg>', $template] as $invalid) {
+            Storage::disk('public')->put($order->designer_decoration_file, $invalid);
+            $this->get($url)->assertStatus(422);
+        }
+        $drawing = str_replace('</svg>', '<path id="art" d="M1 1L2 2"/></svg>', $template);
+        Storage::disk('public')->put($order->designer_decoration_file, $drawing);
+        $this->get($url)->assertOk()->assertSee('id="art"', false)->assertDontSee('<text', false);
+
+        $original = '<!DOCTYPE svg [<!ENTITY label "Logo">]><svg><text class="vertical-text" transform="rotate(-90)">&label;</text></svg>';
+        Storage::disk('public')->put($order->designer_decoration_file, $original);
+        $this->get($url)->assertOk()->assertSee('<!ENTITY label "Logo">', false)->assertSee('&label;', false);
+    }
+
+    public function test_internal_images_svg_uses_customer_photos_for_both_placements_even_without_a_decoration(): void
+    {
+        $order = $this->signInSupervisorWithOrderAssignedToAnotherDesigner();
+        $this->createOrderDetailsCatalog();
+        Schema::table('orders', fn (Blueprint $table) => $table->json('additional_image_id')->nullable());
+        $button = 'aria-label="نسخ SVG للصور الداخلية"';
+        $this->get(route('orders.show', $order))->assertOk()
+            ->assertDontSee($button, false)->assertDontSee('js/order-internal-images-svg.js');
+
+        $ids = [];
+        foreach (['inside.jpg', 'user_images/second.png'] as $path) {
+            $ids[] = DB::table('user_images')->insertGetId(['image_path' => $path]);
+        }
+        $expectedUrls = [asset('storage/user_images/inside.jpg'), asset('storage/user_images/second.png')];
+        foreach (['beginning' => 'في البداية', 'distributed' => 'موزعة'] as $placement => $label) {
+            $order->update([
+                'additional_image_id' => $ids,
+                'additional_images_placement' => $placement,
+                'book_decorations_id' => $placement === 'distributed' ? 1 : null,
+                'designer_internal_files' => ['designer_uploads/final.pdf'],
+            ]);
+
+            $this->get(route('orders.show', $order))->assertOk()
+                ->assertViewHas('internalImagesTemplateSvg', fn ($svg) => str_contains($svg, '<svg'))
+                ->assertSee('internalImageUrls: '.json_encode($expectedUrls), false)
+                ->assertSee('js/order-internal-images-svg.js')
+                ->assertSeeInOrder([
+                    'aria-controls="bindingFaqInternalImages"', $label, '</button>', $button,
+                    'id="bindingFaqInternalImages"', 'ملفات التجليد النهائية', 'internal-icon', $button,
+                    'js-download-internal-images-svg-btn',
+                ], false);
+        }
+    }
+
     public function test_designer_can_append_multiple_internal_files_and_see_the_updated_count(): void
     {
         $order = $this->signInSupervisorWithOrderAssignedToAnotherDesigner();
@@ -683,6 +778,7 @@ class OrderInternalNotesHighlightTest extends TestCase
         Schema::table('orders', function (Blueprint $table) {
             $table->boolean('designer_read_notes')->default(true);
             $table->string('designer_design_file')->nullable();
+            $table->string('designer_decoration_file')->nullable();
             $table->json('designer_internal_files')->nullable();
             $table->decimal('designer_commission', 10, 2)->nullable();
         });

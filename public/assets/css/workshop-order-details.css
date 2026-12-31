@@ -13,6 +13,7 @@
 .od-heading .od-icon {
     width: 58px;
     height: 58px;
+    border-radius: 50%;
     background: var(--sash-solid);
     color: white;
     font-size: 31px;
@@ -38,7 +39,7 @@
 .od-pair { justify-content: space-between; margin-block: 8px; }
 .od-pair > span { color: var(--sash-muted); min-width: 0; overflow-wrap: anywhere; }
 .od-invoice .od-pair b { white-space: nowrap; }
-.od-due { padding: 12px; margin: 16px 0 0; background: #def8ee; color: #075c43; border-radius: 12px; font-size: 19px; }
+.od-due { padding: 12px; margin: 16px 0 0; background: var(--ct-success-bg-subtle); color: var(--sash-success); border-radius: 12px; font-size: 19px; }
 .od progress { display: block; height: 10px; accent-color: var(--sash-solid); width: 100%; }
 .od-overview { display: grid; grid-template-columns: minmax(138px, 26%) 1fr; gap: 20px; align-items: center; }
 .od-gallery { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -84,10 +85,10 @@
 .od-status-text { flex: 1 1 220px; min-width: 0; }
 .od-status-text strong { font-size: 19px; font-weight: 800; }
 .od-status-work { color: var(--sash-link); background: var(--sash-soft); }
-.od-status-done { color: #075c43; background: #def8ee; }
-.od-status-waiting { color: #804000; background: #fff3da; }
-.od-status-missing { color: #9b1c32; background: #ffebef; }
-.od-status .ws-button { min-height: 44px; padding: 7px 14px; color: #fff; text-decoration: none; }
+.od-status-done { color: var(--sash-success); background: var(--ct-success-bg-subtle); }
+.od-status-waiting { color: var(--sash-warning); background: var(--ct-warning-bg-subtle); }
+.od-status-missing { color: var(--sash-danger); background: var(--ct-danger-bg-subtle); }
+.od-status .ws-button { min-height: 44px; padding: 7px 14px; color: var(--sash-on-solid); text-decoration: none; }
 .od-status summary { color: var(--sash-link); }
 .od-status .od-unit { gap: 4px 18px; color: var(--sash-muted); font-weight: 600; }
 .od-unit b { color: var(--sash-ink); }

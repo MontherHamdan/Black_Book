@@ -8,6 +8,11 @@
     <!-- App favicon -->
     <link rel="shortcut icon" href="{{ asset('assets/images/favicon.ico') }}">
 
+    <link rel="preload" href="{{ asset('assets/fonts/sashes/inter-latin-standard-normal.woff2') }}" as="font" type="font/woff2" crossorigin>
+    @if($preloadArabicFont ?? true)
+        <link rel="preload" href="{{ asset('assets/fonts/sashes/vazirmatn-arabic-wght-normal.woff2') }}" as="font" type="font/woff2" crossorigin>
+    @endif
+
     <!-- Theme Config Js -->
     <script src="{{ asset('assets/js/config.js') }}"></script>
 

@@ -19,6 +19,7 @@ use App\Services\GroupDispatch;
 use App\Services\OrderDiscountChange;
 use App\Services\OrderDiscountDetails;
 use App\Support\ArabicNameNormalizer;
+use App\Support\DecorationSvg;
 use App\Support\OrderSearch;
 use App\Support\OrderStatuses;
 use App\Traits\LogesTechsIntegration;
@@ -215,7 +216,7 @@ class OrderWebController extends Controller
         $internalImagesCount = $internalImages ? $internalImages->count() : 0;
 
         $finalDesignSvg = $this->buildFinalDesignSvg($order, $internalImagesCount);
-        $decorationDesignSvg = $this->buildDecorationSvg($order, $internalImagesCount);
+        $internalImagesTemplateSvg = $internalImagesCount ? $this->buildInternalImagesTemplateSvg($order, $internalImagesCount) : '';
 
         $internalImages = $internalImages->map(function ($img) {
             $img->resolved_url = $this->resolveImageUrl($img->image_path ?? null);
@@ -341,7 +342,8 @@ class OrderWebController extends Controller
             'areas' => $areas,
             'groupWarning' => $groupWarning,
             'finalDesignSvg' => $finalDesignSvg,
-            'decorationDesignSvg' => $decorationDesignSvg,
+            'internalImagesTemplateSvg' => $internalImagesTemplateSvg,
+            'decorationSvgUrl' => $order->designerDecorationSvgUrl(),
         ]);
     }
 
@@ -2644,7 +2646,29 @@ class OrderWebController extends Controller
         return $svg;
     }
 
-    private function buildDecorationSvg(Order $order, int $internalImagesCount): string
+    public function decorationSvg(Request $request, Order $order)
+    {
+        abort_unless($request->user()->canAccessAdmin(), 403);
+        $path = (string) $order->designer_decoration_file;
+        abort_unless(preg_match('~\Adesigner_uploads/[a-z0-9_.-]+\.svg\z~i', $path), 404);
+
+        $source = Storage::disk('public')->get($path);
+        abort_if($source === null, 404);
+        $svg = DecorationSvg::withoutOrderLabels($source);
+        abort_if($svg === null, 422, 'ملف الزخرفة غير صالح أو لا يحتوي على رسم.');
+
+        $disposition = $request->boolean('preview') ? 'inline' : 'attachment';
+
+        return response($svg, 200, [
+            'Content-Type' => 'image/svg+xml; charset=utf-8',
+            'Content-Disposition' => $disposition.'; filename="Decoration_Order_'.$order->id.'.svg"',
+            'Cache-Control' => 'private, no-store',
+            'X-Content-Type-Options' => 'nosniff',
+            'Content-Security-Policy' => "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:",
+        ]);
+    }
+
+    private function buildInternalImagesTemplateSvg(Order $order, int $internalImagesCount): string
     {
         $templatePath = public_path('svg-templates/book-final-design-temp2.svg');
         if (! file_exists($templatePath)) {

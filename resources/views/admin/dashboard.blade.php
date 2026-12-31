@@ -179,7 +179,6 @@
         }
 
         .penalty-dashboard {
-            font-family: 'Cairo', sans-serif;
             direction: rtl;
             text-align: right;
         }
@@ -278,7 +277,7 @@
         @php
             $hasWalletSection = !auth()->user()->isAdmin() && (auth()->user()->isDesigner() || auth()->user()->isSupervisor());
         @endphp
-        <div class="row mt-4" style="direction: rtl; text-align: right; font-family: 'Cairo', sans-serif;">
+        <div class="row mt-4" style="direction: rtl; text-align: right;">
 
             {{-- 1. جدول ملاحظات المتابعة --}}
             {{-- 💡 إذا كان المستخدم مصمم أو مشرف نعطيه حجم 8 بجانب المحفظة، وإذا آدمن نعطيه حجم 12 (عرض كامل) --}}
@@ -762,7 +761,7 @@
                                     @endphp
                                     <div class="rounded-circle d-flex align-items-center justify-content-center fw-bold shadow-sm {{ $colorClass }}"
                                         style="width: 55px; height: 55px; color: #fff; font-size: 1.2rem; opacity: 0.85;">
-                                        {{ strtoupper($initials) }}
+                                        {{ mb_strtoupper($initials) }}
                                     </div>
                                 @endif
                             </div>
@@ -855,7 +854,7 @@
                                         $initials = collect($nameParts)
                                             ->filter(fn($part) => strlen($part) > 0)
                                             ->take(2)
-                                            ->map(fn($part) => strtoupper(substr($part, 0, 1)))
+                                            ->map(fn($part) => mb_strtoupper(mb_substr($part, 0, 1)))
                                             ->implode('');
                                     @endphp
                                     <div class="bg-secondary text-white rounded-circle d-flex align-items-center justify-content-center"

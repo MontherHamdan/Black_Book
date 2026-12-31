@@ -83,15 +83,15 @@
     color: var(--sash-ink);
 }
 .ws-employee .job-tabs a[aria-current] {
-    color: white;
+    color: var(--sash-on-solid);
     background: var(--sash-solid);
 }
-.job-tabs [aria-current] b { background: #fff; color: #4037ad; }
+.job-tabs [aria-current] b { background: var(--sash-paper); color: var(--sash-link); }
 .ws-employee #tasks { background: none; padding: 0; box-shadow: none; }
 .ws-employee #tasks > .entry, .job-card, .job-category, .job-empty {
     border: 1px solid var(--sash-line);
     background: var(--sash-paper);
-    box-shadow: 0 3px 12px #17244608;
+    box-shadow: var(--ct-box-shadow);
     border-radius: 16px;
 }
 .ws-employee #tasks > .entry { padding: 7px 16px; }
@@ -154,8 +154,8 @@
 .job-location {
     padding: 5px 11px;
     margin-inline-start: auto;
-    background: #dcf7ee;
-    color: #075d4b;
+    background: var(--ct-success-bg-subtle);
+    color: var(--sash-success);
     border-radius: 9px;
     gap: 4px;
 }

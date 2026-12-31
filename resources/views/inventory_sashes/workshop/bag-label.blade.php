@@ -5,7 +5,7 @@
     <a href="{{ route('workshop.bags') }}">رجوع للحجز والأكياس</a>
 @endsection
 @push('styles')
-    <link rel="stylesheet" href="{{ asset('assets/css/workshop-bags.css') }}">
+    <link rel="stylesheet" href="{{ asset('assets/css/workshop-bags.css') }}?v={{ filemtime(public_path('assets/css/workshop-bags.css')) }}">
 @endpush
 @section('workshop_content')
 @include('inventory_sashes.workshop.bag-locations')

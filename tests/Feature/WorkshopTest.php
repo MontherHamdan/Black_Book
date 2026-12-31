@@ -150,6 +150,23 @@ class WorkshopTest extends TestCase
         $this->assertDatabaseHas('users', ['email' => 'new@example.org', 'role' => 'workshop', 'is_admin' => false]);
     }
 
+    public function test_sidebar_expands_the_current_section_and_omits_restricted_sections(): void
+    {
+        $this->actingAs($this->admin)->get(route('workshop.staff'))->assertOk()
+            ->assertSee('id="sash-nav-office" class="collapse show"', false)
+            ->assertSee('id="sash-nav-workshop" class="collapse"', false)
+            ->assertSee('aria-controls="sash-nav-discounts"', false)
+            ->assertSee('aria-controls="sash-nav-catalog"', false);
+
+        $this->actingAs($this->worker)->get(route('workshop.index'))->assertOk()
+            ->assertSee('id="sash-nav-workshop" class="collapse show"', false)
+            ->assertSee('id="sash-nav-office" class="collapse"', false)
+            ->assertDontSee('aria-controls="sash-nav-discounts"', false)
+            ->assertDontSee('aria-controls="sash-nav-catalog"', false)
+            ->assertDontSee('aria-controls="sash-nav-navigation"', false)
+            ->assertDontSee(route('workshop.staff'));
+    }
+
     public function test_distribution_separates_unassigned_work_from_staff_and_pending_reports(): void
     {
         DB::table('workshop_staff')->update(['pay_type' => 'salary']);
@@ -1786,9 +1803,98 @@ class WorkshopTest extends TestCase
         app(WorkshopDemoSeeder::class)->run();
     }
 
+    public function test_dashboard_totals_use_real_prices_dates_and_quantities_without_double_counting(): void
+    {
+        $this->checkoutDirectory(true);
+        $this->travelTo(now()->setTime(15, 30));
+        $this->actingAs($this->admin);
+        $demo = DB::table('discount_codes')->insertGetId(['discount_code' => 'TRAIN', 'is_workshop_demo' => true]);
+        $place = function (array $fields, array $qty = [1]) {
+            $id = DB::table('workshop_orders')->insertGetId($fields + [
+                'submission' => (string) Str::uuid(), 'customer' => 'Customer', 'created_at' => now(), 'phone' => '07',
+                'address' => 'Amman', 'commission_fils' => 0, 'subtotal_cents' => 1000, 'discount_cents' => 100,
+            ]);
+            foreach ($qty as $n) {
+                DB::table('workshop_lines')->insert([
+                    'product_id' => $this->sash->id, 'variant' => str_repeat('a', 64), 'label' => 'Sash',
+                    'options' => json_encode(['color' => $this->spec['color']]), 'order_id' => $id, 'quantity' => $n,
+                ]);
+            }
+
+            return $id;
+        };
+        $place(['created_at' => today(), 'agreed_cents' => 1250, 'deposit_cents' => 500, 'deposit_paid' => true], [2, 3]);
+        $place(['deposit_cents' => 200, 'deposit_paid' => false], [2]);
+        $place(['subtotal_cents' => null, 'discount_cents' => 0]);
+        $place(['created_at' => today()->subSecond(), 'dispatched_at' => now()]);
+        $place(['discount_code_id' => $demo], [80]);
+        $place(['status' => 'returned']);
+        $place(['status' => 'Canceled']);
+        $place(['created_at' => now()->subHours(48)]);
+        $place(['created_at' => now()->subDays(4), 'status' => 'postponed']);
+
+        $url = route('inventory-sashes.dashboard', ['period' => 'today']);
+        $response = $this->get($url)->assertOk()->assertViewHas('late', 1);
+        $sales = $response->viewData('sales');
+        $this->assertSame(['orders' => 3, 'pieces' => 8, 'value' => 2150, 'paid' => 500,
+            'balance' => 1650, 'unpriced' => 1, 'sent' => 1], $sales['totals']);
+        $this->assertSame(900, $sales['previous']['value']);
+        $this->assertSame(1250, $sales['points'][0]['current']['value']);
+        $this->assertSame(900, $sales['points'][23]['before']['value']);
+        $this->assertCount(24, $sales['points']);
+        $this->assertEquals(8, $sales['products']->first()->qty);
+        $this->assertEquals(8, $sales['colors']->first()->qty);
+        $this->assertSame(10, $response->viewData('stock')->sum('toProduce'));
+        foreach (['orders' => 3, 'value' => 2, 'paid' => 1, 'sent' => 1, 'late' => 1, 'postponed' => 1, 'unpriced' => 1] as $detail => $rows) {
+            $this->get($url.'&detail='.$detail)->assertOk()->assertViewHas('items', fn ($items) => $items->total() === $rows);
+        }
+        $this->getJson($url)->assertOk()->assertJsonStructure(['html', 'recent', 'updated', 'date'])->assertSee('21.50');
+        $this->get(route('inventory-sashes.dashboard', ['period' => 'custom', 'from' => today()->subDay()->toDateString(),
+            'to' => today()->toDateString()]))->assertOk()->assertViewHas('sales', fn ($data) =>
+            count($data['points']) === 2 && $data['totals']['value'] === 3050);
+        $this->getJson(route('inventory-sashes.dashboard', ['period' => 'custom', 'from' => '2025-02-12', 'to' => '2025-02-11']))
+            ->assertUnprocessable()->assertJsonValidationErrors('to');
+        $this->actingAs($this->worker)->getJson($url)->assertForbidden();
+    }
+
+    public function test_dashboard_separates_physical_pieces_reports_and_monthly_pay(): void
+    {
+        $batch = $this->start(5);
+        $cut = $this->stages['DEMO-CUT'];
+        $this->rate($this->worker, $cut, '0.125');
+        $unit = fn () => DB::table('workshop_units')->where('stage_id', $cut)->min('id');
+        $this->post(route('workshop.assign'), ['unit_id' => $unit(), 'batch_id' => $batch, 'stage_id' => $cut,
+            'quantity' => 4, 'worker_id' => $this->worker->id])->assertSessionHasNoErrors();
+        $this->approve($this->report($batch, $cut, 2, $this->worker, $unit()));
+        $id = $this->report($batch, $cut, 1, $this->worker, $unit());
+        $this->actingAs($this->admin)->post(route('workshop.review', [$id, 'reject']))->assertSessionHasNoErrors();
+        $this->report($batch, $cut, 1, $this->worker, $unit());
+
+        $response = $this->actingAs($this->admin)->get(route('inventory-sashes.dashboard'))->assertOk();
+        $data = $response->viewData('production');
+        $this->assertSame(5, $data['inProduction']);
+        $this->assertSame(2, $data['stages'][$cut]['today']);
+        $this->assertSame(1, $data['stages'][$cut]['waiting']);
+        $this->assertSame(1, $data['stages'][$cut]['working']);
+        $this->assertSame(1, $data['stages'][$cut]['review']);
+        $person = $data['staff']->firstWhere('id', $this->worker->id);
+        $this->assertSame(2, $person->approved);
+        $this->assertSame(1, $person->rejected);
+        $this->assertSame(1, $person->pending);
+        $this->assertSame(300250, $person->pay);
+        $this->assertSame(WorkshopPay::statement($this->worker->id, now()->format('Y-m'))['total'], $person->pay);
+    }
+
     public function test_dashboard_counts_open_work_and_links_to_matching_queues(): void
     {
         $this->seed(WorkshopDemoSeeder::class);
+        $this->actingAs($this->admin)->get(route('inventory-sashes.dashboard'))->assertOk()
+            ->assertViewHas('counts', ['unassigned' => 0, 'approvals' => 0, 'help' => 0, 'dispatch' => 0, 'missing' => 0])
+            ->assertViewHas('recent', fn ($rows) => $rows->isEmpty())
+            ->assertViewHas('sales', fn ($data) => $data['totals']['orders'] === 0);
+        // Exercise the same queues as ordinary workshop records after removing the training account marker.
+        DB::table('users')->where('email', 'like', '%@workshop.test')
+            ->update(['email' => DB::raw("REPLACE(email, '@workshop.test', '@team.test')")]);
         $this->start(3);
         $this->get(route('inventory-sashes.dashboard'))->assertOk()
             ->assertViewHas('counts', ['unassigned' => 3, 'approvals' => 1, 'help' => 1, 'dispatch' => 1, 'missing' => 3])

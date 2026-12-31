@@ -313,6 +313,13 @@ class Order extends Model
         return ! empty($this->book_decorations_id) || ! empty($this->custom_decoration_upload_id);
     }
 
+    public function designerDecorationSvgUrl(): ?string
+    {
+        return strtolower(pathinfo((string) $this->designer_decoration_file, PATHINFO_EXTENSION)) === 'svg'
+            ? route('orders.decorationSvg', $this)
+            : null;
+    }
+
     public function frontImage()
     {
         return $this->belongsTo(UserImage::class, 'front_image_id');

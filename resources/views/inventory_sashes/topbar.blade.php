@@ -12,16 +12,6 @@
                     </form>
                 </li>
             @endif
-            @if($isAdmin)
-            <li class="d-none d-sm-inline-block">
-                <a href="{{ route('workspace.select') }}" class="nav-link waves-effect waves-light"
-                    title="{{ __('inventory_sashes.switch_workspace_title') }}" style="font-family: 'Cairo', sans-serif;">
-                    <i class="mdi mdi-view-grid-outline me-1"></i>
-                    <span class="fw-semibold">{{ __('inventory_sashes.switch_workspace') }}</span>
-                </a>
-            </li>
-
-            @endif
             <li class="notification-list d-none d-lg-block">
                 <a href="javascript:void(0);" class="nav-link waves-effect waves-light" id="light-dark-mode" aria-label="{{ __('inventory_sashes.toggle_theme') }}"
                     type="button">
@@ -31,28 +21,13 @@
 
             <li class="dropdown notification-list topbar-dropdown">
                 <a class="nav-link dropdown-toggle nav-user me-0 waves-effect waves-light" data-bs-toggle="dropdown"
-                    href="#" role="button" aria-haspopup="false" aria-expanded="false">
-                    @if (Auth::user()->image)
-                        <img src="{{ asset('storage/' . Auth::user()->image) }}" alt="user-image"
-                            class="rounded-circle" style="width:40px; height:40px; object-fit: cover;">
-                    @else
-                        @php
-                            $initials = collect(explode(' ', Auth::user()->name))
-                                ->filter(fn ($part) => strlen($part) > 0)
-                                ->take(2)
-                                ->map(fn ($part) => mb_strtoupper(mb_substr($part, 0, 1)))
-                                ->implode('');
-                        @endphp
-                        <span class="rounded-circle d-inline-flex align-items-center justify-content-center"
-                            style="width:40px; height:40px; background-color:#0d9488; color:#fff; font-weight:bold; font-size:16px;">
-                            {{ $initials ?: 'A' }}
-                        </span>
-                    @endif
+                    href="#" role="button" aria-label="{{ auth()->user()->name }}" aria-haspopup="true" aria-expanded="false">
+                    @include('inventory_sashes.avatar')
                     <span class="pro-user-name ms-1">
                         {{ Auth::user()->name }} <i class="mdi mdi-chevron-down"></i>
                     </span>
                 </a>
-                <div class="dropdown-menu dropdown-menu-end profile-dropdown" style="font-family: 'Cairo', sans-serif;">
+                <div class="dropdown-menu dropdown-menu-end profile-dropdown">
                     @if($isAdmin)
                     <a href="{{ route('workspace.select') }}" class="dropdown-item notify-item">
                         <i class="mdi mdi-view-grid-outline me-1"></i>
@@ -101,10 +76,17 @@
                 </button>
             </li>
 
-            <li class="d-none d-lg-flex align-items-center">
-                <h4 class="page-title-main" style="font-family: 'Cairo', sans-serif;">
+            <li class="d-none d-sm-flex align-items-center gap-3">
+                <h4 class="page-title-main mb-0 d-none d-lg-block">
                     @yield('page_title', 'المخزون والأوشحة')
                 </h4>
+                @if($isAdmin)
+                    <a href="{{ route('workspace.select') }}" class="btn btn-sm btn-soft-primary rounded-pill px-3 sash-switch"
+                        title="{{ __('inventory_sashes.switch_workspace_title') }}">
+                        <i class="mdi mdi-view-grid-outline me-1" aria-hidden="true"></i>
+                        {{ __('inventory_sashes.switch_workspace') }}
+                    </a>
+                @endif
             </li>
         </ul>
 

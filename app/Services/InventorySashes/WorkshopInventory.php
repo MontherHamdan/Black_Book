@@ -27,9 +27,10 @@ class WorkshopInventory
         return $free->where('u.location_id', $location);
     }
 
-    public function inventory(): Collection
+    public function inventory(?DashboardScope $scope = null): Collection
     {
         $prepared = DB::table('workshop_units as u')
+            ->when($scope, fn ($query) => $scope->units($query))
             ->join('workshop_blank_profiles as p', 'p.id', 'u.blank_id')
             ->whereNull('u.withdrawal_id')->whereNull('u.picked_at')->whereNull('u.worker_id')
             ->whereNull('u.stage_id')->whereNotNull('u.location_id')
@@ -47,7 +48,7 @@ class WorkshopInventory
                 'prepared' => true,
             ]);
 
-        return $this->stock->balances(splitStock: true)->map(fn ($row) => [
+        return $this->stock->balances(splitStock: true, scope: $scope)->map(fn ($row) => [
             'variant' => $row['variant'], 'label' => $row['label'], 'batch' => $row['batch'],
             'available' => $row['available'], 'reserved' => $row['demand'], 'missing' => $row['shortage'],
             'toProduce' => $row['missing'], 'line' => $row['line']->id ?? null, 'locations' => $row['locations'],

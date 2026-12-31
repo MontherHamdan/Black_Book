@@ -198,12 +198,13 @@ final class WorkshopBlanks
 
     /** Match in FIFO order across all variants of a product. A pending run can cover
      * demand but is never assigned to a line until its last stock step finishes. */
-    public static function matchSupply(Collection $waiting, bool $reserve): array
+    public static function matchSupply(Collection $waiting, bool $reserve, ?DashboardScope $scope = null): array
     {
         if ($waiting->isEmpty() || ! config('workshop.self_service', true)) {
             return [];
         }
         $pools = DB::table('workshop_units as u')
+            ->when($scope, fn ($query) => $scope->units($query))
             ->join('workshop_blank_profiles as p', 'p.id', 'u.blank_id')
             ->leftJoin('production_stages as s', 's.id', 'u.stage_id')
             ->whereIn('p.product_id', $waiting->pluck('product_id')->unique())

@@ -4,7 +4,6 @@
     <style>
         /* Typography & General */
         body {
-            font-family: 'Cairo', sans-serif;
             background-color: #f8f9fc;
         }
 
@@ -671,7 +670,6 @@
             font-size: 13px;
             color: #374151;
             width: 100%;
-            font-family: 'Cairo', sans-serif;
         }
 
         #groupSearchInput::placeholder {
@@ -718,7 +716,6 @@
             align-items: center;
             gap: 8px;
             transition: background .15s;
-            font-family: 'Cairo', sans-serif;
         }
 
         .group-dropdown-list li:hover,
@@ -743,7 +740,6 @@
             padding: 1px 10px 1px 8px;
             font-size: 12px;
             font-weight: 700;
-            font-family: 'Cairo', sans-serif;
         }
 
         .group-badge-active button {

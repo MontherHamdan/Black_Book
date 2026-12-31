@@ -1,6 +1,8 @@
 <script>
-    document.addEventListener('DOMContentLoaded', function() {
-        console.log("🔵 dashboard_scripts loaded");
+    document.addEventListener('DOMContentLoaded', async function() {
+        // Canvas labels need the same loaded fonts as the surrounding dashboard.
+        await document.fonts.ready;
+        Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
 
         // Register the ChartDataLabels plugin
         Chart.register(ChartDataLabels);
@@ -75,13 +77,13 @@
                 },
                 options: {
                     responsive: true,
-                    cutout: '70%',
+                    cutout: '55%',
                     plugins: {
                         legend: {
                             position: 'bottom',
                             labels: {
                                 usePointStyle: true,
-                                padding: 20,
+                                padding: 10,
                                 color: '#000',
                                 font: {
                                     size: 14,
@@ -115,6 +117,7 @@
                             }
                         },
                         datalabels: {
+                            display: context => context.dataset.data[context.dataIndex] > 0 ? 'auto' : false,
                             color: '#fff',
                             font: {
                                 weight: 'bold',

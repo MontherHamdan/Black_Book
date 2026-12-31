@@ -2,13 +2,10 @@
 <html lang="{{ app()->getLocale() }}" dir="{{ app()->isLocale('ar') ? 'rtl' : 'ltr' }}" class="inventory-sashes">
 @push('styles')
     <link rel="stylesheet" href="{{ asset('assets/libs/select2/css/select2.min.css') }}">
-    <link rel="stylesheet" href="{{ asset('css/sash-select.css') }}">
+    <link rel="stylesheet" href="{{ asset('css/sash-select.css') }}?v={{ filemtime(public_path('css/sash-select.css')) }}">
     <link rel="stylesheet" href="{{ asset('css/inventory-sashes.css') }}?v={{ filemtime(public_path('css/inventory-sashes.css')) }}">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
 @endpush
-@include('admin.head')
+@include('admin.head', ['preloadArabicFont' => app()->isLocale('ar')])
 
 @php
     $access = request()->attributes->get('workshop');

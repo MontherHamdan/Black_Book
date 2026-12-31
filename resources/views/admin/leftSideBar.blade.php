@@ -16,7 +16,7 @@
                         })
                         ->take(2)
                         ->map(function ($part) {
-                            return strtoupper(substr($part, 0, 1));
+                            return mb_strtoupper(mb_substr($part, 0, 1));
                         })
                         ->implode('');
                 @endphp

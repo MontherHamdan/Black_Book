@@ -1,7 +1,6 @@
 @extends('admin.layout')
 
 @push('styles')
-    <link href="{{ asset('css/custome.css') }}?v={{ file_exists(public_path('css/custome.css')) ? filemtime(public_path('css/custome.css')) : '1' }}" rel="stylesheet" type="text/css" />
     <style>
         /* Force uniformity using ID + Class selectors for maximum priority */
         #orderTabsContent .carousel-item img.unified-image,
@@ -546,6 +545,23 @@
 
         .binding-faq-trigger[aria-expanded="true"] .binding-faq-chevron {
             transform: rotate(180deg);
+        }
+
+        .binding-images-heading {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            background: #f8fafc;
+        }
+
+        .binding-images-heading .binding-faq-trigger {
+            flex: 1 1 26rem;
+            flex-wrap: wrap;
+        }
+
+        .binding-images-heading .btn {
+            margin: 8px 16px;
+            margin-inline-start: auto;
         }
 
         .binding-faq-body {
@@ -1377,21 +1393,24 @@
 
                                     {{-- 3) الصور الداخلية داخل تجليد الدفتر --}}
                                     <div class="binding-faq-item">
-                                        <button type="button" class="binding-faq-trigger" data-bs-toggle="collapse"
-                                            data-bs-target="#bindingFaqInternalImages" aria-expanded="false"
-                                            aria-controls="bindingFaqInternalImages">
-                                            <div class="binding-faq-title-wrap">
-                                                <span class="binding-faq-icon"><i class="fas fa-images"></i></span>
-                                                <span>الصور الداخلية داخل تجليد الدفتر</span>
-                                            </div>
-                                            <div class="binding-faq-meta">
-                                                <span class="binding-faq-pill">عدد: {{ $internalImagesCountBinding }}</span>
-                                                @if ($placementPill)
-                                                    <span class="binding-faq-pill">{{ $placementPill }}</span>
-                                                @endif
-                                                <i class="fas fa-chevron-down binding-faq-chevron"></i>
-                                            </div>
-                                        </button>
+                                        <div class="binding-images-heading">
+                                            <button type="button" class="binding-faq-trigger" data-bs-toggle="collapse"
+                                                data-bs-target="#bindingFaqInternalImages" aria-expanded="false"
+                                                aria-controls="bindingFaqInternalImages">
+                                                <span class="binding-faq-title-wrap">
+                                                    <span class="binding-faq-icon"><i class="fas fa-images"></i></span>
+                                                    <span>الصور الداخلية داخل تجليد الدفتر</span>
+                                                </span>
+                                                <span class="binding-faq-meta">
+                                                    <span class="binding-faq-pill">عدد: {{ $internalImagesCountBinding }}</span>
+                                                    @if ($placementPill)
+                                                        <span class="binding-faq-pill">{{ $placementPill }}</span>
+                                                    @endif
+                                                    <i class="fas fa-chevron-down binding-faq-chevron"></i>
+                                                </span>
+                                            </button>
+                                            @include('admin.order.partials.internal-images-svg-button')
+                                        </div>
                                         <div id="bindingFaqInternalImages" class="collapse">
                                             <div class="binding-faq-body">
                                                 @include('admin.order.partials.additional-images-placement', [
@@ -1505,7 +1524,7 @@
                                     $isGiftRequired = ($order->gift_type === 'custom');
                                     $isGiftUploaded = !empty($order->designer_gift_file);
 
-                                    $userInternalCount = $order->additionalImagesFromIds()->count();
+                                    $userInternalCount = $internalImagesCountBinding;
                                     $designerInternalCount = is_array($order->designer_internal_files)
                                         ? count($order->designer_internal_files)
                                         : 0;
@@ -1587,6 +1606,7 @@
                                                 'statusIcon' => !$isDecorationRequired ? 'fas fa-minus-circle' : ($isDecorationUploaded ? 'fas fa-check-circle' : 'fas fa-exclamation-circle'),
                                                 'statusText' => !$isDecorationRequired ? 'غير مطلوبة (0/0)' : ($isDecorationUploaded ? '1 / 1 (جاهز)' : '0 / 1 (متبقي 1)'),
                                                 'file' => $order->designer_decoration_file,
+                                                'svgUrl' => $decorationSvgUrl,
                                                 'fieldName' => 'designer_decoration_file',
                                                 'fileInputId' => 'direct_upload_decoration_file',
                                                 'folderInputId' => 'direct_upload_decoration_folder',
@@ -1594,7 +1614,7 @@
                                                 'emptyText' => $isDecorationRequired ? 'لم يتم الرفع بعد (مطلوب 1)' : 'لا توجد زخرفة مطلوبة لهذا الطلب',
                                                 'isMutedEmpty' => !$isDecorationRequired,
                                                 'infoTag' => $isDecorationRequired ? 'الزخرفة مطلوبة' : 'بدون زخرفة',
-                                                'svgButtons' => !empty($decorationDesignSvg) ? [
+                                                'svgButtons' => $decorationSvgUrl ? [
                                                     ['class' => 'btn-dark js-copy-decoration-svg-btn', 'icon' => 'fas fa-copy', 'label' => 'نسخ SVG'],
                                                 ] : [],
                                             ],
@@ -1621,13 +1641,14 @@
                                     <div class="final-files-grid">
                                         @foreach ($singleFinalCards as $card)
                                             @php
-                                                $cardFileUrl = $card['file'] ? asset('storage/' . $card['file']) : null;
+                                                $cardFileUrl = $card['svgUrl'] ?? ($card['file'] ? asset('storage/' . $card['file']) : null);
                                                 $cardFileExt = $card['file'] ? strtolower(pathinfo($card['file'], PATHINFO_EXTENSION)) : '';
                                                 $cardImgExts = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'bmp'];
                                                 $cardIsImg = $card['file'] && in_array($cardFileExt, $cardImgExts);
-                                                $cardFileName = $card['file'] ? basename($card['file']) : '';
+                                                $cardFileName = !empty($card['svgUrl']) ? 'Decoration_Order_' . $order->id . '.svg' : basename($card['file'] ?? '');
                                                 $cardPreviewItems = $card['file'] ? [[
                                                     'url' => $cardFileUrl,
+                                                    'previewUrl' => !empty($card['svgUrl']) ? $cardFileUrl . '?preview=1' : $cardFileUrl,
                                                     'name' => $cardFileName,
                                                     'title' => $card['title'],
                                                     'ext' => $cardFileExt,
@@ -1667,6 +1688,11 @@
                                                                     <i class="{{ $svgBtn['icon'] }} me-1"></i> {{ $svgBtn['label'] }}
                                                                 </button>
                                                             @endforeach
+                                                            @if (!empty($card['svgUrl']))
+                                                                <a href="{{ $cardFileUrl }}" download="{{ $cardFileName }}" class="btn btn-sm py-1 px-2 btn-outline-dark">
+                                                                    <i class="fas fa-file-code me-1"></i> تنزيل SVG
+                                                                </a>
+                                                            @endif
                                                         </div>
                                                     @elseif (empty($card['metaBadge']))
                                                         <span class="text-muted">{{ $card['infoTag'] }}</span>
@@ -1827,6 +1853,15 @@
                                                     @endif
                                                 @else
                                                     <span class="text-muted">غير مطلوب</span>
+                                                @endif
+                                                @if ($userInternalCount > 0 && !empty($internalImagesTemplateSvg))
+                                                    <div class="d-flex align-items-center gap-2">
+                                                        @include('admin.order.partials.internal-images-svg-button')
+                                                        <button type="button" class="btn btn-outline-dark btn-sm py-1 px-2 js-download-internal-images-svg-btn"
+                                                            title="تنزيل SVG للصور الداخلية مع القالب" aria-label="تنزيل SVG للصور الداخلية مع القالب">
+                                                            <i class="fas fa-download" aria-hidden="true"></i>
+                                                        </button>
+                                                    </div>
                                                 @endif
                                             </div>
 
@@ -3528,7 +3563,7 @@
                     nextBtn.classList.add('d-none');
                 }
 
-                openTabBtn.href = item.url || '#';
+                openTabBtn.href = item.previewUrl || item.url || '#';
                 downloadBtn.href = item.url || '#';
                 if (item.name) {
                     downloadBtn.setAttribute('download', item.name);
@@ -3634,6 +3669,10 @@
 
     <script>
         window.orderShowConfig = {
+            orderId: @json($order->id),
+            internalImageUrls: @json($bindingInternalImages->pluck('resolved_url')->values()),
+            internalImagesTemplateSvg: @json($internalImagesTemplateSvg),
+            decorationSvgUrl: @json($decorationSvgUrl),
             csrfToken: '{{ csrf_token() }}',
             updateStatusUrl: '{{ route('orders.updateStatus') }}',
             updateDesignerUrl: '{{ route('orders.updateDesigner') }}',
@@ -3641,8 +3680,10 @@
             currentDiplomaMajorId: {{ json_encode($order->diploma_major_id) }},
         };
         window.finalDesignSvg = @json($finalDesignSvg ?? '');
-        window.decorationDesignSvg = @json($decorationDesignSvg ?? '');
     </script>
+    @if ($decorationSvgUrl || !empty($internalImagesTemplateSvg))
+        <script src="{{ asset('js/order-internal-images-svg.js') }}?v={{ filemtime(public_path('js/order-internal-images-svg.js')) }}" defer></script>
+    @endif
 
     <script>
         document.addEventListener('DOMContentLoaded', function() {
@@ -3733,31 +3774,6 @@
 
                     try {
                         await navigator.clipboard.writeText(window.finalDesignSvg);
-                        this.innerHTML = '<i class="fas fa-check me-1"></i> تم نسخ SVG!';
-                        this.classList.replace('btn-dark', 'btn-success');
-                    } catch (err) {
-                        this.innerHTML = '<i class="fas fa-times me-1"></i> فشل النسخ';
-                        this.classList.replace('btn-dark', 'btn-danger');
-                    }
-
-                    this.disabled = false;
-                    setTimeout(() => {
-                        this.innerHTML = original;
-                        this.classList.remove('btn-success', 'btn-danger');
-                        this.classList.add('btn-dark');
-                    }, 3500);
-                });
-            });
-            document.querySelectorAll('.js-copy-decoration-svg-btn').forEach(function(btn) {
-                btn.addEventListener('click', async function() {
-                    if (!window.decorationDesignSvg) return;
-                    const original = this.innerHTML;
-                    this.innerHTML =
-                        '<i class="fas fa-spinner fa-spin me-1"></i> جاري النسخ...';
-                    this.disabled = true;
-
-                    try {
-                        await navigator.clipboard.writeText(window.decorationDesignSvg);
                         this.innerHTML = '<i class="fas fa-check me-1"></i> تم نسخ SVG!';
                         this.classList.replace('btn-dark', 'btn-success');
                     } catch (err) {

@@ -1,14 +1,9 @@
 .workshop .ws-distribution {
-    --dist-open: #9a4807;
-    --dist-tint: #fff2d9;
-    --dist-done: #04734f;
+    --dist-open: var(--sash-warning);
+    --dist-tint: var(--ct-warning-bg-subtle);
+    --dist-done: var(--sash-success);
     font-variant-numeric: tabular-nums;
     padding: 18px 22px 10px;
-}
-[data-bs-theme="dark"] .workshop .ws-distribution {
-    --dist-open: #ffda98;
-    --dist-tint: #50391e;
-    --dist-done: #83e8bb;
 }
 .dist-scopes {
     display: grid;
@@ -63,7 +58,7 @@
     padding: 5px 12px;
 }
 .workshop .dist-tools a:hover { background: var(--sash-soft); text-decoration: none; }
-.workshop .dist-tools a[aria-current] { background: var(--sash-solid); color: #fff; border-color: transparent; }
+.workshop .dist-tools a[aria-current] { background: var(--sash-solid); color: var(--sash-on-solid); border-color: transparent; }
 .dist-tools a b { border-inline-start: 1px solid var(--sash-field); padding-inline-start: 9px; }
 .dist-tools form { max-width: 100%; }
 .dist-tools select[name=category] { width: min(100%, 245px); }
@@ -221,8 +216,8 @@ body:has(.dist-split[open]) { overflow: hidden; }
 }
 .dist-totals strong { font-size: 25px; font-weight: 800; }
 .dist-totals [data-balance] { color: var(--dist-open); background: var(--dist-tint); border-radius: 13px; }
-.dist-totals .is-complete[data-balance] { color: #076246; background: #def8ee; }
-.dist-totals .is-over[data-balance], .dist-warning { color: #a11935; background: #ffebef; }
+.dist-totals .is-complete[data-balance] { color: var(--sash-success); background: var(--ct-success-bg-subtle); }
+.dist-totals .is-over[data-balance], .dist-warning { color: var(--sash-danger); background: var(--ct-danger-bg-subtle); }
 .dist-split-body { padding: 0 24px 10px; overflow-y: auto; overscroll-behavior: contain; }
 .workshop .dist-split-body p { margin-bottom: 8px; }
 .dist-person {
@@ -236,7 +231,7 @@ body:has(.dist-split[open]) { overflow: hidden; }
 .workshop .dist-person label { font-size: 17px; }
 .workshop .dist-person input { margin: 0; text-align: center; padding: 4px; font-weight: 800; font-size: 19px; }
 .workshop .dist-person button { padding-inline: 8px; }
-.dist-person input[aria-invalid=true] { outline: 2px solid #b41b39; }
+.dist-person input[aria-invalid=true] { outline: 2px solid var(--sash-danger); }
 .workshop .dist-split button:disabled { cursor: not-allowed; }
 .dist-split-footer { border-top: 1px solid var(--sash-line); }
 .dist-split-footer [type=submit] { flex: 1; }

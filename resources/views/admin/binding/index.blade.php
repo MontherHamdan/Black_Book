@@ -1,7 +1,6 @@
 @extends('admin.layout')
 
 @push('styles')
-    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
     <style>
         /* ╔══════════════════════════════════════════════════╗
                            ║  BINDING GALLERY — SCOPED UNDER .nb-page        ║
@@ -11,21 +10,7 @@
         /* ── Reset global overrides ── */
         .nb-page,
         .nb-page * {
-            font-family: 'Cairo', sans-serif !important;
             box-sizing: border-box !important;
-        }
-
-        /* Restore Font Awesome font-family on icon pseudo-elements */
-        .nb-page i::before,
-        .nb-page .fas::before,
-        .nb-page .far::before,
-        .nb-page .fab::before,
-        .nb-page .fa::before {
-            font-family: 'Font Awesome 5 Free' !important;
-        }
-
-        .nb-page .fab::before {
-            font-family: 'Font Awesome 5 Brands' !important;
         }
 
         .nb-page {
@@ -1156,10 +1141,13 @@
                             {{-- 2. الزخرفة --}}
                             <div class="nb-file-item" data-file-type="decoration">
                                 @if($order->designer_decoration_file)
+                                    @php
+                                        $decorationFileUrl = $order->designerDecorationSvgUrl() ?? asset('storage/' . $order->designer_decoration_file);
+                                    @endphp
                                     <div class="nb-file-thumb"
-                                        onclick="nbOpen('{{ asset('storage/' . $order->designer_decoration_file) }}')">
-                                        <img src="{{ asset('storage/' . $order->designer_decoration_file) }}" alt="الزخرفة">
-                                        <a href="{{ asset('storage/' . $order->designer_decoration_file) }}" download
+                                        onclick="nbOpen('{{ $decorationFileUrl }}')">
+                                        <img src="{{ $decorationFileUrl }}" alt="الزخرفة">
+                                        <a href="{{ $decorationFileUrl }}" download
                                             class="nb-dl-overlay"
                                             onclick="event.stopPropagation(); nbMarkDownloaded({{ $order->id }}, 'decoration', this)">
                                             <i class="fas fa-download"></i>

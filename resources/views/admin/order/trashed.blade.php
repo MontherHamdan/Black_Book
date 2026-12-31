@@ -3,7 +3,6 @@
 @section('content')
     <style>
         body {
-            font-family: 'Cairo', sans-serif;
             background-color: #f8f9fc;
         }
 

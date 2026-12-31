@@ -1,7 +1,7 @@
 @extends('inventory_sashes.layout')
 @section('page_title', $product->exists ? __('inventory_sashes.edit_product') : __('inventory_sashes.add_product'))
 @push('styles')
-<link rel="stylesheet" href="{{ asset('css/sash-product-editor.css') }}">
+<link rel="stylesheet" href="{{ asset('css/sash-product-editor.css') }}?v={{ filemtime(public_path('css/sash-product-editor.css')) }}">
 @endpush
 @section('content')
 <div class="product-editor sash-text-start">

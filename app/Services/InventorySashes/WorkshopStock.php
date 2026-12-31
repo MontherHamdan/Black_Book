@@ -157,13 +157,14 @@ class WorkshopStock
             ->whereNull('u.blank_id')->whereNull('u.sewing_run_id')->whereNull('u.withdrawal_id')->whereNull('u.picked_at');
     }
 
-    private function waiting(array $variants): Collection
+    private function waiting(array $variants, ?DashboardScope $scope = null): Collection
     {
         // Sewn stock may serve both a plain and a personalised option of the same product.
         $products = DB::table('workshop_lines')->whereIn('variant', $variants)->select('product_id');
         $batches = DB::table('workshop_batches')->whereIn('variant', $variants)->select('product_id');
 
         return DB::table('workshop_lines as l')->join('workshop_orders as o', 'o.id', 'l.order_id')
+            ->when($scope, fn ($query) => $scope->demand($query))
             ->whereNull('o.dispatched_at')->leftJoin('workshop_units as u', 'u.line_id', 'l.id')
             ->whereIn('l.product_id', $products->union($batches))
             ->groupBy('l.id', 'l.order_id', 'l.product_id', 'l.variant', 'l.quantity', 'o.created_at')
@@ -353,9 +354,10 @@ class WorkshopStock
      * Later handoffs clear worker_id, so also check the route position. New orders restart
      * at step zero after cutting. Older orders continue from their batch's stock steps.
      */
-    public function balances(bool $splitStock = false): Collection
+    public function balances(bool $splitStock = false, ?DashboardScope $scope = null): Collection
     {
         $orders = DB::table('workshop_lines as l')->join('workshop_orders as o', 'o.id', 'l.order_id')
+            ->when($scope, fn ($query) => $scope->demand($query))
             ->whereNull('o.dispatched_at')->selectRaw('l.variant, MIN(l.id) AS sample, SUM(l.quantity) AS quantity')
             ->groupBy('l.variant')->get()->keyBy('variant');
         $lines = DB::table('workshop_lines')->whereIn('id', $orders->pluck('sample'))->get()->keyBy('id');
@@ -378,6 +380,7 @@ class WorkshopStock
                 THEN 'allocated'
             ELSE 'started' END";
         $groups = DB::table('workshop_units as u')->join('workshop_batches as b', 'b.id', 'u.batch_id')
+            ->when($scope, fn ($query) => $scope->units($query))
             ->leftJoin('workshop_lines as l', 'l.id', 'u.line_id')->leftJoin('workshop_orders as o', 'o.id', 'l.order_id')
             ->leftJoin('production_stages as s', 's.id', 'u.stage_id')
             ->where(fn ($q) => $q->whereNotNull('u.line_id')
@@ -390,8 +393,8 @@ class WorkshopStock
             ->groupBy('l.variant', 'b.variant', 'u.location_id', 's.name_ar', 'stock_state')
             ->get()->groupBy('variant');
 
-        $waiting = $this->waiting($orders->keys()->all());
-        $runs = WorkshopBlanks::matchSupply($waiting, reserve: false);
+        $waiting = $this->waiting($orders->keys()->all(), $scope);
+        $runs = WorkshopBlanks::matchSupply($waiting, reserve: false, scope: $scope);
         $pending = [];
         foreach ($waiting as $need) {
             foreach ($runs[$need->id] ?? [] as $stage => $qty) {

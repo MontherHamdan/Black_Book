@@ -1,3 +1,26 @@
+/* Shared admin fonts from Fontsource 6.0.1. Licenses are alongside the WOFF2 files. */
+@font-face {
+  font-family: "Inter";
+  src: url("../assets/fonts/sashes/inter-latin-standard-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Vazirmatn";
+  src: url("../assets/fonts/sashes/vazirmatn-arabic-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  size-adjust: 108%;
+  font-display: swap;
+}
+
+/* The theme sets a separate font for headings and sidebar links. */
+h1, h2, h3, h4, h5, h6,
+.h1, .h2, .h3, .h4, .h5, .h6,
+#sidebar-menu > ul > li > a {
+  font-family: var(--ct-font-sans-serif);
+}
+
 .form-control:focus {
   border-color: rgba(170, 170, 170, 0.3);
   outline: 0;
@@ -12,6 +35,7 @@
 }
 
 :root {
+  --ct-font-sans-serif: "Inter", "Vazirmatn", system-ui, sans-serif;
   --order-primary: #4f46e5;
   /* Indigo */
   --order-primary-soft: #eef2ff;

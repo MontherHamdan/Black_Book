@@ -573,7 +573,33 @@ class OrderInternalNotesHighlightTest extends TestCase
         $this->assertSame(2, $order->fresh()->designer_id);
     }
 
-    public function test_decoration_copy_and_download_use_the_same_artwork_without_the_order_strip(): void
+    public function test_decoration_copy_uses_the_vertical_order_template_before_any_designer_upload(): void
+    {
+        $order = $this->signInSupervisorWithOrderAssignedToAnotherDesigner();
+        $this->createOrderDetailsCatalog();
+        Schema::table('orders', fn (Blueprint $table) => $table->json('additional_image_id')->nullable());
+        $photo = DB::table('user_images')->insertGetId(['image_path' => 'inside.jpg']);
+        $order->update([
+            'username_ar' => 'جمان', 'gift_type' => 'default', 'pages_number' => 150,
+            'additional_image_id' => [$photo], 'book_decorations_id' => 1,
+        ]);
+
+        $page = $this->get(route('orders.show', $order))->assertOk()
+            ->assertSee('js-copy-decoration-svg-btn')->assertSee('js/order-internal-images-svg.js')
+            ->assertDontSee(route('orders.decorationSvg', $order));
+        $ar = new \ArPHP\I18N\Arabic;
+        $expected = strtr(file_get_contents(public_path('svg-templates/book-final-design-temp2.svg')), [
+            '>الاسم<' => '>'.$ar->utf8Glyphs('جمان', 500, false).'<',
+            '>اهداء مخصص<' => '>'.$ar->utf8Glyphs('موحد', 500, false).'<',
+            '>عدد الورق<' => '>١٥٠<',
+            '>عدد الصور<' => '>'.$ar->utf8Glyphs('مع صور (١)', 500, false).'<',
+            '>مع زخرفة<' => '>'.$ar->utf8Glyphs('مزخرف', 500, false).'<',
+        ]);
+        $this->assertSame($expected, $page->viewData('decorationDesignSvg'));
+        $page->assertSee('decorationDesignSvg: '.json_encode($expected, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT), false);
+    }
+
+    public function test_decoration_copy_keeps_order_labels_and_download_only_contains_artwork(): void
     {
         Storage::fake('public');
         $order = $this->signInSupervisorWithOrderAssignedToAnotherDesigner();
@@ -592,7 +618,7 @@ class OrderInternalNotesHighlightTest extends TestCase
         $url = route('orders.decorationSvg', $order);
         $this->get(route('orders.show', $order))->assertOk()
             ->assertSee('js-copy-decoration-svg-btn')->assertSee('js/order-internal-images-svg.js')
-            ->assertSee('decorationSvgUrl: '.json_encode($url), false)
+            ->assertViewHas('decorationDesignSvg', fn ($svg) => str_contains($svg, 'vertical-text') && !str_contains($svg, 'Frame-02'))
             ->assertSee('href="'.$url.'" download', false)->assertDontSee($path);
         $this->get(route('notebook-binding.index'))->assertOk()
             ->assertSee('href="'.$url.'" download', false)->assertDontSee($path);
@@ -615,7 +641,7 @@ class OrderInternalNotesHighlightTest extends TestCase
         $this->createOrderDetailsCatalog();
         $order->update(['book_decorations_id' => 1, 'designer_decoration_file' => 'designer_uploads/art.pdf']);
         $this->get(route('orders.show', $order))->assertOk()
-            ->assertSee('storage/designer_uploads/art.pdf')->assertDontSee('js-copy-decoration-svg-btn');
+            ->assertSee('storage/designer_uploads/art.pdf')->assertSee('js-copy-decoration-svg-btn');
         $url = route('orders.decorationSvg', $order);
         $this->get($url)->assertNotFound();
         $order->update(['designer_decoration_file' => 'designer_uploads/art.svg']);
@@ -641,7 +667,7 @@ class OrderInternalNotesHighlightTest extends TestCase
         Schema::table('orders', fn (Blueprint $table) => $table->json('additional_image_id')->nullable());
         $button = 'aria-label="نسخ SVG للصور الداخلية"';
         $this->get(route('orders.show', $order))->assertOk()
-            ->assertDontSee($button, false)->assertDontSee('js/order-internal-images-svg.js');
+            ->assertDontSee($button, false)->assertSee('js-copy-decoration-svg-btn');
 
         $ids = [];
         foreach (['inside.jpg', 'user_images/second.png'] as $path) {

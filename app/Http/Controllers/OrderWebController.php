@@ -216,7 +216,7 @@ class OrderWebController extends Controller
         $internalImages = $order->additionalImagesFromIds();
         $internalImagesCount = $internalImages ? $internalImages->count() : 0;
 
-        $finalDesignSvg = $this->buildFinalDesignSvg($order, $internalImagesCount);
+        [$finalDesignSvg, $decorationDesignSvg] = $this->buildOrderLabelSvgs($order, $internalImagesCount);
 
         $internalImages = $internalImages->map(function ($img) {
             $img->resolved_url = $this->resolveImageUrl($img->image_path ?? null);
@@ -342,6 +342,7 @@ class OrderWebController extends Controller
             'areas' => $areas,
             'groupWarning' => $groupWarning,
             'finalDesignSvg' => $finalDesignSvg,
+            'decorationDesignSvg' => $decorationDesignSvg,
             'decorationSvgUrl' => $order->designerDecorationSvgUrl(),
         ]);
     }
@@ -2547,16 +2548,9 @@ class OrderWebController extends Controller
         return response()->json(['success' => false, 'message' => $response['message']], 422);
     }
 
-    private function buildFinalDesignSvg(Order $order, int $internalImagesCount): string
+    /** @return array{string, string} Final design and vertical decoration labels for the clipboard. */
+    private function buildOrderLabelSvgs(Order $order, int $internalImagesCount): array
     {
-        $templatePath = public_path('svg-templates/book-final-design.svg');
-
-        if (! file_exists($templatePath)) {
-            return '';
-        }
-
-        $svg = file_get_contents($templatePath);
-
         $dash = 'ـــــــ';
 
         $giftMap = [
@@ -2586,16 +2580,26 @@ class OrderWebController extends Controller
         $ar = new Arabic;
         $shape = fn(string $text): string => $ar->utf8Glyphs($text, 500, false);
 
-        $replacements = [
-            '>الاسفنج<' => '>' . e($shape($order->is_sponge ? 'مع اسفنج' : $dash)) . '<',
+        $common = [
             '>الاسم<' => '>' . e($shape(! empty($order->username_ar) ? $order->username_ar : $dash)) . '<',
-            '>مزخرف<' => '>' . e($shape($order->hasDecoration() ? 'مزخرف' : $dash)) . '<',
-            '>صور<' => '>' . e($shape($internalImagesCount > 0 ? 'مع صور (' . $toArabicNumerals($internalImagesCount) . ')' : $dash)) . '<',
             '>عدد الورق<' => '>' . e($order->pages_number ? $toArabicNumerals($order->pages_number) : $shape($dash)) . '<',
-            '>عبارة مخصصة<' => '>' . e($shape($giftMap[$order->gift_type] ?? $dash)) . '<',
         ];
+        $gift = '>' . e($shape($giftMap[$order->gift_type] ?? $dash)) . '<';
+        $photos = '>' . e($shape($internalImagesCount > 0 ? 'مع صور (' . $toArabicNumerals($internalImagesCount) . ')' : $dash)) . '<';
+        $decoration = '>' . e($shape($order->hasDecoration() ? 'مزخرف' : $dash)) . '<';
 
-        $svg = str_replace(array_keys($replacements), array_values($replacements), $svg);
+        $render = static function (string $template, array $labels) use ($common): string {
+            $path = public_path('svg-templates/'.$template);
+
+            return is_file($path) ? strtr(file_get_contents($path), $common + $labels) : '';
+        };
+
+        $svg = $render('book-final-design.svg', [
+            '>الاسفنج<' => '>' . e($shape($order->is_sponge ? 'مع اسفنج' : $dash)) . '<',
+            '>مزخرف<' => $decoration,
+            '>صور<' => $photos,
+            '>عبارة مخصصة<' => $gift,
+        ]);
 
         // Fix: RTL + right-anchor for long Arabic names
         $svg = str_replace(
@@ -2604,7 +2608,13 @@ class OrderWebController extends Controller
             $svg
         );
 
-        return $svg;
+        $decorationDesignSvg = $render('book-final-design-temp2.svg', [
+            '>اهداء مخصص<' => $gift,
+            '>عدد الصور<' => $photos,
+            '>مع زخرفة<' => $decoration,
+        ]);
+
+        return [$svg, $decorationDesignSvg];
     }
 
     public function decorationSvg(Request $request, Order $order)

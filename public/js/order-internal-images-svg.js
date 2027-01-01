@@ -1,7 +1,7 @@
 (() => {
     'use strict';
 
-    const { orderId, internalImageUrls, decorationSvgUrl } = window.orderShowConfig;
+    const { orderId, internalImageUrls, decorationDesignSvg } = window.orderShowConfig;
     const actions = document.querySelectorAll('.js-copy-internal-images-svg-btn, .js-download-internal-images-svg-btn, .js-copy-decoration-svg-btn');
     const xlink = 'http://www.w3.org/1999/xlink';
 
@@ -42,14 +42,6 @@
         } finally {
             URL.revokeObjectURL(photo.src);
         }
-    }
-
-    async function loadDecorationSvg() {
-        const response = await fetch(decorationSvgUrl, { credentials: 'same-origin', headers: { Accept: 'image/svg+xml' } });
-        if (!response.ok || !response.headers.get('Content-Type')?.startsWith('image/svg+xml')) {
-            throw new Error('تعذّر تحميل الزخرفة. تأكد من رفع ملف SVG يحتوي على الرسم.');
-        }
-        return response.text();
     }
 
     async function buildImagesSvg(progress) {
@@ -126,7 +118,7 @@
 
     async function copySvg(svg, filename) {
         const clipboard = navigator.clipboard;
-        if (clipboard?.write && window.ClipboardItem) {
+        if (typeof svg !== 'string' && clipboard?.write && window.ClipboardItem) {
             // Start the write during the click, before the image requests finish.
             const data = svg.then(text => new Blob([text], { type: 'text/plain' }));
             try {
@@ -138,7 +130,7 @@
             }
         }
 
-        const text = await svg;
+        const text = typeof svg === 'string' ? svg : await svg;
         if (clipboard?.writeText) {
             try {
                 await clipboard.writeText(text);
@@ -181,10 +173,11 @@
         const filename = (decoration ? 'Decoration' : 'InternalImages') + '_Order_' + orderId + '.svg';
         let resetTimer;
         button.addEventListener('click', async () => {
+            if (decoration && !decorationDesignSvg) return;
             clearTimeout(resetTimer);
             actions.forEach(action => { action.disabled = true; });
             button.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i> جاري التجهيز...';
-            const svg = decoration ? loadDecorationSvg() : buildImagesSvg((current, total) => {
+            const svg = decoration ? decorationDesignSvg : buildImagesSvg((current, total) => {
                 button.innerHTML = `<i class="fas fa-spinner fa-spin me-1"></i> ${current} / ${total}`;
             });
             try {

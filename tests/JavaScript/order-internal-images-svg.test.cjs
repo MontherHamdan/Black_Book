@@ -37,7 +37,7 @@ function setup(urls, { http = false, slow = false, decoration = null, download =
         },
     };
     const button = {
-        classList: { contains: name => (!!decoration && name === 'js-copy-decoration-svg-btn')
+        classList: { contains: name => (decoration !== null && name === 'js-copy-decoration-svg-btn')
             || (download && name === 'js-download-internal-images-svg-btn') },
         addEventListener(_, handler) { this.click = handler; },
     };
@@ -75,15 +75,14 @@ function setup(urls, { http = false, slow = false, decoration = null, download =
         constructor(data) { this.data = data; }
     }
     runInNewContext(script, {
-        window: { orderShowConfig: { orderId: 42, internalImageUrls: urls, decorationSvgUrl: '/art' }, ClipboardItem },
+        window: { orderShowConfig: { orderId: 42, internalImageUrls: urls, decorationDesignSvg: decoration }, ClipboardItem },
         document,
-        navigator: http ? {} : { clipboard: { async write([item]) {
+        navigator: http ? {} : { clipboard: { writeText: record, async write([item]) {
             const blob = await item.data['text/plain'];
             record(await blob.text());
         } } },
         fetch: async url => {
             requests.push(url);
-            if (url === '/art') return decoration;
             return url === 'missing' ? new Response(null, { status: 404 })
                 : new Response(url, { headers: { 'Content-Type': 'image/' + url.split('.')[1] } });
         },
@@ -98,26 +97,22 @@ function setup(urls, { http = false, slow = false, decoration = null, download =
     return { button, copies, downloads, errors, listeners, requests };
 }
 
-test('decoration copy uses the downloaded artwork on HTTP and HTTPS, independently of photos and labels', async () => {
-    const artwork = '<svg><path id="name" d="M1 2L3 4"/></svg>';
+test('decoration copy uses the vertical order template without fetching artwork or photos', async () => {
+    const decoration = '<svg><text class="vertical-text" transform="rotate(-90)">١٥٠</text></svg>';
     for (const http of [false, true]) {
-        const decoration = new Response(artwork, { headers: { 'Content-Type': 'image/svg+xml; charset=utf-8' } });
         const { button, requests, copies, errors } = setup(['photo.png'], { http, decoration });
         await button.click();
-        assert.deepEqual(requests, ['/art']);
-        assert.deepEqual(copies, [artwork]);
+        assert.deepEqual(requests, []);
+        assert.deepEqual(copies, [decoration]);
         assert.deepEqual(errors, []);
     }
 });
 
-test('a missing decoration or redirected login page cannot replace the clipboard with labels or HTML', async () => {
-    for (const decoration of [new Response(null, { status: 404 }), new Response('<html>Login</html>')]) {
-        const { button, copies, errors } = setup([], { decoration });
-        await button.click();
-        assert.deepEqual(copies, []);
-        assert.match(errors[0], /الزخرفة/);
-        assert.equal(button.disabled, false);
-    }
+test('a missing decoration template leaves the clipboard alone', async () => {
+    const { button, copies, requests } = setup(['photo.png'], { decoration: '' });
+    await button.click();
+    assert.deepEqual(copies, []);
+    assert.deepEqual(requests, []);
 });
 
 test('copy contains only the photos in order with no space reserved for labels', async () => {

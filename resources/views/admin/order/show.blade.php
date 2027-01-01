@@ -1614,7 +1614,7 @@
                                                 'emptyText' => $isDecorationRequired ? 'لم يتم الرفع بعد (مطلوب 1)' : 'لا توجد زخرفة مطلوبة لهذا الطلب',
                                                 'isMutedEmpty' => !$isDecorationRequired,
                                                 'infoTag' => $isDecorationRequired ? 'الزخرفة مطلوبة' : 'بدون زخرفة',
-                                                'svgButtons' => $decorationSvgUrl ? [
+                                                'svgButtons' => !empty($decorationDesignSvg) ? [
                                                     ['class' => 'btn-dark js-copy-decoration-svg-btn', 'icon' => 'fas fa-copy', 'label' => 'نسخ SVG'],
                                                 ] : [],
                                             ],
@@ -1679,7 +1679,7 @@
                                                             {{ $card['metaBadge']['text'] }}
                                                         </span>
                                                     @endif
-                                                    @if (!empty($card['svgButtons']))
+                                                    @if (!empty($card['svgButtons']) || !empty($card['svgUrl']))
                                                         <div class="d-flex align-items-center gap-2 flex-wrap">
                                                             @foreach ($card['svgButtons'] as $svgBtn)
                                                                 <button type="button"
@@ -3671,7 +3671,7 @@
         window.orderShowConfig = {
             orderId: @json($order->id),
             internalImageUrls: @json($bindingInternalImages->pluck('resolved_url')->values()),
-            decorationSvgUrl: @json($decorationSvgUrl),
+            decorationDesignSvg: @json($decorationDesignSvg),
             csrfToken: '{{ csrf_token() }}',
             updateStatusUrl: '{{ route('orders.updateStatus') }}',
             updateDesignerUrl: '{{ route('orders.updateDesigner') }}',
@@ -3680,7 +3680,7 @@
         };
         window.finalDesignSvg = @json($finalDesignSvg ?? '');
     </script>
-    @if ($decorationSvgUrl || $internalImagesCountBinding > 0)
+    @if (!empty($decorationDesignSvg) || $internalImagesCountBinding > 0)
         <script src="{{ asset('js/order-internal-images-svg.js') }}?v={{ filemtime(public_path('js/order-internal-images-svg.js')) }}" defer></script>
     @endif
 

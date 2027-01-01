@@ -660,7 +660,7 @@ class OrderInternalNotesHighlightTest extends TestCase
         $this->get($url)->assertOk()->assertSee('<!ENTITY label "Logo">', false)->assertSee('&label;', false);
     }
 
-    public function test_internal_images_svg_copies_placement_labels_and_keeps_customer_photos_for_download(): void
+    public function test_internal_images_svg_adds_placement_to_the_complete_decoration_strip_and_keeps_photos_for_download(): void
     {
         $order = $this->signInSupervisorWithOrderAssignedToAnotherDesigner();
         $this->createOrderDetailsCatalog();
@@ -676,10 +676,9 @@ class OrderInternalNotesHighlightTest extends TestCase
         }
         $expectedUrls = [asset('storage/user_images/inside.jpg'), asset('storage/user_images/second.png')];
         $ar = new \ArPHP\I18N\Arabic;
-        $template = file_get_contents(public_path('svg-templates/book-final-design-temp2.svg'));
         foreach ([
-            ['beginning', 'في البداية', 'في البداية'],
-            ['distributed', 'موزعة', 'موزعين'],
+            ['beginning', 'في البداية', 'في بداية الدفتر'],
+            ['distributed', 'موزعة', 'موزعة'],
             [null, null, 'غير محدد'],
         ] as [$placement, $pill, $label]) {
             $order->update([
@@ -690,16 +689,7 @@ class OrderInternalNotesHighlightTest extends TestCase
                 'designer_internal_files' => ['designer_uploads/final.pdf'],
             ]);
 
-            $expected = strtr($template, [
-                '>الاسم<' => '>'.$ar->utf8Glyphs('جمان', 500, false).'<',
-                '>اهداء مخصص<' => '>'.$ar->utf8Glyphs('موحد', 500, false).'<',
-                '>عدد الورق<' => '>١٥٠<',
-                '>عدد الصور<' => '>'.$ar->utf8Glyphs('مع صور (٢)', 500, false).'<',
-                '>مع زخرفة<' => '>'.$ar->utf8Glyphs($label, 500, false).'<',
-            ]);
             $page = $this->get(route('orders.show', $order))->assertOk()
-                ->assertViewHas('internalImagesLabelSvg', $expected)
-                ->assertSee('internalImagesLabelSvg: '.json_encode($expected, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT), false)
                 ->assertSee('aria-label="تنزيل SVG للصور الداخلية"', false)
                 ->assertSee('internalImageUrls: '.json_encode($expectedUrls), false)
                 ->assertSee('js/order-internal-images-svg.js')
@@ -708,7 +698,22 @@ class OrderInternalNotesHighlightTest extends TestCase
                     'id="bindingFaqInternalImages"', 'ملفات التجليد النهائية', 'internal-icon', $button,
                     'js-download-internal-images-svg-btn',
                 ]), false);
-            $this->assertNotSame($expected, $page->viewData('decorationDesignSvg'));
+            $svg = $page->viewData('internalImagesLabelSvg');
+            $page->assertSee('internalImagesLabelSvg: '.json_encode($svg, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT), false);
+            $photos = new \DOMDocument;
+            $decoration = new \DOMDocument;
+            $this->assertTrue($photos->loadXML($svg, LIBXML_NOBLANKS));
+            $this->assertTrue($decoration->loadXML($page->viewData('decorationDesignSvg'), LIBXML_NOBLANKS));
+            $labels = $photos->getElementsByTagName('text');
+            $this->assertCount(6, $labels);
+            $this->assertSame($ar->utf8Glyphs('مع صور (٢)', 500, false), $labels->item(3)->textContent);
+            $this->assertSame($ar->utf8Glyphs($order->hasDecoration() ? 'مزخرف' : 'ـــــــ', 500, false), $labels->item(4)->textContent);
+            $position = $labels->item(5);
+            $this->assertSame($ar->utf8Glyphs($label, 500, false), $position->textContent);
+            $this->assertSame('vertical-text', $position->getAttribute('class'));
+            $this->assertSame('translate(50, 850) rotate(-90)', $position->getAttribute('transform'));
+            $position->parentNode->removeChild($position);
+            $this->assertSame($decoration->C14N(), $photos->C14N());
         }
     }
 

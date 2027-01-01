@@ -2609,25 +2609,26 @@ class OrderWebController extends Controller
             $svg
         );
 
-        $verticalTemplate = $readTemplate('book-final-design-temp2.svg');
-        $verticalLabels = $common + [
+        $decorationDesignSvg = strtr($readTemplate('book-final-design-temp2.svg'), $common + [
             '>اهداء مخصص<' => $gift,
             '>عدد الصور<' => $photos,
-        ];
-        $renderVertical = static fn (string $lastLabel): string =>
-            strtr($verticalTemplate, $verticalLabels + ['>مع زخرفة<' => $lastLabel]);
+            '>مع زخرفة<' => $decoration,
+        ]);
 
         $internalImagesLabelSvg = '';
         if ($internalImagesCount > 0) {
             $placement = match ($order->additional_images_placement) {
-                'beginning' => 'في البداية',
-                'distributed' => 'موزعين',
+                'beginning' => 'في بداية الدفتر',
+                'distributed' => 'موزعة',
                 default => 'غير محدد',
             };
-            $internalImagesLabelSvg = $renderVertical('>' . e($shape($placement)) . '<');
+            // Keep the original strip intact and put placement beside the photo count.
+            $placementText = '<text class="vertical-text" transform="translate(50, 850) rotate(-90)">'
+                . e($shape($placement)) . '</text>';
+            $internalImagesLabelSvg = str_replace('</g>', "    {$placementText}\n    </g>", $decorationDesignSvg);
         }
 
-        return [$svg, $renderVertical($decoration), $internalImagesLabelSvg];
+        return [$svg, $decorationDesignSvg, $internalImagesLabelSvg];
     }
 
     public function decorationSvg(Request $request, Order $order)

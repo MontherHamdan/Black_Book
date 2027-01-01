@@ -4,11 +4,12 @@ const { readFileSync } = require('node:fs');
 const { runInNewContext } = require('node:vm');
 
 const script = readFileSync('public/js/order-internal-images-svg.js', 'utf8');
+const photoLabel = '<svg><text class="vertical-text" transform="rotate(-90)">في البداية</text></svg>';
 
-function setup(urls, { http = false, slow = false, decoration = null, download = false, landscape = false } = {}) {
+function setup(urls, { http = false, slow = false, decoration = null, label = photoLabel, download = false, landscape = false } = {}) {
     const copies = [];
     const downloads = [];
-    const record = text => copies.push(decoration ? text : JSON.parse(text));
+    const record = text => copies.push(text);
     const errors = [];
     const listeners = new Map();
     const requests = [];
@@ -71,22 +72,19 @@ function setup(urls, { http = false, slow = false, decoration = null, download =
         naturalHeight = landscape ? 400 : 800;
         async decode() {}
     }
-    class ClipboardItem {
-        constructor(data) { this.data = data; }
-    }
     runInNewContext(script, {
-        window: { orderShowConfig: { orderId: 42, internalImageUrls: urls, decorationDesignSvg: decoration }, ClipboardItem },
+        window: { orderShowConfig: {
+            orderId: 42, internalImageUrls: urls, internalImagesLabelSvg: label,
+            decorationDesignSvg: decoration ?? '<svg><text>مزخرف</text></svg>',
+        } },
         document,
-        navigator: http ? {} : { clipboard: { writeText: record, async write([item]) {
-            const blob = await item.data['text/plain'];
-            record(await blob.text());
-        } } },
+        navigator: http ? {} : { clipboard: { writeText: record } },
         fetch: async url => {
             requests.push(url);
             return url === 'missing' ? new Response(null, { status: 404 })
                 : new Response(url, { headers: { 'Content-Type': 'image/' + url.split('.')[1] } });
         },
-        URL, Blob, Image, FileReader, ClipboardItem,
+        URL, Blob, Image, FileReader,
         XMLSerializer: class { serializeToString(root) { return JSON.stringify(root); } },
         clearTimeout, setTimeout() {}, Swal: { fire: ({ text, preConfirm }) => {
             if (!preConfirm) return errors.push(text);
@@ -115,17 +113,35 @@ test('a missing decoration template leaves the clipboard alone', async () => {
     assert.deepEqual(requests, []);
 });
 
-test('copy contains only the photos in order with no space reserved for labels', async () => {
+test('photo copy uses only the placement label even if a photo cannot be fetched', async () => {
+    const { button, copies, downloads, requests, errors } = setup(['missing']);
+    await button.click();
+    assert.deepEqual(copies, [photoLabel]);
+    assert.deepEqual(downloads, []);
+    assert.deepEqual(requests, []);
+    assert.deepEqual(errors, []);
+});
+
+test('a missing photo label never copies the decoration or the photos', async () => {
+    const { button, copies, requests } = setup(['photo.png'], { label: '' });
+    await button.click();
+    assert.deepEqual(copies, []);
+    assert.deepEqual(requests, []);
+});
+
+test('download contains only the photos in order with no space reserved for labels', async t => {
     const urls = ['first.jpeg', 'second.png', 'third.jpeg'];
-    const { button, copies, errors } = setup(urls);
+    const { button, copies, downloads, errors } = setup(urls, { download: true });
     await button.click();
     assert.deepEqual(errors, []);
-    assert.equal(copies.length, 1);
-    const { children, width, height } = copies[0];
+    assert.deepEqual(copies, []);
+    assert.equal(downloads.length, 1);
+    t.after(() => URL.revokeObjectURL(downloads[0].href));
+    const { children, width, height, viewBox } = await (await fetch(downloads[0].href)).json();
     assert.equal(children.length, urls.length);
     assert.equal(children[0].x, '0');
     assert.equal(children[0].y, '0');
-    assert.equal(copies[0].viewBox, '0 0 1120 2220');
+    assert.equal(viewBox, '0 0 1120 2220');
     children.forEach((photo, i) => {
         assert.equal(photo.tag, 'image');
         assert.equal(photo['xlink:href'], 'data:image/' + urls[i].split('.')[1] + ';base64,' + Buffer.from(urls[i]).toString('base64'));
@@ -137,17 +153,14 @@ test('copy contains only the photos in order with no space reserved for labels',
     assert.ok(+children[2].y >= +children[0].y + +children[0].height);
 });
 
-test('download matches copy and fits one landscape image exactly', async () => {
+test('download fits one landscape image exactly even without a label template', async () => {
     const urls = ['photo.jpeg'];
-    const copy = setup(urls, { landscape: true });
-    const download = setup(urls, { landscape: true, download: true });
-    await copy.button.click();
+    const download = setup(urls, { landscape: true, download: true, label: '' });
     await download.button.click();
     const [file] = download.downloads;
     assert.equal(file.download, 'InternalImages_Order_42.svg');
     try {
         const svg = await (await fetch(file.href)).json();
-        assert.deepEqual(svg, copy.copies[0]);
         assert.equal(svg.viewBox, '0 0 1100 550');
         assert.deepEqual(svg.children.map(child => child.tag), ['image']);
         assert.equal(svg.children[0].x, '0');
@@ -157,10 +170,10 @@ test('download matches copy and fits one landscape image exactly', async () => {
     }
 });
 
-test('a missing photo identifies its position and prevents a partial clipboard write', async () => {
-    const { button, copies, errors } = setup(['first.jpeg', 'missing', 'third.png']);
+test('a missing photo identifies its position and prevents a partial download', async () => {
+    const { button, downloads, errors } = setup(['first.jpeg', 'missing', 'third.png'], { download: true });
     await button.click();
-    assert.deepEqual(copies, []);
+    assert.deepEqual(downloads, []);
     assert.match(errors[0], /رقم 2/);
     assert.equal(button.disabled, false);
 });
@@ -174,7 +187,7 @@ test('HTTP copies the same SVG as HTTPS without leaving a copy listener behind',
         await local.button.click();
         assert.deepEqual(local.errors, []);
         assert.deepEqual(local.copies, secure.copies);
-        assert.deepEqual(local.requests, urls);
+        assert.deepEqual(local.requests, []);
         assert.equal(local.listeners.size, 0);
         assert.equal(local.button.disabled, false);
     }

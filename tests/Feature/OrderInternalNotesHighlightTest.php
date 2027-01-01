@@ -660,13 +660,14 @@ class OrderInternalNotesHighlightTest extends TestCase
         $this->get($url)->assertOk()->assertSee('<!ENTITY label "Logo">', false)->assertSee('&label;', false);
     }
 
-    public function test_internal_images_svg_uses_customer_photos_for_both_placements_even_without_a_decoration(): void
+    public function test_internal_images_svg_copies_placement_labels_and_keeps_customer_photos_for_download(): void
     {
         $order = $this->signInSupervisorWithOrderAssignedToAnotherDesigner();
         $this->createOrderDetailsCatalog();
         Schema::table('orders', fn (Blueprint $table) => $table->json('additional_image_id')->nullable());
         $button = 'aria-label="نسخ SVG للصور الداخلية"';
         $this->get(route('orders.show', $order))->assertOk()
+            ->assertViewHas('internalImagesLabelSvg', '')
             ->assertDontSee($button, false)->assertSee('js-copy-decoration-svg-btn');
 
         $ids = [];
@@ -674,24 +675,40 @@ class OrderInternalNotesHighlightTest extends TestCase
             $ids[] = DB::table('user_images')->insertGetId(['image_path' => $path]);
         }
         $expectedUrls = [asset('storage/user_images/inside.jpg'), asset('storage/user_images/second.png')];
-        foreach (['beginning' => 'في البداية', 'distributed' => 'موزعة'] as $placement => $label) {
+        $ar = new \ArPHP\I18N\Arabic;
+        $template = file_get_contents(public_path('svg-templates/book-final-design-temp2.svg'));
+        foreach ([
+            ['beginning', 'في البداية', 'في البداية'],
+            ['distributed', 'موزعة', 'موزعين'],
+            [null, null, 'غير محدد'],
+        ] as [$placement, $pill, $label]) {
             $order->update([
+                'username_ar' => 'جمان', 'gift_type' => 'default', 'pages_number' => 150,
                 'additional_image_id' => $ids,
                 'additional_images_placement' => $placement,
                 'book_decorations_id' => $placement === 'distributed' ? 1 : null,
                 'designer_internal_files' => ['designer_uploads/final.pdf'],
             ]);
 
-            $this->get(route('orders.show', $order))->assertOk()
-                ->assertDontSee('internalImagesTemplateSvg')
+            $expected = strtr($template, [
+                '>الاسم<' => '>'.$ar->utf8Glyphs('جمان', 500, false).'<',
+                '>اهداء مخصص<' => '>'.$ar->utf8Glyphs('موحد', 500, false).'<',
+                '>عدد الورق<' => '>١٥٠<',
+                '>عدد الصور<' => '>'.$ar->utf8Glyphs('مع صور (٢)', 500, false).'<',
+                '>مع زخرفة<' => '>'.$ar->utf8Glyphs($label, 500, false).'<',
+            ]);
+            $page = $this->get(route('orders.show', $order))->assertOk()
+                ->assertViewHas('internalImagesLabelSvg', $expected)
+                ->assertSee('internalImagesLabelSvg: '.json_encode($expected, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT), false)
                 ->assertSee('aria-label="تنزيل SVG للصور الداخلية"', false)
                 ->assertSee('internalImageUrls: '.json_encode($expectedUrls), false)
                 ->assertSee('js/order-internal-images-svg.js')
-                ->assertSeeInOrder([
-                    'aria-controls="bindingFaqInternalImages"', $label, '</button>', $button,
+                ->assertSeeInOrder(array_filter([
+                    'aria-controls="bindingFaqInternalImages"', $pill, '</button>', $button,
                     'id="bindingFaqInternalImages"', 'ملفات التجليد النهائية', 'internal-icon', $button,
                     'js-download-internal-images-svg-btn',
-                ], false);
+                ]), false);
+            $this->assertNotSame($expected, $page->viewData('decorationDesignSvg'));
         }
     }
 

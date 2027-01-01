@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\InventorySashes\Product;
 use App\Models\Setting;
 use App\Services\InventorySashes\WorkshopBlanks;
+use App\Services\InventorySashes\WorkshopLineDetails;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -63,13 +64,41 @@ class SashGraduationWearController extends Controller
                 ]),
             ]),
             'questions' => $product->questions->map(fn ($question) => $question->only('id', 'prompt')),
-            'detailed_questions' => $product->detailedQuestions->map(fn ($question) => $question->only(
-                'id', 'prompt', 'answer_type', 'is_required', 'show_when_value_id', 'is_placement'
-            ) + [
-                'suggestions' => array_values(array_filter(array_map('trim', explode("\n", $question->suggestions ?? '')), 'strlen')),
-                'illustration_url' => $question->illustration_path ? $url('questions', $question->id) : null,
-            ]),
+            'detailed_questions' => $this->detailedQuestions($product, $url),
         ];
+    }
+
+    private function detailedQuestions(Product $product, callable $url): array
+    {
+        $questions = $product->detailedQuestions->map(fn ($question) => $question->only(
+            'id', 'prompt', 'answer_type', 'is_required', 'show_when_value_id', 'is_placement'
+        ) + [
+            'suggestions' => array_values(array_filter(array_map('trim', explode("\n", $question->suggestions ?? '')), 'strlen')),
+            'illustration_url' => $question->illustration_path ? $url('questions', $question->id) : null,
+        ]);
+        if ($product->wear_kind !== 'sash') {
+            return $questions->all();
+        }
+
+        // Present one field per side without changing the catalog IDs used by earlier orders.
+        $placements = $questions->where('is_placement', true)->pluck('id', 'prompt');
+        $fields = $questions->keyBy('id')->all();
+        foreach (['يمين', 'يسار'] as $side) {
+            $front = $placements->get($side.' بالطول');
+            $cross = $placements->get($side.' بالعرض');
+            if (! $front) {
+                continue;
+            }
+            $fields[$front]['prompt'] = WorkshopLineDetails::side($fields[$front]['prompt'], storefront: true);
+            if ($cross && ! $fields[$cross]['is_required'] && $fields[$cross]['show_when_value_id'] === $fields[$front]['show_when_value_id']) {
+                $fields[$front]['suggestions'] = array_values(array_unique(array_merge(
+                    $fields[$front]['suggestions'], $fields[$cross]['suggestions']
+                )));
+                unset($fields[$cross]);
+            }
+        }
+
+        return array_values($fields);
     }
 
     public function image(int $product): Response

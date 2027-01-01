@@ -7,6 +7,7 @@ use App\Models\Order;
 use App\Models\User;
 use App\Support\CustomerPhone;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
 use Tests\Support\CustomDesignTestSchema;
@@ -20,9 +21,49 @@ class CustomerAccountTest extends TestCase
     {
         parent::setUp();
         $this->createDesignTestSchema();
+        Schema::create('workshop_orders', function ($table) {
+            $table->id();
+            $table->unsignedBigInteger('created_by')->nullable();
+            $table->timestamp('created_at');
+            $table->string('status')->default('collect');
+            $table->boolean('is_group')->default(false);
+            $table->unsignedInteger('subtotal_cents')->default(1100);
+            $table->unsignedInteger('discount_cents')->default(100);
+        });
+        (require database_path('migrations/2027_01_01_180000_link_workshop_orders_to_customers.php'))->up();
         foreach (['book_designs', 'book_decorations', 'universities', 'majors'] as $table) {
             Schema::table($table, fn ($blueprint) => $blueprint->softDeletes());
         }
+    }
+
+    public function test_books_and_wear_share_one_paginated_timeline_even_with_identical_ids(): void
+    {
+        $created = $this->postJson('/api/v1/orders', $this->payload())->assertCreated();
+        $this->token($created->json('customer_token'));
+        $book = Order::firstOrFail();
+        Schema::create('products', function ($table) {
+            $table->id();
+            $table->string('name');
+        });
+        Schema::create('workshop_lines', function ($table) {
+            $table->unsignedBigInteger('id');
+            $table->unsignedBigInteger('order_id');
+            $table->unsignedBigInteger('product_id');
+            $table->unsignedInteger('quantity');
+            $table->unsignedInteger('unit_cents');
+        });
+        DB::table('products')->insert(['id' => 1, 'name' => 'وشاح']);
+        for ($i = 0; $i < 12; $i++) {
+            $id = $book->id + $i;
+            DB::table('workshop_orders')->insert(['id' => $id, 'customer_id' => $book->customer_id,
+                'created_at' => $book->created_at->addMinutes($i + 1)]);
+            DB::table('workshop_lines')->insert(['id' => $id, 'order_id' => $id, 'product_id' => 1, 'quantity' => 1, 'unit_cents' => 1100]);
+        }
+        $this->getJson('/api/v1/customer/orders')->assertOk()->assertJsonCount(12, 'data')
+            ->assertJsonPath('total', 13)->assertJsonPath('data.0.id', $book->id + 11)
+            ->assertJsonPath('data.11.ref', 'wear-'.$book->id)->assertJsonPath('data.11.total', 10);
+        $this->getJson('/api/v1/customer/orders?page=2')->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $book->id)->assertJsonMissingPath('data.0.ref');
     }
 
     private function payload(array $extra = []): array

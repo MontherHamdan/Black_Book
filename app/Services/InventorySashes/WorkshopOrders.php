@@ -150,7 +150,9 @@ class WorkshopOrders
         abort_unless($web || $user->isAdmin() || $staff?->sales, 403);
         $previous = DB::table('workshop_orders')->where('submission', $input['submission'])->lockForUpdate()->first();
         if ($previous) {
-            abort_unless($previous->created_by === $user?->id && (! $web || $previous->phone === $input['phone']), 403);
+            abort_unless($previous->created_by === $user?->id && (! $web || (
+                $previous->phone === $input['phone'] && $previous->customer_id === ($input['customer_id'] ?? null)
+            )), 403);
 
             return $previous->id;
         }
@@ -173,7 +175,9 @@ class WorkshopOrders
                 'discount_code_id' => $code?->id, 'is_group' => $group, 'coupon' => $code?->discount_code,
             ];
         }
-        if (! $web) {
+        if ($web) {
+            $meta['customer_id'] = $input['customer_id'] ?? null;
+        } else {
             $meta['second_phone'] = $input['second_phone'] ?? null;
             if ($setId) {
                 $meta['order_set_id'] = $setId;
@@ -303,7 +307,7 @@ class WorkshopOrders
                 $details[] = $group->name.' • '.$value->name;
             }
         }
-        $simple = ! $web && $product->wear_kind === 'sash' && ! $product->detailedQuestions
+        $simple = $product->wear_kind === 'sash' && ! $product->detailedQuestions
             ->contains(fn ($q) => str_contains($q->prompt, 'بالعرض') && filled($line['answers'][$q->id] ?? null));
         foreach ($product->detailedQuestions as $question) {
             if ($plain && ($question->is_placement || $question->answer_type === 'image' && ! $question->is_required)) {
@@ -313,6 +317,7 @@ class WorkshopOrders
                 continue;
             }
             $value = $line['answers'][$question->id] ?? null;
+            $prompt = $simple ? WorkshopLineDetails::side($question->prompt, $web) : $question->prompt;
             $allowsImage = in_array($question->answer_type, ['image', 'both']);
             $image = $path && $allowsImage;
             if (isset($line['images'][$question->id]) && $allowsImage) {
@@ -330,11 +335,11 @@ class WorkshopOrders
             if ($checkout && $question->is_required && $question->answer_type === 'both') {
                 WorkshopStock::check($image && filled($value), 'أكمل النص والصورة لحقل '.$question->prompt);
             }
-            WorkshopStock::check(! $question->is_required || $image || ($question->answer_type !== 'image' && filled($value)), 'أكمل حقل '.$question->prompt);
+            WorkshopStock::check(! $question->is_required || $image || ($question->answer_type !== 'image' && filled($value)), 'أكمل حقل '.$prompt);
             if (filled($value) && $question->answer_type !== 'image') {
                 WorkshopStock::check($question->answer_type !== 'number' || (is_numeric($value) && $value > 0), 'تحقق من '.$question->prompt);
                 $answers[$question->id] = $value;
-                $details[] = ($simple ? WorkshopLineDetails::side($question->prompt) : $question->prompt).' • '.$value;
+                $details[] = $prompt.' • '.$value;
             }
         }
 

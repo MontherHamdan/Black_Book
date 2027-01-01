@@ -1,7 +1,7 @@
 (() => {
     'use strict';
 
-    const { orderId, internalImageUrls, decorationDesignSvg } = window.orderShowConfig;
+    const { orderId, internalImageUrls, internalImagesLabelSvg, decorationDesignSvg } = window.orderShowConfig;
     const actions = document.querySelectorAll('.js-copy-internal-images-svg-btn, .js-download-internal-images-svg-btn, .js-copy-decoration-svg-btn');
     const xlink = 'http://www.w3.org/1999/xlink';
 
@@ -96,8 +96,7 @@
         return new XMLSerializer().serializeToString(svg);
     }
 
-    // HTTP development hosts lack navigator.clipboard. Use the native copy
-    // event without rendering a potentially very large SVG in a text field.
+    // HTTP development hosts lack navigator.clipboard. Use the native copy event.
     function copyWithEvent(text) {
         let supplied = false;
         const onCopy = event => {
@@ -116,27 +115,14 @@
         }
     }
 
-    async function copySvg(svg, filename) {
+    async function copySvg(text, filename) {
         const clipboard = navigator.clipboard;
-        if (typeof svg !== 'string' && clipboard?.write && window.ClipboardItem) {
-            // Start the write during the click, before the image requests finish.
-            const data = svg.then(text => new Blob([text], { type: 'text/plain' }));
-            try {
-                await clipboard.write([new ClipboardItem({ 'text/plain': data })]);
-                return true;
-            } catch {
-                // Surface any image error before trying a different copy method.
-                await data;
-            }
-        }
-
-        const text = typeof svg === 'string' ? svg : await svg;
         if (clipboard?.writeText) {
             try {
                 await clipboard.writeText(text);
                 return true;
             } catch {
-                // The browser may require another click after a long download.
+                // Try the native copy event if clipboard access was denied.
             }
         }
         if (copyWithEvent(text)) return true;
@@ -170,20 +156,21 @@
         const original = button.innerHTML;
         const download = button.classList.contains('js-download-internal-images-svg-btn');
         const decoration = button.classList.contains('js-copy-decoration-svg-btn');
-        const filename = (decoration ? 'Decoration' : 'InternalImages') + '_Order_' + orderId + '.svg';
+        const labelSvg = decoration ? decorationDesignSvg : internalImagesLabelSvg;
+        const labelFilename = (decoration ? 'Decoration' : 'InternalImagesInfo') + '_Order_' + orderId + '.svg';
         let resetTimer;
         button.addEventListener('click', async () => {
-            if (decoration && !decorationDesignSvg) return;
+            if (!download && !labelSvg) return;
             clearTimeout(resetTimer);
             actions.forEach(action => { action.disabled = true; });
             button.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i> جاري التجهيز...';
-            const svg = decoration ? decorationDesignSvg : buildImagesSvg((current, total) => {
-                button.innerHTML = `<i class="fas fa-spinner fa-spin me-1"></i> ${current} / ${total}`;
-            });
             try {
                 if (download) {
-                    downloadSvg(await svg, filename);
-                } else if (!await copySvg(svg, filename)) {
+                    const photos = await buildImagesSvg((current, total) => {
+                        button.innerHTML = `<i class="fas fa-spinner fa-spin me-1"></i> ${current} / ${total}`;
+                    });
+                    downloadSvg(photos, `InternalImages_Order_${orderId}.svg`);
+                } else if (!await copySvg(labelSvg, labelFilename)) {
                     button.innerHTML = original;
                     return;
                 }

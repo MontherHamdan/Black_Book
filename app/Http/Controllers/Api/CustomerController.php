@@ -7,6 +7,7 @@ use App\Models\Customer;
 use App\Models\Order;
 use App\Models\UserImage;
 use App\Services\CustomerAccountService;
+use App\Services\InventorySashes\CustomerWearOrders;
 use App\Support\CustomerPhone;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -111,12 +112,36 @@ class CustomerController extends Controller
         ];
     }
 
-    public function orders()
+    public function orders(CustomerWearOrders $wear)
     {
-        $orders = $this->customer()->orders()->with(['bookType', 'discountCode.plan'])->latest('id')->paginate(12);
-        $orders->getCollection()->transform(fn ($order) => $this->summary($order));
+        $customer = $this->customer();
+        // Paginate the combined timeline first. Each table has its own ID sequence.
+        $timeline = $customer->orders()->selectRaw("id, created_at, 'book' as kind")->toBase()
+            ->unionAll($wear->ownedBy($customer)->selectRaw("id, created_at, 'wear' as kind"));
+        $orders = DB::query()->fromSub($timeline, 'timeline')
+            ->orderByDesc('created_at')->orderByDesc('id')->orderByDesc('kind')->paginate(12);
+        $rows = $orders->getCollection();
+        $books = $customer->orders()->with(['bookType', 'discountCode.plan'])
+            ->whereIn('id', $rows->where('kind', 'book')->pluck('id'))->get()->keyBy('id');
+        $clothes = $wear->summaries($customer, $rows->where('kind', 'wear')->pluck('id'));
+        $orders->setCollection($rows->map(function ($row) use ($books, $clothes) {
+            if ($row->kind === 'wear') {
+                return $clothes->get($row->id);
+            }
+            $book = $books->get($row->id);
+
+            return $book ? $this->summary($book) : null;
+        })->filter()->values());
 
         return response()->json($orders);
+    }
+
+    public function wearOrder(CustomerWearOrders $wear, int $id)
+    {
+        $order = $wear->summaries($this->customer(), collect([$id]), withDetails: true)->first();
+        abort_unless($order, 404);
+
+        return response()->json(['order' => $order]);
     }
 
     public function show(Request $request, $id)

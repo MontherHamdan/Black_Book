@@ -163,6 +163,7 @@ Route::prefix('v1/customer')->group(function () {
         Route::put('/password', [\App\Http\Controllers\Api\CustomerController::class, 'password'])->middleware('throttle:5,1');
         Route::post('/logout', [\App\Http\Controllers\Api\CustomerController::class, 'logout']);
         Route::get('/orders', [\App\Http\Controllers\Api\CustomerController::class, 'orders']);
+        Route::get('/orders/wear-{id}', [\App\Http\Controllers\Api\CustomerController::class, 'wearOrder'])->whereNumber('id');
         Route::get('/orders/{id}', [\App\Http\Controllers\Api\CustomerController::class, 'show'])->whereNumber('id');
         Route::get('/orders/{id}/edit-options', [\App\Http\Controllers\Api\CustomerOrderEditController::class, 'options'])->whereNumber('id');
         Route::post('/orders/{id}/quote', [\App\Http\Controllers\Api\CustomerOrderEditController::class, 'quote'])->whereNumber('id')->middleware('throttle:30,1');

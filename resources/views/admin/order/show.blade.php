@@ -3671,6 +3671,7 @@
         window.orderShowConfig = {
             orderId: @json($order->id),
             internalImageUrls: @json($bindingInternalImages->pluck('resolved_url')->values()),
+            internalImagesLabelSvg: @json($internalImagesLabelSvg),
             decorationDesignSvg: @json($decorationDesignSvg),
             csrfToken: '{{ csrf_token() }}',
             updateStatusUrl: '{{ route('orders.updateStatus') }}',

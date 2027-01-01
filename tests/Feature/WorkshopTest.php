@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\DiscountCode;
+use App\Models\Customer;
 use App\Models\InventorySashes\Product;
 use App\Models\Plan;
 use App\Models\User;
@@ -77,6 +78,7 @@ class WorkshopTest extends TestCase
             }
         }
         $this->seed(InventorySashesSeeder::class);
+        (require database_path('migrations/2027_01_01_180000_link_workshop_orders_to_customers.php'))->up();
         $this->seed(WorkshopSeeder::class);
         $this->stages = DB::table('production_stages')->pluck('id', 'code');
         $this->shelf = DB::table('workshop_locations')->where('kind', 'plain')->value('id');
@@ -1221,27 +1223,33 @@ class WorkshopTest extends TestCase
         $this->assertDatabaseHas('workshop_orders', ['id' => 2, 'coupon' => null, 'discount_cents' => 0]);
     }
 
-    public function test_sash_has_four_front_texts_one_trim_and_writing_color_and_a_royal_only_back(): void
+    public function test_sash_has_one_text_per_side_one_trim_and_writing_color_and_a_royal_only_back(): void
     {
         $this->checkoutDirectory();
         $catalog = $this->getJson(self::CHECKOUT.'?customization=1')->assertOk()->json('data.0');
         $questions = collect($catalog['detailed_questions'])->where('is_placement', true)->keyBy('prompt');
-        $this->assertSame(['يمين بالطول', 'يسار بالطول', 'يمين بالعرض', 'يسار بالعرض', 'من الخلف'], $questions->keys()->all());
-        $this->assertCount(4, $questions->whereNull('show_when_value_id'));
+        $this->assertSame(['من اليمين', 'من اليسار', 'من الخلف'], $questions->keys()->all());
+        $this->assertCount(2, $questions->whereNull('show_when_value_id'));
+        $this->assertTrue($questions['من اليمين']['is_required']);
+        $this->assertFalse($questions['من اليسار']['is_required']);
+        $this->assertContains('الخريج', $questions['من اليمين']['suggestions']);
+        $this->assertContains('الحمد لله حتى يبلغ الحمد منتهاه', $questions['من اليمين']['suggestions']);
+        $this->assertContains('SE', $questions['من اليسار']['suggestions']);
+        $this->assertSame('image', $catalog['detailed_questions'][3]['answer_type']);
         $this->assertSame('لون الأطراف والكتابة', $catalog['option_groups'][0]['name']);
         $type = $this->sash->optionGroups->firstWhere('name', 'نوع الوشاح');
         $royal = $type->values->firstWhere('name', 'ملكي')->id;
         $this->assertSame($royal, $questions['من الخلف']['show_when_value_id']);
         $input = ['code' => null, 'delivery_target' => 'home', 'governorate_id' => 1, 'city_id' => 1, 'area_id' => 1] + $this->webOrder();
-        foreach (['يمين بالطول' => 'أحمد محمد', 'يمين بالعرض' => '2026', 'يسار بالطول' => 'هندسة البرمجيات',
-            'يسار بالعرض' => 'SE', 'من الخلف' => 'كلمة خلفية'] as $label => $text) {
+        foreach (['من اليمين' => 'أحمد محمد', 'من اليسار' => 'هندسة البرمجيات', 'من الخلف' => 'كلمة خلفية'] as $label => $text) {
             $input['lines'][0]['answers'][$questions[$label]['id']] = $text;
         }
         $this->postJson(self::CHECKOUT.'/orders', $input)->assertCreated()->assertJsonPath('total_cents', 700);
         $this->get(route('workshop.order', 1))->assertOk()->assertSee('أحمد محمد')->assertSee('هندسة البرمجيات')
-            ->assertSee('2026')->assertSee('SE')->assertDontSee('كلمة خلفية');
+            ->assertDontSee('بالطول')->assertDontSee('بالعرض')->assertDontSee('كلمة خلفية');
+        $this->assertStringContainsString("من اليمين • أحمد محمد\nمن اليسار • هندسة البرمجيات", DB::table('workshop_lines')->find(1)->details);
         $form = $this->get(route('workshop.order.edit', 1))->assertOk();
-        $this->assertCount(4, $form->viewData('initialLines')[0]['answers']);
+        $this->assertCount(2, $form->viewData('initialLines')[0]['answers']);
         $input['lines'][0]['id'] = 1;
         $input['lines'][0]['options'][$type->id] = $royal;
         $input['customer'] = $input['full_name'];
@@ -1254,6 +1262,38 @@ class WorkshopTest extends TestCase
         $input['expected_cents'] = 700;
         $this->put(route('workshop.order.update', 1), $input)->assertSessionHasNoErrors();
         $this->assertStringNotContainsString('كلمة خلفية', DB::table('workshop_lines')->find(1)->details);
+    }
+
+    public function test_storefront_sash_note_is_saved_as_workshop_instructions_outside_embroidery_answers(): void
+    {
+        $this->checkoutDirectory();
+        $input = $this->webOrder();
+        $input['lines'][0]['details'] = str_repeat('ن', 4001);
+        $this->postJson(self::CHECKOUT.'/orders', $input)->assertJsonValidationErrors('lines.0.details');
+
+        $note = "الشعار فوق الاسم\nبخط صغير";
+        $input['lines'][0]['details'] = $note;
+        $this->post(self::CHECKOUT.'/orders', $input, ['Accept' => 'application/json'])
+            ->assertCreated()->assertJsonPath('total_cents', 700);
+        $this->get(route('workshop.order', 1))->assertOk()->assertSee('ملاحظات التنفيذ')->assertSee($note);
+        $line = $this->get(route('workshop.order.edit', 1))->assertOk()->viewData('initialLines')[0];
+        $this->assertSame($note, $line['details']);
+        $this->assertSame($input['lines'][0]['answers'], $line['answers']);
+    }
+
+    public function test_existing_sash_orders_keep_separate_horizontal_texts_when_viewed_and_edited(): void
+    {
+        $this->checkoutDirectory();
+        $input = $this->webOrder();
+        $placements = $this->sash->detailedQuestions->pluck('id', 'prompt');
+        $input['lines'][0]['answers'] = [
+            $placements['يمين بالطول'] => 'أحمد محمد', $placements['يسار بالطول'] => 'هندسة البرمجيات',
+            $placements['يمين بالعرض'] => '2026', $placements['يسار بالعرض'] => 'SE',
+        ];
+        $this->postJson(self::CHECKOUT.'/orders', $input)->assertCreated();
+        $this->get(route('workshop.order', 1))->assertOk()->assertSee('يمين بالعرض')->assertSee('يسار بالعرض');
+        $line = $this->get(route('workshop.order.edit', 1))->assertOk()->viewData('initialLines')[0];
+        $this->assertEquals($input['lines'][0]['answers'], $line['answers']);
     }
 
     public function test_sash_catalog_upgrade_preserves_the_original_order_without_guessing_a_side(): void
@@ -2374,6 +2414,8 @@ class WorkshopTest extends TestCase
         });
         Schema::create('orders', function (Blueprint $t) {
             $t->id();
+            $t->unsignedBigInteger('customer_id')->nullable();
+            $t->timestamp('created_at')->nullable();
             $t->unsignedBigInteger('discount_code_id');
             $t->string('status')->nullable();
             $t->softDeletes();
@@ -2587,6 +2629,54 @@ class WorkshopTest extends TestCase
         return ['submission' => (string) Str::uuid(), 'full_name' => 'خريج تجريبي', 'phone' => '+962790000000',
             'payment_method' => 'cod', 'delivery_target' => 'group', 'code' => 'GRAD', 'expected_cents' => $expected,
             'lines' => [$this->spec + ['quantity' => 1]]];
+    }
+
+    public function test_wear_checkout_and_tracking_are_scoped_to_the_signed_in_customer_not_the_recipient(): void
+    {
+        $this->checkoutDirectory();
+        (require database_path('migrations/2019_12_14_000001_create_personal_access_tokens_table.php'))->up();
+        $owner = Customer::create(['name' => 'المشتري', 'phone' => '0791111111', 'password' => bcrypt('password')]);
+        $recipient = Customer::create(['name' => 'المستلم', 'phone' => '0790000000', 'password' => bcrypt('password')]);
+        $login = function (?Customer $customer) {
+            \Illuminate\Support\Facades\Auth::forgetGuards();
+            $this->withHeader('Authorization', $customer ? 'Bearer '.$customer->createToken('customer')->plainTextToken : 'Bearer expired');
+        };
+        $checkout = self::CHECKOUT.'/orders';
+        $api = '/api/v1/customer/orders';
+        $input = $this->webOrder() + ['customer_id' => $recipient->id];
+        $login(null);
+        $this->postJson($checkout, $input)->assertUnauthorized();
+        $this->assertDatabaseCount('workshop_orders', 0);
+        $login($owner);
+        $result = $this->postJson($checkout, $input)->assertCreated();
+        $id = $result->json('order_id');
+        $ref = 'wear-'.$id;
+        $result->assertJsonPath('account_ref', $ref);
+        $this->assertDatabaseHas('workshop_orders', ['id' => $id, 'customer_id' => $owner->id]);
+        $this->postJson($checkout, $input)->assertCreated()->assertJsonPath('order_id', $id);
+        $this->assertDatabaseCount('workshop_orders', 1);
+        $this->getJson($api)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.ref', $ref)
+            ->assertJsonPath('data.0.product', $this->sash->name)->assertJsonPath('data.0.total', 7)
+            ->assertJsonPath('data.0.group_pricing.locked', false)->assertJsonMissingPath('data.0.details');
+        $this->getJson("$api/$ref")->assertOk()->assertJsonPath('order.details.items.0.name', $this->sash->name)
+            ->assertJsonPath('order.details.delivery_target', 'group')->assertJsonPath('order.details.address', null)
+            ->assertJsonMissingPath('order.destination')->assertJsonMissingPath('order.submission')
+            ->assertJsonMissingPath('order.details.items.0.details')->assertJsonMissingPath('order.commission_fils');
+        $this->getJson("$api/$ref/invoice")->assertNotFound();
+        $login($recipient);
+        $this->getJson($api)->assertOk()->assertJsonCount(0, 'data');
+        $this->getJson("$api/$ref")->assertNotFound();
+        $this->postJson($checkout, $input)->assertForbidden();
+        $this->assertDatabaseHas('workshop_orders', ['id' => $id, 'customer_id' => $owner->id]);
+    }
+
+    public function test_guest_wear_checkout_does_not_assign_ownership_by_phone_or_an_input_id(): void
+    {
+        $this->checkoutDirectory();
+        $customer = Customer::create(['name' => 'خريج تجريبي', 'phone' => '0790000000', 'password' => bcrypt('password')]);
+        $result = $this->postJson(self::CHECKOUT.'/orders', $this->webOrder() + ['customer_id' => $customer->id]);
+        $result->assertCreated()->assertJsonPath('account_ref', null);
+        $this->assertDatabaseHas('workshop_orders', ['id' => $result->json('order_id'), 'customer_id' => null]);
     }
 
     public function test_shipment_dialog_contains_only_approved_members_and_uses_frozen_prices_and_address(): void

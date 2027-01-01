@@ -7,11 +7,11 @@ use App\Models\InventorySashes\Product;
 class WorkshopLineDetails
 {
     /** Keep catalog IDs and historical storefront artwork intact. */
-    public static function side(string $prompt): string
+    public static function side(string $prompt, bool $storefront = false): string
     {
         return match ($prompt) {
-            'يمين بالطول', 'من اليمين' => 'يمين',
-            'يسار بالطول', 'من الشمال' => 'شمال',
+            'يمين بالطول', 'من اليمين' => $storefront ? 'من اليمين' : 'يمين',
+            'يسار بالطول', 'من الشمال', 'من اليسار' => $storefront ? 'من اليسار' : 'شمال',
             default => $prompt,
         };
     }

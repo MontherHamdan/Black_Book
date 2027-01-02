@@ -48,7 +48,7 @@ final class WorkshopBlanks
 
     public static function physicalOptions(Product $product, array $options, array $answers): array
     {
-        // Embroidery on a cap changes its future route, not the sewn blank.
+        // The completed stages must also match the start of the order's route.
         foreach ($product->optionGroups as $group) {
             if (self::embroideryOption($group)) {
                 unset($options[$group->id]);

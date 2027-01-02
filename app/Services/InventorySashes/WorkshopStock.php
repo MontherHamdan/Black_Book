@@ -56,6 +56,12 @@ class WorkshopStock
             || preg_match('/^(?:مرحلة\s+)?(?:ال)?قص\b/u', trim($stage->name_ar));
     }
 
+    /** In supervised production cap sewing follows reservation, including for plain orders. */
+    public static function perOrder(Product $product, object $stage): bool
+    {
+        return $stage->per_order || ($product->wear_kind === 'cap' && WorkshopBlanks::sewing($stage));
+    }
+
     public function recipe(Product $product, array $spec, bool $allowUnconfigured = false, bool $legacy = false): array
     {
         $selfService = ! $legacy && config('workshop.self_service', true);
@@ -72,7 +78,7 @@ class WorkshopStock
                 continue;
             }
             self::check((bool) $stage->is_active, 'المرحلة غير مفعّلة في مسار المنتج: '.$stage->name_ar);
-            if (! $selfService && ! $stage->per_order) {
+            if (! $selfService && ! self::perOrder($product, $stage)) {
                 self::check($stock === count($recipe), 'رتّب مراحل المخزون قبل مراحل تخصيص الطلب في مسار المنتج.');
                 $stock++;
             }

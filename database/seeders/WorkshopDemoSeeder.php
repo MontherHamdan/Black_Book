@@ -409,7 +409,7 @@ class WorkshopDemoSeeder extends Seeder
             ['على الجنب' => 'سلمى', 'من الأعلى' => 'دفعة '.now()->year, 'من الداخل' => 'شكرًا أمي']);
         $this->order('sales1', 'سلمى محمود', [$cap], 'طلب مساعدة بانتظار المتابعة');
         $batch = $this->batch($cap);
-        $this->complete($batch, 'sew1');
+        $this->complete($batch, 'cut1');
         $this->work->help($this->assign($batch, 'plan1') + ['question' => 'هل نطرّز سلمى فقط على الجنب أم نضيف اسم العائلة؟'],
             $this->users['plan1']->id);
 
@@ -433,20 +433,20 @@ class WorkshopDemoSeeder extends Seeder
         $this->order('sales2', 'مريم حسن', [$american, $round], 'قطعتان على رف م بانتظار التجميع');
         foreach ([$american, $round] as $line) {
             $batch = $this->batch($line);
+            $this->complete($batch, 'cut2');
             if ($line === $american) {
-                $this->complete($batch, 'cut2');
+                $this->complete($batch, 'sew1');
             }
-            $this->complete($batch, 'sew1');
             $this->complete($batch, 'plan2');
             $this->complete($batch, 'emb2', shelf: 'م');
-            $this->complete($batch, 'pack2', shelf: 'م');
+            $this->complete($batch, $line === $american ? 'pack2' : 'sew1', shelf: 'م');
         }
 
         $plain = $this->item('cap', null, ['شكل الطاقية' => 'مدور', 'التطريز' => 'سادة']);
         $delivery = $this->order('sales1', 'زياد أنور', [$plain], 'مجمّع وجاهز للخروج للتوصيل');
         $batch = $this->batch($plain);
+        $this->complete($batch, 'cut2');
         $this->complete($batch, 'sew2');
-        $this->complete($batch, 'pack1');
         $this->pick($delivery, 'collect1');
 
         $green = $this->item('robe', 'أخضر', [], ['الطول (سم)' => '165', 'الوزن (كغ)' => '60']);
@@ -458,8 +458,8 @@ class WorkshopDemoSeeder extends Seeder
 
         $finished = $this->order('sales1', 'هاشم عيسى', [$plain], 'مثال لطلب خرج للتوصيل');
         $batch = $this->batch($plain);
+        $this->complete($batch, 'cut1');
         $this->complete($batch, 'sew1');
-        $this->complete($batch, 'pack1');
         $this->pick($finished, 'collect2');
         app(WorkshopDelivery::class)->dispatch($finished, $this->users['delivery2']->id);
 

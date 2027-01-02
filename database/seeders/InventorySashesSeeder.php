@@ -224,7 +224,7 @@ class InventorySashesSeeder extends Seeder
                     ], ['على الجنب', 'من الأعلى', 'من الداخل']),
                     ['prompt' => 'صورة أو شعار للطاقية', 'answer_type' => 'image', 'show_when' => 'new-1-1'],
                 ],
-                'stages' => ['sew' => ['card' => '1', 'robe_fabric' => '0.25'], 'pack' => ['bag' => '1']],
+                'stages' => ['cut' => [], 'sew' => ['card' => '1', 'robe_fabric' => '0.25']],
             ],
             'american_sash' => [
                 'name' => 'الوشاح الأمريكي', 'description' => 'قطعة مثلثة فوق الوشاح',

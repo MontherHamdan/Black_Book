@@ -33,7 +33,7 @@ class WorkshopSeeder extends Seeder
             foreach (Product::whereIn('demo_key', ['sash', 'american_sash', 'cap'])->lockForUpdate()->get() as $product) {
                 $recipe = ProductRecipe::read($product);
                 $cap = $product->demo_key === 'cap';
-                $expected = $cap ? [$stages['DEMO-SEW'], $stages['DEMO-PACK']]
+                $expected = $cap ? [$stages['DEMO-CUT'], $stages['DEMO-SEW']]
                     : [$stages['DEMO-CUT'], $stages['DEMO-SEW'], $stages['DEMO-EMBROIDERY'], $stages['DEMO-PACK']];
                 if (array_column($recipe, 'stage_id') !== $expected || DB::table('workshop_batches')->where('product_id', $product->id)->exists()) {
                     continue;

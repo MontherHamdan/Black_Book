@@ -59,6 +59,12 @@ final class WorkshopHandoffs
         return $pieces;
     }
 
+    /** Plain and embroidered caps start at different stations and may reach sewing independently. */
+    private static function orderJob(object $row): string
+    {
+        return $row->order_id.'-'.$row->product_id.'-'.$row->entry_stage;
+    }
+
     /** A customer job spans every matching line, even if supplied by several cut batches. */
     private function groups(Collection $pieces): Collection
     {
@@ -68,16 +74,18 @@ final class WorkshopHandoffs
         $ready = DB::table('workshop_units as u')->join('workshop_lines as l', 'l.id', 'u.line_id')
             ->join('workshop_blank_profiles as bp', 'bp.id', 'u.blank_id')
             ->whereIn('l.order_id', $orders)->where(fn ($q) => $q->whereNull('u.stage_id')->orWhere('u.stock_pick', true))
-            ->groupBy('l.order_id', 'l.product_id', 'u.stage_id', 'bp.id')
+            ->select('l.work_route->[0]->stage_id as entry_stage')
+            ->groupBy('l.order_id', 'l.product_id', 'entry_stage', 'u.stage_id', 'bp.id')
             ->selectRaw('l.order_id, l.product_id, u.stage_id, MAX(CAST(bp.completed AS CHAR)) AS completed, COUNT(*) AS qty')->get()
-            ->groupBy(fn ($line) => $line->order_id.'-'.$line->product_id);
+            ->groupBy(self::orderJob(...));
         $expected = DB::table('workshop_lines')->whereIn('order_id', $orders)
-            ->whereNotNull('work_route')->groupBy('order_id', 'product_id')
+            ->select('work_route->[0]->stage_id as entry_stage')
+            ->whereNotNull('work_route')->groupBy('order_id', 'product_id', 'entry_stage')
             ->selectRaw('order_id, product_id, SUM(quantity) AS qty')->get()
-            ->mapWithKeys(fn ($line) => [$line->order_id.'-'.$line->product_id => (int) $line->qty]);
+            ->mapWithKeys(fn ($line) => [self::orderJob($line) => (int) $line->qty]);
 
         return $pieces->groupBy(function ($unit) {
-            $job = $unit->order_id ? 'order-'.$unit->order_id.'-'.$unit->product_id : 'run-'.$unit->sewing_run_id.'-'.$unit->worker_id;
+            $job = $unit->order_id ? 'order-'.self::orderJob($unit) : 'run-'.$unit->sewing_run_id.'-'.$unit->worker_id;
 
             return $unit->stage_id.'-'.$job;
         })->filter(function ($group) use ($expected, $ready) {
@@ -86,7 +94,7 @@ final class WorkshopHandoffs
             if (! $first->order_id || $group->contains(fn ($unit) => $unit->step > 0)) {
                 return true;
             }
-            $key = $first->order_id.'-'.$first->product_id;
+            $key = self::orderJob($first);
             $ahead = $ready->get($key, collect())->filter(fn ($row) => ! $row->stage_id ||
                 ($row->stage_id !== $first->stage_id && in_array($first->stage_id, json_decode($row->completed, true), true)));
 
@@ -112,7 +120,7 @@ final class WorkshopHandoffs
             ->leftJoin('workshop_orders as o', 'o.id', 'l.order_id')
             ->orderBy('u.id')->get(['u.id', 'u.stage_id', 'u.batch_id', 'u.line_id', 'u.worker_id', 'u.step',
                 'u.stock_pick', 'u.sewing_run_id', 'u.location_id', 'u.help_id', 'l.order_id', 'b.product_id', 'o.customer',
-                DB::raw('COALESCE(bp.label, r.label, b.label) as label')]);
+                'l.work_route->[0]->stage_id as entry_stage', DB::raw('COALESCE(bp.label, r.label, b.label) as label')]);
 
         return $this->groups($pieces)->sortBy(fn ($group) => $group->first()->order_id ?? $group->first()->id);
     }
@@ -139,7 +147,7 @@ final class WorkshopHandoffs
         $pieces = $this->claimable()->where('u.stage_id', $stage)
             ->where(fn ($q) => $q->whereIn('l.order_id', $seeds->pluck('order_id')->filter())
                 ->orWhereIn('u.sewing_run_id', $seeds->pluck('sewing_run_id')->filter()))
-            ->orderBy('u.id')->lockForUpdate()->get(['u.*', 'b.product_id', 'l.order_id']);
+            ->orderBy('u.id')->lockForUpdate()->get(['u.*', 'b.product_id', 'l.order_id', 'l.work_route->[0]->stage_id as entry_stage']);
         $jobs = $this->groups($pieces)->only($ids);
         WorkshopStock::check($jobs->count() === count($ids), $message);
         $selected = $jobs->map(function ($group, $id) use ($amounts) {
@@ -237,7 +245,7 @@ final class WorkshopHandoffs
                 if (! $unit->stock_pick) {
                     $worked += $pile->count();
                     $quantity = $pile->count();
-                    // A plain cap can now have an embroidered order's rate for the remaining work.
+                    // Remaining work uses the order's options, even when supplied from stock.
                     $rate = WorkshopPay::rate($actor, $line ? $lines[$line] : $batch, $stage);
                     $materials = $this->stock->materials($step, $quantity, true);
                     DB::table('workshop_reports')->insert([
@@ -292,7 +300,8 @@ final class WorkshopHandoffs
             // The QR only lists the physical contents. The same worker also picks
             // matching blanks already reserved on a shelf at this destination.
             $lines = DB::table('workshop_lines as l')->join('workshop_lines as sent', function ($join) {
-                $join->on('sent.order_id', 'l.order_id')->on('sent.product_id', 'l.product_id');
+                $join->on('sent.order_id', 'l.order_id')->on('sent.product_id', 'l.product_id')
+                    ->on('sent.work_route->[0]->stage_id', 'l.work_route->[0]->stage_id');
             })->whereIn('sent.id', $expected->keys())->select('l.id');
             DB::table('workshop_units')->whereIn('line_id', $lines)->where('stage_id', $bag->to_stage)
                 ->where('stock_pick', true)->whereNull('worker_id')->whereNull('bag_id')->whereNull('picked_at')

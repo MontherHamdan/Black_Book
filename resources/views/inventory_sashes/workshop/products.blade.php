@@ -174,7 +174,7 @@
             <div class="ws-phase" data-when="{{ $conditions[$product->id][$step->stage_id]->option_id ?? '' }}">
                 <div>
                     <b>{{ $stages[$step->stage_id]->name_ar }}</b>
-                    <small>{{ !config('workshop.self_service', true) && $stages[$step->stage_id]->per_order ? 'بعد الحجز للزبون' : 'للمخزون' }}</small>
+                    <small>{{ !config('workshop.self_service', true) && \App\Services\InventorySashes\WorkshopStock::perOrder($product, $stages[$step->stage_id]) ? 'بعد الحجز للزبون' : 'للمخزون' }}</small>
                 </div>
                 <div>
                     @foreach($materials->get($step->id,[]) as $item)
